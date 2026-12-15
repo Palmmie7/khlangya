@@ -40,6 +40,9 @@ const crlf = s => s.replace(/\r?\n/g, '\r\n');
 writeFileSync(join(PKG, 'ติดตั้งระบบคลังยา.bat'), crlf(readFileSync(join(ROOT, 'installer', 'install.bat'), 'utf8')));
 writeFileSync(join(PKG, 'อ่านก่อนติดตั้ง.txt'), '\ufeff' + crlf(readFileSync(join(ROOT, 'installer', 'อ่านก่อนติดตั้ง.txt'), 'utf8')));
 
+const license = [join(ROOT, 'LICENSE'), join(ROOT, 'public-repo', 'LICENSE')].find(existsSync);
+writeFileSync(join(PKG, 'LICENSE.txt'), crlf(readFileSync(license, 'utf8')));
+
 /* ---------- ตรวจข้อมูลหลุด ---------- */
 /* รูปแบบเฉพาะของหน่วยที่ดูแลโค้ด อยู่ใน private-patterns.mjs ซึ่งไม่เผยแพร่ */
 const PRIV = join(ROOT, 'tools', 'private-patterns.mjs');
