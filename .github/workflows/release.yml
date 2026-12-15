@@ -1,0 +1,31 @@
+# ทุกครั้งที่ส่งโค้ดขึ้นและเลขรุ่นเปลี่ยน → สร้างไฟล์ติดตั้งและประกาศรุ่นใหม่ให้เอง
+name: release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - run: npm run installer
+        env:
+          INSTALLER_OUT: ${{ github.workspace }}/out
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -n "s/.*APP_VERSION = '\([^']*\)'.*/\1/p" src/lib/util.js)
+          if gh release view "$V" >/dev/null 2>&1; then echo "$V released already"; exit 0; fi
+          cp out/*.zip khlangya-setup.zip
+          gh release create "$V" khlangya-setup.zip --title "ระบบคลังยา $V" --notes "ดาวน์โหลด khlangya-setup.zip แตกไฟล์ แล้วดับเบิลคลิก ติดตั้งระบบคลังยา · หน่วยที่ใช้อยู่แล้วทำแบบเดียวกันเพื่ออัปเดต ข้อมูลเดิมอยู่ครบ"

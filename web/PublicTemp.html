@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>บันทึกอุณหภูมิ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f8fafc;--surface:#fff;--line:#e8edf3;--line-2:#e2e8f0;
+  --ink:#0f172a;--ink-2:#334155;--muted:#64748b;--faint:#94a3b8;
+  --brand:#3b82f6;--brand-2:#6366f1;--brand-ink:#1d4ed8;--brand-wash:#eff6ff;
+  --grad:linear-gradient(135deg,#3b82f6,#6366f1);
+  --ok:#10b981;--ok-wash:#ecfdf5;--ok-ink:#047857;
+  --warn-wash:#fffbeb;--warn-ink:#b45309;
+  --bad:#f43f5e;--bad-wash:#fff1f2;--bad-ink:#be123c;
+  --r:14px;--r-md:12px;--r-sm:10px;
+  --sh:0 10px 25px -5px rgba(15,23,42,.07),0 4px 10px -6px rgba(15,23,42,.05);
+  --sh-lg:0 22px 45px -18px rgba(15,23,42,.22);
+}
+*,*::before,*::after{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{
+  margin:0;min-height:100vh;min-height:100dvh;padding:16px 14px 28px;
+  font-family:'Noto Sans Thai',system-ui,'Segoe UI',sans-serif;
+  color:var(--ink);line-height:1.6;
+  background:
+    radial-gradient(800px 420px at 0% 0%, rgba(99,102,241,.16) 0%, transparent 55%),
+    radial-gradient(700px 400px at 100% 6%, rgba(59,130,246,.18) 0%, transparent 50%),
+    var(--bg);
+  display:flex;justify-content:center;align-items:flex-start;
+}
+.wrap{width:100%;max-width:430px}
+.card{
+  background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:20px;
+  box-shadow:var(--sh-lg);margin-bottom:12px;
+}
+.badge-type{
+  display:inline-block;background:var(--brand-wash);color:var(--brand-ink);
+  font-size:.68rem;font-weight:700;padding:3px 10px;border-radius:99px;letter-spacing:.06em;text-transform:uppercase;
+}
+h1{font-size:1.2rem;font-weight:700;margin:8px 0 2px;letter-spacing:-.015em}
+.loc{font-size:.83rem;color:var(--muted)}
+.rule{background:#f1f5f9;border-radius:var(--r-md);padding:11px 13px;margin-top:13px;font-size:.82rem;line-height:1.7}
+.rule b{color:var(--brand-ink)}
+label{display:block;font-size:.78rem;font-weight:600;color:var(--ink-2);margin-bottom:5px}
+input,select{
+  width:100%;border:1px solid var(--line-2);border-radius:var(--r-md);padding:11px 13px;
+  font-size:1rem;font-family:inherit;background:var(--surface);color:var(--ink);
+}
+input:focus,select:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+.big{font-size:1.65rem;text-align:center;font-weight:700;padding:13px}
+.pin{font-size:1.5rem;text-align:center;letter-spacing:.5em;padding:14px;font-weight:700}
+.btn{
+  width:100%;border:0;border-radius:var(--r);padding:14px;font-size:1rem;font-weight:700;
+  font-family:inherit;cursor:pointer;background:var(--grad);color:#fff;
+  box-shadow:0 12px 26px -12px rgba(59,130,246,.75);
+}
+.btn:disabled{opacity:.55;box-shadow:none}
+.btn-ghost{background:#f1f5f9;color:var(--ink-2);box-shadow:none;margin-top:9px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.field{margin-bottom:12px}
+.err,.ok,.warn,.who{border-radius:var(--r-md);padding:11px 13px;font-size:.84rem;margin-bottom:12px;border:1px solid;line-height:1.6}
+.err{background:var(--bad-wash);border-color:#fecdd3;color:var(--bad-ink)}
+.ok{background:var(--ok-wash);border-color:#a7f3d0;color:var(--ok-ink)}
+.warn{background:var(--warn-wash);border-color:#fde68a;color:var(--warn-ink)}
+.who{background:var(--brand-wash);border-color:#bfdbfe;color:var(--brand-ink);display:flex;align-items:center;gap:10px}
+.who .av{
+  width:38px;height:38px;border-radius:12px;background:var(--grad);color:#fff;
+  display:grid;place-items:center;font-weight:700;font-size:1rem;flex-shrink:0;
+}
+.chip{display:inline-block;background:#f1f5f9;border-radius:99px;padding:4px 11px;font-size:.75rem;font-weight:600;margin:2px 3px 2px 0}
+.chip.done{background:var(--ok-wash);color:var(--ok-ink)}
+.chip.todo{background:var(--warn-wash);color:var(--warn-ink)}
+.recent{font-size:.8rem;border-top:1px solid var(--line);padding-top:10px;margin-top:12px}
+.recent-row{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #f1f5f9}
+.recent-row:last-child{border-bottom:0}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:5px}
+.dot-ok{background:var(--ok)}.dot-bad{background:var(--bad)}
+.foot{text-align:center;color:var(--faint);font-size:.74rem;padding:2px 0 16px}
+.spin{width:38px;height:38px;border:4px solid #dbeafe;border-top-color:var(--brand);border-radius:50%;animation:sp .9s linear infinite;margin:18px auto}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+.hint{font-size:.76rem;color:var(--muted)}
+.preview{margin-top:-2px;margin-bottom:12px}
+.numpad{display:flex;align-items:stretch;gap:8px}
+.numpad input{flex:1;min-width:0;font-variant-numeric:tabular-nums;letter-spacing:.5px}
+.np-sign{flex:0 0 64px;border:1px solid var(--line-2);background:linear-gradient(135deg,#eef2ff,#e0e7ff);
+  color:#4338ca;font-weight:800;font-size:1.6rem;border-radius:var(--r-md);cursor:pointer;line-height:1;
+  transition:transform .12s ease,box-shadow .15s ease}
+.np-sign:active{transform:scale(.93);box-shadow:0 8px 18px -8px rgba(99,102,241,.6)}
+.link{background:none;border:0;color:var(--brand-ink);font:inherit;font-size:.8rem;cursor:pointer;padding:6px;text-decoration:underline}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="root">
+    <div class="card"><div class="spin"></div>
+      <div style="text-align:center;color:var(--muted)">กำลังเปิดหน้าบันทึก...</div></div>
+  </div>
+  <div class="foot" id="foot">ระบบคลังยาและเวชภัณฑ์</div>
+</div>
+
+<?!= include('TempGuide'); ?>
+<script>
+var TOKEN = <?!= JSON.stringify(token) ?>;
+var POINT = null, TICKET = null, STATE = null;
+
+function $(id){ return document.getElementById(id); }
+function esc(s){
+  return String(s===null||s===undefined?'':s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function nf(n,d){
+  var v=Number(n)||0;
+  return v.toLocaleString('en-US',{minimumFractionDigits:d===undefined?0:d,maximumFractionDigits:d===undefined?1:d});
+}
+function srv(fn){
+  var args=Array.prototype.slice.call(arguments,1);
+  return new Promise(function(res,rej){
+    google.script.run.withSuccessHandler(res)
+      .withFailureHandler(function(e){ rej(new Error(e&&e.message?e.message:String(e))); })[fn].apply(null,args);
+  });
+}
+function pad(n){ return String(n).padStart(2,'0'); }
+function nowTime(){ var d=new Date(); return pad(d.getHours())+':'+pad(d.getMinutes()); }
+function todayISO(){ var d=new Date(); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+function initials(name){
+  var s=String(name||'').trim();
+  return s ? s.charAt(0) : '?';
+}
+
+/* ---------- ขั้นที่ 1: เปิดหน้า ---------- */
+var BOOTED=false;
+
+function boot(){
+  BOOTED=false;
+  $('root').innerHTML='<div class="card"><div class="spin"></div>'+
+    '<div style="text-align:center;color:var(--muted)">กำลังเปิดหน้าบันทึก...</div></div>';
+
+  // ถ้าเซิร์ฟเวอร์ไม่ตอบใน 20 วินาที ต้องบอกผู้ใช้ ไม่ปล่อยให้หมุนค้าง
+  setTimeout(function(){
+    if(!BOOTED) showBlocked('เซิร์ฟเวอร์ไม่ตอบกลับภายใน 20 วินาที',
+      'มักเกิดจากสัญญาณอินเทอร์เน็ตช้า หรือยังไม่ได้เผยแพร่เว็บแอปเวอร์ชันล่าสุด');
+  },20000);
+
+  if(!TOKEN){
+    BOOTED=true;
+    showBlocked('ลิงก์ไม่มีรหัสจุดวัด',
+      'กรุณาสแกน QR ใหม่จากป้ายที่ติดไว้ หรือให้ผู้ดูแลระบบพิมพ์ QR ใหม่จากหน้าจุดวัด');
+    return;
+  }
+
+  srv('publicGetPoint', TOKEN).then(function(r){
+    BOOTED=true;
+    if(!r || !r.ok){ showBlocked(r&&r.message?r.message:'เปิดจุดวัดนี้ไม่ได้'); return; }
+    POINT=r.point;
+    $('foot').textContent=r.org;
+    showPinScreen();
+  }).catch(function(e){
+    BOOTED=true;
+    showBlocked(e.message,
+      'ถ้าเพิ่งแก้โค้ดหรือเพิ่มชีตใหม่ ให้เข้าสเปรดชีต → เมนู ระบบคลังยา → เตรียม/ซ่อมโครงสร้างชีต ' +
+      'แล้วเผยแพร่เว็บแอปใหม่อีกครั้ง');
+  });
+}
+boot();
+
+function showBlocked(msg, hint){
+  $('root').innerHTML='<div class="card">'+
+    '<div class="err" style="margin:0"><b>เปิดหน้าบันทึกไม่ได้</b><br>'+esc(msg)+'</div>'+
+    (hint?'<div class="hint" style="margin-top:10px">'+esc(hint)+'</div>':'')+
+    '<button class="btn btn-ghost" style="margin-top:12px" onclick="boot()">ลองใหม่อีกครั้ง</button>'+
+    '<div class="hint" style="text-align:center;margin-top:8px;word-break:break-all">รหัสลิงก์: '+
+    esc(TOKEN||'(ไม่มี)')+'</div></div>';
+}
+
+function headerHtml(){
+  var p=POINT;
+  return '<span class="badge-type">'+esc(p.type)+'</span>'+
+    '<h1>'+esc(p.name)+'</h1>'+
+    '<div class="loc">'+esc(p.location||'')+'</div>'+
+    '<div class="rule">'+
+    'เกณฑ์ <b>'+esc(p.m1Label)+'</b> '+nf(p.m1Min)+' ถึง '+nf(p.m1Max)+' '+esc(p.m1Unit)+
+    (p.use2?'<br>เกณฑ์ <b>'+esc(p.m2Label)+'</b> '+nf(p.m2Min)+' ถึง '+nf(p.m2Max)+' '+esc(p.m2Unit):'')+
+    '<br><span class="hint">บันทึก '+esc(p.sessions.join(' และ '))+' ทุกวัน</span></div>';
+}
+
+/* ---------- ขั้นที่ 2: ใส่ PIN ส่วนตัว ---------- */
+function showPinScreen(errMsg){
+  $('root').innerHTML='<div class="card">'+headerHtml()+
+    '<div style="height:16px"></div>'+
+    (errMsg?'<div class="err">'+esc(errMsg)+'</div>':'')+
+    '<div class="field"><label for="pin">ใส่ PIN ส่วนตัวของคุณ</label>'+
+    '<input id="pin" class="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>'+
+    '<button class="btn" id="pin-btn">เข้าบันทึก</button>'+
+    '<div class="hint" style="text-align:center;margin-top:12px">'+
+    'ไม่ต้องเข้าสู่ระบบ ไม่ต้องเลือกชื่อ — ใส่ PIN ของคุณแล้วระบบรู้เองว่าใครบันทึก</div>'+
+    '</div>';
+  $('pin').focus();
+  $('pin-btn').onclick=submitPin;
+  $('pin').addEventListener('keydown',function(e){ if(e.key==='Enter') submitPin(); });
+}
+
+function submitPin(){
+  var pin=$('pin').value;
+  if(!pin) return;
+  $('pin-btn').disabled=true;
+  $('pin-btn').textContent='กำลังตรวจสอบ...';
+  srv('publicUnlock',TOKEN,pin).then(function(r){
+    TICKET=r.ticket;
+    STATE=r;
+    showForm(r);
+  }).catch(function(e){ showPinScreen(e.message); });
+}
+
+/* ---------- ขั้นที่ 3: ฟอร์มบันทึก ---------- */
+function showForm(state, notice){
+  var p=POINT;
+  var sessions=(state.remainingSessions&&state.remainingSessions.length)?state.remainingSessions:p.sessions;
+  var known=state.identified&&state.byName;
+
+  $('root').innerHTML='<div class="card">'+headerHtml()+
+    '<div style="height:14px"></div>'+
+    (notice||'')+
+    (known?('<div class="who"><span class="av">'+esc(initials(state.byName))+'</span>'+
+      '<span><b>'+esc(state.byName)+'</b>'+(state.position?'<br><span class="hint">'+esc(state.position)+'</span>':'')+
+      '</span></div>'):'')+
+
+    '<div style="margin-bottom:12px">'+
+    p.sessions.map(function(s){
+      var done=(state.doneToday||[]).indexOf(s)>-1;
+      return '<span class="chip '+(done?'done':'todo')+'">'+(done?'✓ ':'○ ')+esc(s)+'</span>';
+    }).join('')+'</div>'+
+
+    '<div class="row2">'+
+    '<div class="field"><label for="f-date">วันที่</label><input type="date" id="f-date" value="'+todayISO()+'"></div>'+
+    '<div class="field"><label for="f-time">เวลา</label><input type="time" id="f-time" value="'+nowTime()+'"></div>'+
+    '</div>'+
+    '<div class="field"><label for="f-session">รอบบันทึก</label><select id="f-session">'+
+    sessions.map(function(s){ return '<option>'+esc(s)+'</option>'; }).join('')+'</select></div>'+
+
+    '<div class="field"><label for="f-v1">'+esc(p.m1Label)+' ('+esc(p.m1Unit)+')</label>'+
+    numPad('f-v1', p.m1Min<0)+'</div>'+
+    (p.use2?'<div class="field"><label for="f-v2">'+esc(p.m2Label)+' ('+esc(p.m2Unit)+')</label>'+
+      numPad('f-v2', p.m2Min<0)+'</div>':'')+
+    '<div class="preview" id="preview"></div>'+
+
+    (known?'':'<div class="field"><label for="f-name">ชื่อผู้บันทึก</label>'+
+      '<input id="f-name" placeholder="ชื่อ-สกุล ผู้บันทึก" autocomplete="name"></div>')+
+    '<div class="field"><label for="f-note">หมายเหตุ / การแก้ไข</label>'+
+    '<input id="f-note" placeholder="ถ้าค่าอยู่นอกเกณฑ์ ต้องระบุว่าทำอะไรไปบ้าง"></div>'+
+
+    '<button class="btn" id="save-btn">บันทึกอุณหภูมิ</button>'+
+    '<button class="btn btn-ghost" id="switch-btn">เปลี่ยนผู้บันทึก</button>'+
+
+    (state.recent&&state.recent.length?'<div class="recent"><b style="font-size:.8rem">บันทึกล่าสุดของจุดนี้</b>'+
+      state.recent.map(function(r){
+        return '<div class="recent-row"><span><span class="dot '+(r.overall==='ปกติ'?'dot-ok':'dot-bad')+'"></span>'+
+          esc(r.date)+' '+esc(r.time)+' · '+esc(r.session)+'</span>'+
+          '<span>'+nf(r.v1)+' '+esc(POINT.m1Unit)+(r.v2!==null?' / '+nf(r.v2)+' '+esc(POINT.m2Unit):'')+'</span></div>';
+      }).join('')+'</div>':'')+
+    '</div>';
+
+  if(!known){
+    var saved=null;
+    try{ saved=localStorage.getItem('kakoa_qr_name'); }catch(e){}
+    if(saved&&$('f-name')) $('f-name').value=saved;
+  }
+
+  /* ผูก oninput ไว้ในตัวช่องแล้ว ไม่ต้องผูกซ้ำ */
+  $('save-btn').onclick=submitRecord;
+  $('switch-btn').onclick=function(){ TICKET=null; showPinScreen(); };
+  preview();
+  $('f-v1').focus();
+}
+
+/**
+ * ช่องกรอกที่พิมพ์ค่าติดลบได้บนมือถือ
+ * แป้นตัวเลขของมือถือส่วนใหญ่ไม่มีเครื่องหมายลบ จึงใช้ช่องข้อความธรรมดา
+ * พร้อมปุ่ม ± ตัวใหญ่ไว้กดสลับบวก/ลบ
+ */
+function numPad(id, allowNeg){
+  return '<div class="numpad'+(allowNeg?' has-neg':'')+'">'+
+    (allowNeg?'<button type="button" class="np-sign" onclick="flipSign(\''+id+'\')">±</button>':'')+
+    '<input type="text" inputmode="'+(allowNeg?'text':'decimal')+'" autocomplete="off" '+
+    'id="'+id+'" class="big" placeholder="'+(allowNeg?'เช่น -20':'เช่น 5.5')+'" '+
+    'oninput="cleanNum(this);preview()"></div>'+
+    (allowNeg?'<div class="hint" style="margin-top:6px">ค่าติดลบ: กดปุ่ม <b>±</b> หรือพิมพ์ <b>-</b> นำหน้าตัวเลข</div>':'');
+}
+
+function cleanNum(el){
+  var v=String(el.value).replace(/[^0-9.\-]/g,'');
+  var neg=v.charAt(0)==='-';
+  v=v.replace(/-/g,'');
+  var parts=v.split('.');
+  if(parts.length>2) v=parts[0]+'.'+parts.slice(1).join('');
+  el.value=(neg?'-':'')+v;
+}
+
+function flipSign(id){
+  var el=$(id); if(!el) return;
+  var v=String(el.value).trim();
+  if(!v||v==='-'){ el.value='-'; el.focus(); return; }
+  el.value=v.charAt(0)==='-'?v.substring(1):'-'+v;
+  preview();
+}
+
+function numVal(id){
+  var el=$(id); if(!el) return '';
+  var v=String(el.value).trim();
+  if(v===''||v==='-'||v==='.'||v==='-.') return '';
+  return v;
+}
+
+function preview(){
+  var p=POINT,out='';
+  function chk(v,min,max,label,unit){
+    if(v===''||v===null||v===undefined) return '';
+    var n=Number(v);
+    var ok=n>=min&&n<=max;
+    return '<div class="'+(ok?'ok':'err')+'" style="margin-bottom:8px">'+
+      '<b>'+esc(label)+' '+nf(n)+' '+esc(unit)+'</b> — '+
+      (ok?'อยู่ในเกณฑ์':(n<min?'ต่ำกว่าเกณฑ์ ต้องแจ้งผู้รับผิดชอบ':'สูงกว่าเกณฑ์ ต้องแจ้งผู้รับผิดชอบ'))+'</div>';
+  }
+  out+=chk(numVal('f-v1'),p.m1Min,p.m1Max,p.m1Label,p.m1Unit);
+  if(p.use2&&$('f-v2')) out+=chk(numVal('f-v2'),p.m2Min,p.m2Max,p.m2Label,p.m2Unit);
+  /* ค่าผิดเกณฑ์ → แสดงขั้นตอนแก้ไข และปุ่มข้อความสั้นใส่ช่องหมายเหตุ (ไฟล์ TempGuide ใช้ร่วมกับหน้าระบบ) */
+  if(typeof tgFormGuide==='function') out+=tgFormGuide(p,numVal('f-v1'),(p.use2&&$('f-v2'))?numVal('f-v2'):'','f-note');
+  $('preview').innerHTML=out;
+}
+
+function submitRecord(){
+  var nameEl=$('f-name');
+  var payload={
+    ticket:TICKET,
+    date:$('f-date').value,
+    time:$('f-time').value,
+    session:$('f-session').value,
+    value1:numVal('f-v1'),
+    value2:$('f-v2')?numVal('f-v2'):'',
+    byName:nameEl?nameEl.value:'',
+    note:$('f-note').value
+  };
+  if(nameEl){ try{ localStorage.setItem('kakoa_qr_name',payload.byName); }catch(e){} }
+
+  $('save-btn').disabled=true;
+  $('save-btn').textContent='กำลังบันทึก...';
+
+  srv('publicSaveTemperature',payload).then(function(r){
+    var notice=r.overall==='ปกติ'
+      ? '<div class="ok"><b>บันทึกเรียบร้อย</b><br>'+esc(r.message)+'</div>'
+      : '<div class="warn"><b>บันทึกแล้ว แต่ค่าอยู่นอกเกณฑ์</b><br>'+esc(r.message)+
+        '<br>กรุณาแจ้งผู้รับผิดชอบคลังยาทันที</div>';
+    showForm({
+      recent:r.recent, doneToday:r.doneToday, remainingSessions:null,
+      identified:STATE?STATE.identified:false, byName:r.byName,
+      position:STATE?STATE.position:''
+    }, notice);
+    window.scrollTo({top:0,behavior:'smooth'});
+  }).catch(function(e){
+    $('save-btn').disabled=false;
+    $('save-btn').textContent='บันทึกอุณหภูมิ';
+    $('preview').innerHTML='<div class="err"><b>บันทึกไม่สำเร็จ</b><br>'+esc(e.message)+'</div>';
+    window.scrollTo({top:0,behavior:'smooth'});
+  });
+}
+</script>
+</body>
+</html>

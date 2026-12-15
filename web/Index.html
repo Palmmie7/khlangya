@@ -1,0 +1,1547 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ระบบคลังยาและเวชภัณฑ์</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet">
+<?!= include('Css'); ?>
+</head>
+<body>
+
+<!-- ============ ม่านโหลด ============ -->
+<div class="loading-veil" id="veil">
+  <div>
+    <div class="spinner-ring"></div>
+    <div class="fw-bold" id="veil-text">กำลังทำงาน...</div>
+    <div class="hint mt-1" id="veil-sub">กรุณารอสักครู่</div>
+  </div>
+</div>
+
+<!-- ============ เข้าสู่ระบบ ============ -->
+<div id="page-auth" style="display:none">
+  <div class="auth-card">
+    <div class="auth-logo"><i class="fas fa-capsules"></i></div>
+    <h5 class="text-center fw-bold mb-1" id="auth-app">ระบบคลังยาและเวชภัณฑ์</h5>
+    <div class="text-center hint mb-4" id="auth-org">โรงพยาบาลส่งเสริมสุขภาพตำบล</div>
+
+    <form id="login-form" autocomplete="off">
+      <div class="mb-3">
+        <label class="form-label" for="login-user">ชื่อผู้ใช้</label>
+        <input type="text" class="form-control" id="login-user" required autocomplete="username">
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="login-pass">รหัสผ่าน</label>
+        <input type="password" class="form-control" id="login-pass" required autocomplete="current-password">
+      </div>
+      <label class="keep-login mb-3">
+        <input type="checkbox" class="form-check-input" id="login-keep" checked>
+        <span>จำการเข้าใช้ในเครื่องนี้ — กดรีเฟรชแล้วไม่ต้องล็อกอินใหม่
+          <span class="hint d-block">ไม่ควรติ๊กถ้าเป็นเครื่องที่ใช้ร่วมกันหลายคน</span></span>
+      </label>
+      <button type="submit" class="btn btn-teal btn-lg w-100">
+        <i class="fas fa-right-to-bracket me-1"></i> เข้าสู่ระบบ
+      </button>
+      <div class="auth-alt">ยังไม่มีบัญชี?
+        <button type="button" class="btn btn-link p-0 align-baseline" onclick="showAccessForm(true)">ขอสิทธิ์เข้าใช้งาน</button></div>
+    </form>
+
+    <!-- ขอสิทธิ์เข้าใช้งาน — สร้างบัญชีสถานะ "รออนุมัติ" ให้ผู้ดูแลระบบอนุมัติ -->
+    <form id="access-form" autocomplete="off" style="display:none" onsubmit="submitAccessRequest(event)">
+      <div class="info-box mb-3" style="font-size:.84rem"><i class="fas fa-user-plus me-1"></i>
+        กรอกข้อมูลแล้วส่งคำขอ ผู้ดูแลระบบจะอนุมัติ จากนั้นเข้าสู่ระบบด้วยชื่อผู้ใช้และรหัสผ่านที่ตั้งไว้ที่นี่</div>
+      <div class="row g-2">
+        <div class="col-12"><label class="form-label req" for="ar-name">ชื่อ-สกุล</label>
+          <input class="form-control" id="ar-name" maxlength="80" required></div>
+        <div class="col-7"><label class="form-label" for="ar-pos">ตำแหน่ง</label>
+          <input class="form-control" id="ar-pos" maxlength="80"></div>
+        <div class="col-5"><label class="form-label" for="ar-phone">เบอร์ติดต่อ</label>
+          <input class="form-control" id="ar-phone" maxlength="20" inputmode="tel"></div>
+        <div class="col-12"><label class="form-label req" for="ar-user">ชื่อผู้ใช้ที่ต้องการ</label>
+          <input class="form-control" id="ar-user" maxlength="30" required autocomplete="off" placeholder="a-z 0-9 . _ - อย่างน้อย 3 ตัว">
+        </div>
+        <div class="col-6"><label class="form-label req" for="ar-pass">รหัสผ่าน</label>
+          <input type="password" class="form-control" id="ar-pass" minlength="6" required autocomplete="new-password"></div>
+        <div class="col-6"><label class="form-label req" for="ar-pass2">ยืนยันรหัสผ่าน</label>
+          <input type="password" class="form-control" id="ar-pass2" minlength="6" required autocomplete="new-password"></div>
+        <div class="col-12"><label class="form-label">สิทธิ์ที่ต้องการ</label>
+          <div class="ar-roles">
+            <label><input type="radio" name="ar-role" value="Viewer" class="form-check-input" checked onchange="accessRoleChange()"> ดูข้อมูลอย่างเดียว</label>
+            <label><input type="radio" name="ar-role" value="Editor" class="form-check-input" onchange="accessRoleChange()"> บันทึกข้อมูล</label>
+          </div></div>
+        <div class="col-12" id="ar-stores" style="display:none"><label class="form-label">คลังที่ต้องบันทึกข้อมูล</label>
+          <div class="ar-roles">
+            <label><input type="checkbox" class="form-check-input ar-store" value="คลังยา"> คลังยา</label>
+            <label><input type="checkbox" class="form-check-input ar-store" value="คลังเวชภัณฑ์"> คลังเวชภัณฑ์</label>
+          </div></div>
+        <div class="col-12"><label class="form-label" for="ar-reason">เหตุผล / หน้าที่ที่รับผิดชอบ</label>
+          <input class="form-control" id="ar-reason" maxlength="300" placeholder="เช่น ผู้รับผิดชอบคลังเวชภัณฑ์"></div>
+        <!-- ช่องดักบอท: คนจริงมองไม่เห็น -->
+        <div class="ar-hp" aria-hidden="true"><input id="ar-website" tabindex="-1" autocomplete="off"></div>
+      </div>
+      <button type="submit" class="btn btn-teal btn-lg w-100 mt-3"><i class="fas fa-paper-plane me-1"></i> ส่งคำขอ</button>
+      <button type="button" class="btn btn-link w-100 mt-1" onclick="showAccessForm(false)">
+        <i class="fas fa-arrow-left me-1"></i> กลับไปหน้าเข้าสู่ระบบ</button>
+    </form>
+
+    <div class="hint text-center mt-4" id="auth-version">—</div>
+  </div>
+</div>
+
+<!-- ============ แอปหลัก ============ -->
+<div class="app-shell" id="app" style="display:none">
+
+  <!-- แถบเมนูแบบสีอ่อน (อ้างอิง shadcn sidebar-08 แบบ inset)
+       บน: ตัวเลือกคลัง · กลาง: เมนูตามลำดับงาน · ล่าง: ตั้งค่า + การ์ดผู้ใช้ -->
+  <aside class="sidebar">
+    <!-- ตัวเลือกคลังแบบปุ่มแบ่งครึ่ง — เห็นทั้งสองคลังตลอด กดครั้งเดียวสลับ -->
+    <div class="ss" id="store-switch">
+      <div class="ss-org"><i class="fas fa-hospital"></i><span id="side-sub">รพ.สต.</span></div>
+      <span id="side-org" hidden>คลังยาและวัคซีน</span>
+      <div class="ss-seg" id="ss-seg" role="tablist" aria-label="เลือกคลัง"></div>
+    </div>
+
+    <!-- เมนูเรียงตามลำดับงาน: ดูภาพรวม → ลงข้อมูลทุกวัน → ทำเอกสาร → ดูรายงาน → ข้อมูลหลัก -->
+    <nav class="nav-list">
+      <div class="nav-sec">หน้าหลัก</div>
+      <button class="nav-link active" data-page="home"><i class="fas fa-house"></i> หน้าแรก</button>
+      <button class="nav-link" data-page="dashboard"><i class="fas fa-chart-pie"></i> แดชบอร์ด</button>
+      <button class="nav-link" data-page="overview"><i class="fas fa-warehouse"></i> ภาพรวมสองคลัง</button>
+      <button class="nav-link" type="button" onclick="openShelf3D()"><i class="fas fa-cubes"></i> ชั้นวาง 3D</button>
+
+      <div class="nav-sec exec-hide">บันทึกประจำวัน</div>
+      <button class="nav-link exec-hide" data-page="batch"><i class="fas fa-right-left"></i> บันทึกรับ-จ่าย</button>
+      <button class="nav-link drug-only exec-hide" data-page="temperature"><i class="fas fa-temperature-half"></i> บันทึกอุณหภูมิ</button>
+
+      <!-- เอกสารแยกเป็นเมนูละใบ — เดิมรวมอยู่ใน "สร้างใบเบิก" แล้วแบ่งแท็บข้างใน ผู้ใช้หาไม่เจอ -->
+      <div class="nav-sec">เอกสาร</div>
+      <button class="nav-link exec-hide" data-page="requisition"><i class="fas fa-truck-ramp-box"></i> ใบเบิกส่วนกลาง</button>
+      <!-- ใบตรวจนับเปิดเป็นหน้าต่าง (ตัวเดียวกับปุ่มในโหมดตรวจนับ) ไม่ต้องย้ายหน้า -->
+      <button class="nav-link exec-hide" type="button" onclick="openCountSheet()"><i class="fas fa-clipboard-check"></i> ใบตรวจนับ</button>
+      <button class="nav-link" type="button" onclick="openExpiryRegister()"><i class="fas fa-hourglass-half"></i> ทะเบียนยาใกล้หมดอายุ</button>
+      <button class="nav-link exec-hide" data-page="disposal"><i class="fas fa-trash-can-arrow-up"></i> ใบตัดจำหน่าย</button>
+      <button class="nav-link" data-page="blankdocs"><i class="fas fa-file-arrow-down"></i> เอกสารเปล่า &amp; ดาวน์โหลด</button>
+
+      <div class="nav-sec">รายงาน</div>
+      <button class="nav-link" data-page="stockcard"><i class="fas fa-file-invoice"></i> Stock Card</button>
+      <button class="nav-link" data-page="movrep"><i class="fas fa-calendar-days"></i> รายงานรับ-จ่าย</button>
+      <button class="nav-link" data-page="usage"><i class="fas fa-chart-column"></i> รายงานอัตราการใช้</button>
+      <button class="nav-link" data-page="stockout"><i class="fas fa-box-open"></i> รายการหมดสต็อก</button>
+      <button class="nav-link" data-page="value"><i class="fas fa-coins"></i> <span data-sl="value">มูลค่ายา</span></button>
+      <button class="nav-link" data-page="fiscal"><i class="fas fa-calendar-days"></i> ปีงบประมาณ</button>
+
+      <div class="nav-sec exec-hide">ข้อมูลหลัก</div>
+      <button class="nav-link exec-hide" data-page="items"><i class="fas fa-pills"></i> <span data-sl="items">ทะเบียนยา</span></button>
+      <button class="nav-link drug-only exec-hide" data-page="points"><i class="fas fa-qrcode"></i> จุดวัด &amp; QR</button>
+    </nav>
+
+    <div class="side-foot">
+      <button class="nav-link admin-only" data-page="settings"><i class="fas fa-sliders"></i> ตั้งค่าระบบ</button>
+      <div class="uc">
+        <button type="button" class="uc-btn" onclick="toggleUserMenu(event)" title="บัญชีผู้ใช้">
+          <span class="uc-av" id="uc-av">?</span>
+          <span class="uc-txt"><b id="top-user">—</b><small id="top-role">—</small></span>
+          <i class="fas fa-ellipsis-vertical uc-dots"></i>
+        </button>
+        <div class="uc-menu" id="uc-menu">
+          <button type="button" onclick="closeSideMenus(); openChangePassword()"><i class="fas fa-key"></i> เปลี่ยนรหัสผ่าน</button>
+          <button type="button" class="uc-out" onclick="closeSideMenus(); doLogout()"><i class="fas fa-right-from-bracket"></i> ออกจากระบบ</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <span class="store-badge" id="top-store">คลังยา</span>
+      <i class="fas fa-chevron-right crumb-sep"></i>
+      <div class="fw-bold" id="top-title">หน้าแรก</div>
+      <!-- ปุ่มกลับหน้าแรก มุมขวาบน — กดได้จากทุกหน้า (R8.60) -->
+      <button type="button" class="btn btn-sm top-home ms-auto" id="top-home" onclick="goPage('home')" title="กลับหน้าแรก">
+        <i class="fas fa-house"></i><span class="d-none d-sm-inline ms-1">หน้าแรก</span></button>
+      <!-- มือถือ: แถบเมนูไม่มีการ์ดผู้ใช้ จึงมีปุ่มรหัสผ่าน/ออกจากระบบที่แถบบนแทน -->
+      <div class="d-flex d-lg-none align-items-center gap-2">
+        <button class="btn btn-sm btn-soft" onclick="openChangePassword()" title="เปลี่ยนรหัสผ่าน">
+          <i class="fas fa-key"></i></button>
+        <button class="btn btn-sm btn-soft" onclick="doLogout()" title="ออกจากระบบ">
+          <i class="fas fa-right-from-bracket"></i></button>
+      </div>
+    </div>
+
+    <div class="content">
+
+      <!-- ======================= หน้าแรก (R8.60) =======================
+           ปุ่มเข้าเมนูหลัก ไม่ดึงข้อมูลจากเซิร์ฟเวอร์ — เปิดทันทีหลังเข้าระบบ
+           งานประจำวันเป็นปุ่มใหญ่ด้านบน เมนูอื่นเป็นปุ่มแยกหมวดด้านล่าง -->
+      <div class="page on" id="pg-home">
+        <div class="hm-hero">
+          <div class="hm-hero-tx">
+            <div class="hm-date" id="hm-date"></div>
+            <h3 id="hm-hello">สวัสดีครับ</h3>
+            <div class="hm-sub"><span id="hm-store">คลังยาและวัคซีน</span> · วันนี้จะทำอะไร</div>
+          </div>
+          <div class="hm-chips" id="hm-chips"></div>
+        </div>
+
+        <div class="hm-quick">
+          <button type="button" class="hq hq-in exec-hide" data-page="batch" onclick="homeBatch('IN')">
+            <span class="hq-ic"><i class="fas fa-arrow-down"></i></span>
+            <span class="hq-tx"><b>รับเข้า</b><small>บันทึกของเข้าคลัง ตามใบจ่าย-โอน</small></span>
+            <i class="fas fa-arrow-right hq-go"></i></button>
+          <button type="button" class="hq hq-out exec-hide" data-page="batch" onclick="homeBatch('OUT')">
+            <span class="hq-ic"><i class="fas fa-arrow-up"></i></span>
+            <span class="hq-tx"><b>เบิกจ่าย</b><small>จ่ายออกจากคลัง เป็นหน่วยใหญ่</small></span>
+            <i class="fas fa-arrow-right hq-go"></i></button>
+          <button type="button" class="hq hq-temp drug-only exec-hide" onclick="goPage('temperature')">
+            <span class="hq-ic"><i class="fas fa-temperature-half"></i></span>
+            <span class="hq-tx"><b>อุณหภูมิ</b><small id="hm-temp-sub">ลงบันทึกตู้เย็นวันนี้</small></span>
+            <i class="fas fa-arrow-right hq-go"></i></button>
+          <button type="button" class="hq hq-card" onclick="goPage('stockcard')">
+            <span class="hq-ic"><i class="fas fa-file-invoice"></i></span>
+            <span class="hq-tx"><b>Stock Card</b><small>ดูยอดรับ-จ่าย-คงเหลือรายตัว</small></span>
+            <i class="fas fa-arrow-right hq-go"></i></button>
+        </div>
+
+        <div class="hm-grid">
+          <section class="hm-sec exec-hide">
+            <div class="hm-sec-h"><i class="fas fa-folder-open"></i> เอกสาร</div>
+            <button type="button" class="hm-tile" onclick="goPage('requisition')"><span class="hm-ic" style="background:linear-gradient(135deg,#7c3aed,#6366f1)"><i class="fas fa-truck-ramp-box"></i></span><span class="hm-tx"><b>ใบเบิกส่วนกลาง</b><small>เบิกรอบ 2 เดือน พร้อมค่าแนะนำ</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+            <button type="button" class="hm-tile" onclick="goPage('monthrep')"><span class="hm-ic" style="background:linear-gradient(135deg,#2563eb,#7c3aed)"><i class="fas fa-file-invoice-dollar"></i></span><span class="hm-tx"><b>รายงานเบิกจ่ายประจำเดือน</b><small>สรุปยอดจ่ายรายเดือน</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+            <button type="button" class="hm-tile" onclick="openCountSheet()"><span class="hm-ic" style="background:linear-gradient(135deg,#0d9488,#059669)"><i class="fas fa-clipboard-check"></i></span><span class="hm-tx"><b>ใบตรวจนับ</b><small>พิมพ์ไปนับของจริง</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+            <button type="button" class="hm-tile" onclick="goPage('disposal')"><span class="hm-ic" style="background:linear-gradient(135deg,#e11d48,#f97316)"><i class="fas fa-trash-can-arrow-up"></i></span><span class="hm-tx"><b>ใบตัดจำหน่าย</b><small>ของหมดอายุ / เสียหาย</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+          </section>
+          <section class="hm-sec">
+            <div class="hm-sec-h"><i class="fas fa-chart-line"></i> ดูข้อมูลและรายงาน</div>
+            <button type="button" class="hm-tile" onclick="goPage('dashboard')"><span class="hm-ic" style="background:linear-gradient(135deg,#6366f1,#3b82f6)"><i class="fas fa-chart-pie"></i></span><span class="hm-tx"><b>แดชบอร์ด</b><small>ตัวเลขหลักและสิ่งที่ต้องจัดการ</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+            <button type="button" class="hm-tile" onclick="openExpiryRegister()"><span class="hm-ic" style="background:linear-gradient(135deg,#f59e0b,#ef4444)"><i class="fas fa-hourglass-half"></i></span><span class="hm-tx"><b>ทะเบียนยาใกล้หมดอายุ</b><small>Lot ที่ใกล้หมดอายุทั้งหมด</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+            <button type="button" class="hm-tile" onclick="goPage('value')"><span class="hm-ic" style="background:linear-gradient(135deg,#4f46e5,#3b82f6)"><i class="fas fa-coins"></i></span><span class="hm-tx"><b><span data-sl="value">มูลค่ายา</span></b><small>มูลค่าคงคลังและวิเคราะห์ Lot</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+            <button type="button" class="hm-tile" onclick="goPage('movrep')"><span class="hm-ic" style="background:linear-gradient(135deg,#0284c7,#0ea5e9)"><i class="fas fa-calendar-days"></i></span><span class="hm-tx"><b>รายงานรับ-จ่าย</b><small>รายวัน / รายเดือน / รายหมวด</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+            <button type="button" class="hm-tile" onclick="goPage('overview')"><span class="hm-ic" style="background:linear-gradient(135deg,#3b82f6,#0d9488)"><i class="fas fa-warehouse"></i></span><span class="hm-tx"><b>ภาพรวมสองคลัง</b><small>เทียบคลังยาและคลังเวชภัณฑ์</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+            <button type="button" class="hm-tile" onclick="goPage('fiscal')"><span class="hm-ic" style="background:linear-gradient(135deg,#4f46e5,#7c3aed)"><i class="fas fa-calendar-check"></i></span><span class="hm-tx"><b>ปีงบประมาณ</b><small>ยกยอด / ปิดปีงบ</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+            <button type="button" class="hm-tile" onclick="openShelf3D()"><span class="hm-ic" style="background:linear-gradient(135deg,#0891b2,#6366f1)"><i class="fas fa-cubes"></i></span><span class="hm-tx"><b>ชั้นวาง 3D</b><small>หาของในตู้ ดูตำแหน่งจริง</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+          </section>
+          <section class="hm-sec exec-hide">
+            <div class="hm-sec-h"><i class="fas fa-database"></i> ข้อมูลหลัก</div>
+            <button type="button" class="hm-tile" onclick="goPage('items')"><span class="hm-ic" style="background:linear-gradient(135deg,#0ea5e9,#3b82f6)"><i class="fas fa-pills"></i></span><span class="hm-tx"><b><span data-sl="items">ทะเบียนยา</span></b><small>รายการ หน่วยนับ ราคา</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+            <button type="button" class="hm-tile drug-only" onclick="goPage('points')"><span class="hm-ic" style="background:linear-gradient(135deg,#0891b2,#3b82f6)"><i class="fas fa-qrcode"></i></span><span class="hm-tx"><b>จุดวัด &amp; QR</b><small>ตู้เย็น / จุดวัดอุณหภูมิ</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+            <button type="button" class="hm-tile admin-only" onclick="goPage('settings')"><span class="hm-ic" style="background:linear-gradient(135deg,#475569,#334155)"><i class="fas fa-sliders"></i></span><span class="hm-tx"><b>ตั้งค่าระบบ</b><small>ผู้ใช้ คลัง สำรองข้อมูล</small></span><i class="fas fa-chevron-right hm-go"></i></button>
+          </section>
+        </div>
+      </div>
+
+      <!-- ======================= แดชบอร์ด ======================= -->
+      <div class="page" id="pg-dashboard">
+        <div class="hero g-dash hero-dash">
+          <div class="hero-body">
+            <div class="eyebrow" id="dash-eyebrow">แดชบอร์ด · คลังยาและวัคซีน</div>
+            <h4 id="dash-title">แดชบอร์ด</h4>
+            <div class="sub" id="dash-sub">สรุปสถานะคลัง ณ วันนี้</div>
+          </div>
+          <div class="hero-act no-print">
+            <button class="btn btn-sm btn-light-glass" onclick="openShelf3D()" title="จำลองชั้นวางในห้องคลัง"><i class="fas fa-cubes me-1"></i> ชั้นวาง 3D</button>
+            <button class="btn btn-sm btn-light-glass" onclick="loadDashboard()" title="โหลดตัวเลขใหม่"><i class="fas fa-rotate"></i></button>
+            <button class="btn btn-sm btn-light-glass" onclick="exportDashboard('png')"><i class="fas fa-image me-1"></i> รูปภาพ</button>
+            <button class="btn btn-sm btn-light-glass" onclick="exportDashboard('pdf')"><i class="fas fa-file-pdf me-1"></i> PDF</button>
+          </div>
+        </div>
+        <div id="dash-fy" class="mb-3 no-print"></div>
+
+        <!-- แถบ 1: ลงข้อมูลถึงไหนแล้ว — คำถามแรกของทุกเช้า จึงอยู่บนสุด (รวมแถบสถานะเดิมไว้ที่นี่ที่เดียว) -->
+        <div class="dash-band dash-band-tight">
+          <div id="dash-activity"></div>
+        </div>
+
+        <!-- แถบ 2: ตัวเลขหลัก -->
+        <div class="dash-band band-key">
+          <div class="band-head">
+            <span class="band-ic b-key"><i class="fas fa-chart-pie"></i></span>
+            <div>
+              <div class="band-title">ตัวเลขหลักของคลัง</div>
+              <div class="band-sub">สถานะ ณ ตอนนี้ พร้อมเปรียบเทียบกับเดือนก่อน</div>
+            </div>
+          </div>
+          <div class="kpi-grid" id="dash-tiles"></div>
+        </div>
+
+        <!-- แถบ 3: ต้องจัดการก่อน -->
+        <div class="dash-band">
+          <div class="band-head">
+            <span class="band-ic b-rose"><i class="fas fa-triangle-exclamation"></i></span>
+            <div>
+              <div class="band-title">ต้องจัดการก่อน</div>
+              <div class="band-sub">รายการที่ใกล้หมดอายุหรือหมดอายุคาบคลัง เรียงจากที่เหลือเวลาน้อยที่สุด</div>
+            </div>
+          </div>
+          <div class="bento">
+            <div class="b-7">
+              <div class="card2 card2-pad h-100 tint-rose">
+                <div class="c-head">
+                  <div class="c-title"><i class="fas fa-hourglass-end t-rose"></i> รายการใกล้หมดอายุและหมดอายุ</div>
+                  <div class="c-sub">กดชื่อเพื่อดูรายละเอียด Lot · ควรเร่งใช้หรือทำใบตัดจำหน่าย</div>
+                </div>
+                <div id="dash-expiring"></div>
+              </div>
+            </div>
+            <div class="b-5">
+              <div class="card2 card2-pad h-100 tint-amber">
+                <div class="c-head">
+                  <div class="c-title"><i class="fas fa-hourglass-half t-amber"></i> อายุคงเหลือของ Lot</div>
+                  <div class="c-sub">นับจำนวน Lot แยกตามเวลาที่เหลือก่อนหมดอายุ</div>
+                </div>
+                <div class="chart-box" style="height:238px"><canvas id="dash-exp-chart"></canvas></div>
+              </div>
+            </div>
+          </div>
+          <!-- R8.54: วิเคราะห์ Lot ที่ต้องรีบใช้ (แผนจัดการยาใกล้หมดอายุ) เปิดได้จากแดชบอร์ดเลย -->
+          <div class="card2 card2-pad tint-amber mt-3">
+            <div class="c-head">
+              <div class="c-head-row">
+                <div class="c-title"><i class="fas fa-wand-magic-sparkles t-amber"></i> วิเคราะห์ Lot ที่ต้องรีบใช้</div>
+                <button class="btn btn-sm btn-grad-ai" onclick="openExpiryPlanPage()"><i class="fas fa-arrow-right me-1"></i> ดูรายละเอียดและยาที่ใช้แทนได้</button>
+              </div>
+              <div class="c-sub">สรุปจาก Lot ที่หมดอายุภายใน 6 เดือน — เทียบของที่เหลือกับอัตราการใช้จริง</div>
+            </div>
+            <div id="dash-xplan"></div>
+          </div>
+        </div>
+
+        <!-- แถบ 4: แนวโน้มและมูลค่า -->
+        <div class="dash-band">
+          <div class="band-head">
+            <span class="band-ic b-blue"><i class="fas fa-chart-line"></i></span>
+            <div>
+              <div class="band-title">แนวโน้มและมูลค่า</div>
+              <div class="band-sub">มูลค่ารับเข้า-เบิกใช้ย้อนหลัง และมูลค่าที่จมอยู่ในแต่ละหมวด</div>
+            </div>
+          </div>
+          <div class="bento">
+            <div class="b-7">
+              <div class="card2 card2-pad h-100 tint-blue">
+                <div class="c-head">
+                  <div class="c-title"><i class="fas fa-chart-line t-blue"></i> มูลค่ารับเข้า จ่ายใช้ และสูญเสีย</div>
+                  <div class="c-sub">6 เดือนล่าสุด หน่วยเป็นบาท ทั้งสามเส้นใช้แกนเดียวกัน จึงเทียบขนาดกันได้ตรง</div>
+                </div>
+                <div class="chart-box" style="height:252px"><canvas id="dash-flow-chart"></canvas></div>
+              </div>
+            </div>
+            <div class="b-5">
+              <div class="card2 card2-pad h-100 tint-violet">
+                <div class="c-head">
+                  <div class="c-title"><i class="fas fa-shapes t-violet"></i> มูลค่าคงคลังตามหมวด</div>
+                  <div class="c-sub">คิดจากราคาทุนของ Lot ที่รับเข้าจริง</div>
+                </div>
+                <div class="chart-box" style="height:252px"><canvas id="dash-cat-chart"></canvas></div>
+              </div>
+            </div>
+            <div class="b-12">
+              <div class="card2 card2-pad tint-indigo">
+                <div class="c-head c-head-row">
+                  <div>
+                    <div class="c-title"><i class="fas fa-ranking-star t-violet"></i> 5 อันดับมูลค่าคงคลังสูงสุด</div>
+                    <div class="c-sub">รวมทุก Lot ของรายการเดียวกัน — ตัวที่เงินจมมากที่สุดควรคุมรอบเบิกให้ดี</div>
+                  </div>
+                  <select class="form-select form-select-sm w-auto" id="dash-top-cat" onchange="drawTopByCat()">
+                    <option value="ALL">ภาพรวมทุกหมวด</option>
+                  </select>
+                </div>
+                <div class="chart-box" style="height:222px"><canvas id="dash-top-chart"></canvas></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- แถบ 5: ลูกโซ่ความเย็นและความเคลื่อนไหว -->
+        <div class="dash-band">
+          <div class="band-head">
+            <span class="band-ic b-cyan"><i class="fas fa-temperature-half"></i></span>
+            <div>
+              <div class="band-title"><span class="drug-only">ลูกโซ่ความเย็นและความเคลื่อนไหว</span><span class="sup-only">ความเคลื่อนไหวล่าสุด</span></div>
+              <div class="band-sub"><span class="drug-only">อุณหภูมิย้อนหลัง และชุดบันทึกที่เพิ่งลงไป</span><span class="sup-only">ชุดบันทึกรับ-จ่ายที่เพิ่งลงไป</span></div>
+            </div>
+          </div>
+          <div class="bento">
+            <div class="b-5 drug-only">
+              <div class="card2 card2-pad h-100 tint-cyan">
+                <div class="c-head">
+                  <div class="c-title"><i class="fas fa-temperature-half t-cyan"></i> อุณหภูมิ 7 วันย้อนหลัง</div>
+                  <div class="c-sub">แถบสีจางคือช่วงที่ยอมรับได้ · <b>เส้นขาด = วันที่ยังไม่ได้บันทึก</b></div>
+                </div>
+                <div class="chart-box" style="height:224px"><canvas id="dash-temp-chart"></canvas></div>
+                <div id="dash-temp"></div>
+              </div>
+            </div>
+            <div class="b-7 sup-wide">
+              <div class="card2 card2-pad h-100 tint-slate">
+                <div class="c-head">
+                  <div class="c-title"><i class="fas fa-layer-group t-violet"></i> ชุดบันทึกล่าสุด 5 ชุด</div>
+                  <div class="c-sub">หนึ่งชุดคือการบันทึกหนึ่งครั้งที่อาจมีหลายรายการ · ย้อนกลับทั้งชุดได้ที่หน้าตั้งค่าระบบ</div>
+                </div>
+                <div id="dash-batches"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- แถบ 7: AI Insight -->
+        <div class="dash-band">
+          <div class="card2 card2-pad insight-card">
+            <div class="c-head c-head-row">
+              <div>
+                <div class="c-title"><i class="fas fa-wand-magic-sparkles t-violet"></i> AI Insight</div>
+                <div class="c-sub">อ่านตัวเลขทั้งระบบแล้วสรุปว่าอะไรน่าห่วง และควรทำอะไรต่อ</div>
+              </div>
+              <div class="d-flex gap-2 flex-wrap">
+                <button class="btn btn-sm btn-grad-ai" onclick="runInsight()"><i class="fas fa-bolt me-1"></i> วิเคราะห์ตอนนี้</button>
+                <button class="btn btn-sm btn-soft d-none" id="insight-print" onclick="printInsight()"><i class="fas fa-print me-1"></i> พิมพ์</button>
+              </div>
+            </div>
+            <div id="insight-body" class="mt-3"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================= ภาพรวมสองคลัง ======================= -->
+      <div class="page" id="pg-overview">
+        <div class="hero g-dash">
+          <div class="hero-body">
+            <div class="eyebrow">สำหรับผู้บริหาร</div>
+            <h4>ภาพรวมคลังยาและคลังเวชภัณฑ์</h4>
+            <div class="sub" id="ov-sub">มูลค่าคงคลัง ของใกล้หมดอายุ และการใช้ของทั้งสองคลังในหน้าเดียว</div>
+          </div>
+          <div class="hero-act no-print">
+            <button class="btn btn-sm btn-light-glass" onclick="openShelf3D()"><i class="fas fa-cubes me-1"></i> ชั้นวาง 3D</button>
+            <button class="btn btn-sm btn-light-glass" onclick="loadOverview()"><i class="fas fa-rotate me-1"></i> โหลดใหม่</button>
+            <button class="btn btn-sm btn-light-glass" onclick="printPage()"><i class="fas fa-print me-1"></i> พิมพ์</button>
+          </div>
+        </div>
+        <div id="ov-body"></div>
+      </div>
+
+      <!-- ======================= บันทึกรับ-จ่าย ======================= -->
+      <div class="page" id="pg-batch">
+        <div class="hero g-batch">
+          <div class="hero-body">
+            <div class="eyebrow">Batch Entry</div>
+            <h4>บันทึกรับ-จ่ายทีละหลายรายการ</h4>
+            <div class="sub">เลือกโหมด เพิ่มรายการให้ครบ แล้วบันทึกครั้งเดียว — ถ้ามีแถวใดผิดจะไม่บันทึกทั้งชุด</div>
+          </div>
+        </div>
+
+        <div class="mode-grid">
+          <button class="mode-btn mode-in on" data-mode="IN">
+            <div class="mi"><i class="fas fa-arrow-down"></i></div>
+            <div class="mt">รับเข้าหลายรายการ</div>
+            <div class="ms">Lot วันหมดอายุ และราคาทุนต่อหน่วย</div>
+          </button>
+          <button class="mode-btn mode-out" data-mode="OUT">
+            <div class="mi"><i class="fas fa-arrow-up"></i></div>
+            <div class="mt">เบิกจ่ายหลายรายการ</div>
+            <div class="ms">เลือก Lot แบบ FEFO เห็นคงเหลือทันที</div>
+          </button>
+          <button class="mode-btn mode-count" data-mode="COUNT">
+            <div class="mi"><i class="fas fa-clipboard-check"></i></div>
+            <div class="mt">ลงยอดคงเหลือ</div>
+            <div class="ms">ตรวจนับรอบเดือน ระบบคิดผลต่างให้</div>
+          </button>
+          <button class="mode-btn mode-disp" data-mode="DISPOSAL">
+            <div class="mi"><i class="fas fa-file-circle-xmark"></i></div>
+            <div class="mt">ตัดจำหน่าย</div>
+            <div class="ms">หมดอายุ ชำรุด สูญหาย — ต้องมีเอกสารอนุมัติ</div>
+          </button>
+        </div>
+
+        <div class="card2 card2-pad mb-3" id="batch-header"></div>
+
+        <div class="card2 card2-pad">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+              <div class="sec-title"><i class="fas fa-list-ol"></i> รายการในชุดนี้ <span class="pill p-info" id="batch-count">0 แถว</span></div>
+              <div class="sec-sub" id="batch-hint">เพิ่มรายการได้ทีละแถว หรือโหลดทั้งหมวดมาในคราวเดียว</div>
+              <div class="hint mt-1"><i class="fas fa-layer-group me-1"></i> ปุ่มท้ายแถว: <b>ซ้อนแผ่น</b> = เพิ่ม Lot ของยาตัวเดิม · <b>+</b> = แทรกแถวว่างถัดจากนี้</div>
+            </div>
+            <div class="d-flex gap-2 flex-wrap">
+              <button class="btn btn-sm btn-soft" onclick="batchLoadCategory()"><i class="fas fa-folder-open me-1"></i> โหลดทั้งหมวด</button>
+              <button class="btn btn-sm btn-soft only-in" onclick="fillPricesFromLastRound(false)"><i class="fas fa-wand-magic-sparkles me-1"></i> เติมราคารอบก่อน</button>
+              <button class="btn btn-sm btn-soft only-in" onclick="clearAllPrices()"><i class="fas fa-eraser me-1"></i> ล้างราคา</button>
+              <button class="btn btn-sm btn-soft" onclick="batchClear()"><i class="fas fa-eraser me-1"></i> ล้างทั้งหมด</button>
+              <button class="btn btn-sm btn-teal" onclick="batchAddRow()"><i class="fas fa-plus me-1"></i> เพิ่มแถว</button>
+            </div>
+          </div>
+          <div id="batch-rows"></div>
+          <div class="divider"></div>
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="hint" id="batch-summary">—</div>
+            <button class="btn btn-lg btn-teal" id="batch-save" onclick="batchSave()">
+              <i class="fas fa-floppy-disk me-1"></i> ตรวจและบันทึกทั้งชุด
+            </button>
+          </div>
+        </div>
+
+        <!-- แถบลอยติดขอบล่าง — เพิ่มแถวและบันทึกได้โดยไม่ต้องเลื่อนหาปุ่ม -->
+        <div class="batch-dock no-print" id="batch-dock">
+          <div class="bd-info">
+            <span class="pill p-info" id="bd-count">0 แถว</span>
+            <span class="hint" id="bd-sum">—</span>
+          </div>
+          <div class="bd-act">
+            <button class="btn btn-sm btn-soft" onclick="scrollBatchTop()" title="ขึ้นบนสุด">
+              <i class="fas fa-arrow-up"></i></button>
+            <button class="btn btn-sm btn-teal" onclick="batchAddRow()">
+              <i class="fas fa-plus me-1"></i> เพิ่มแถว</button>
+            <button class="btn btn-sm btn-grad-in" onclick="batchSave()">
+              <i class="fas fa-floppy-disk me-1"></i> บันทึกทั้งชุด</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================= อุณหภูมิ ======================= -->
+      <div class="page" id="pg-temperature">
+        <div class="hero g-temp">
+          <div class="hero-body">
+            <div class="eyebrow">Cold Chain</div>
+            <h4>บันทึกอุณหภูมิ</h4>
+            <div class="sub">คลิกการ์ดจุดวัดด้านล่างเพื่อบันทึกค่าได้ทันที — ประวัติ กราฟ และงานเอกสารแยกไว้ในแท็บ</div>
+          </div>
+        </div>
+        <div class="mb-4" id="temp-cards"></div>
+
+        <ul class="nav nav-pills mb-3 gap-2" id="temp-tabs">
+          <li class="nav-item"><button class="nav-link active" data-ttab="log">ประวัติการบันทึก</button></li>
+          <li class="nav-item"><button class="nav-link" data-ttab="chart">กราฟย้อนหลัง</button></li>
+          <li class="nav-item"><button class="nav-link" data-ttab="doc">รายงานและเอกสาร</button></li>
+          <li class="nav-item d-none" id="ttab-month-btn"><button class="nav-link" data-ttab="month"><i class="fas fa-pen-to-square me-1"></i>บันทึก/แก้ไขรายเดือน</button></li>
+        </ul>
+
+        <!-- ---------- แท็บ: บันทึก/แก้ไขรายเดือน (Editor/Admin) ---------- -->
+        <div class="temp-tab" id="ttab-month" style="display:none">
+          <div class="card2 card2-pad">
+            <div class="card-head">
+              <div>
+                <div class="sec-title"><i class="fas fa-pen-to-square"></i> บันทึก/แก้ไขรายเดือน</div>
+                <div class="sec-sub">คีย์ย้อนหลังจากทะเบียนบันทึกมือ — กดช่องในตาราง หรือกดบนกราฟ ตรงวัน/รอบที่ต้องการ</div>
+              </div>
+              <div class="d-flex gap-2 flex-wrap">
+                <select class="form-select form-select-sm w-auto" id="tme-point" onchange="loadTempMonthEditor()"></select>
+                <input type="month" class="form-control form-control-sm w-auto" id="tme-month" onchange="loadTempMonthEditor()">
+              </div>
+            </div>
+            <div id="tme-body"></div>
+          </div>
+        </div>
+
+        <!-- ---------- แท็บ 1: ประวัติการบันทึก ---------- -->
+        <div class="temp-tab" id="ttab-log">
+          <div class="card2 card2-pad">
+            <div class="card-head">
+              <div>
+                <div class="sec-title"><i class="fas fa-clock-rotate-left"></i> ประวัติการบันทึก</div>
+                <div class="sec-sub">แสดง 100 รายการล่าสุด</div>
+              </div>
+              <select class="form-select form-select-sm w-auto" id="temp-filter" onchange="loadTemperatureHistory()">
+                <option value="">ทุกจุดวัด</option>
+              </select>
+            </div>
+            <div id="temp-history"></div>
+          </div>
+        </div>
+
+        <!-- ---------- แท็บ 2: กราฟย้อนหลัง ---------- -->
+        <div class="temp-tab" id="ttab-chart" style="display:none">
+          <div class="card2 card2-pad">
+            <div class="card-head">
+              <div>
+                <div class="sec-title"><i class="fas fa-chart-line"></i> กราฟย้อนหลัง</div>
+                <div class="sec-sub">แถบสีจางคือช่วงที่ยอมรับได้ ตามเกณฑ์ที่ตั้งไว้ของจุดนั้น</div>
+              </div>
+              <div class="d-flex gap-2 flex-wrap">
+                <select class="form-select form-select-sm w-auto" id="temp-chart-point" onchange="loadTemperatureChart()"></select>
+                <select class="form-select form-select-sm w-auto" id="temp-chart-range" onchange="loadTemperatureChart()">
+                  <option value="7">7 วัน</option>
+                  <option value="30" selected>30 วัน</option>
+                  <option value="90">90 วัน</option>
+                  <option value="180">180 วัน</option>
+                  <option value="365">1 ปี</option>
+                  <option value="0">ทั้งหมด</option>
+                </select>
+              </div>
+            </div>
+            <div class="chart-rule mb-2" id="temp-chart-rule"></div>
+            <div class="chart-box" style="height:320px"><canvas id="temp-chart"></canvas></div>
+            <div id="temp-chart-msg"></div>
+          </div>
+        </div>
+
+        <!-- ---------- แท็บ 3: รายงานและเอกสาร ---------- -->
+        <div class="temp-tab" id="ttab-doc" style="display:none">
+          <div class="card2 card2-pad mb-3">
+            <div class="card-head">
+              <div>
+                <div class="sec-title"><i class="fas fa-file-lines"></i> ความครบถ้วนรายเดือน</div>
+                <div class="sec-sub">ตัวเลขที่ผู้ตรวจประเมินดูเป็นอันดับแรก</div>
+              </div>
+              <div class="d-flex gap-2">
+                <input type="month" class="form-control form-control-sm w-auto" id="temp-report-month">
+                <button class="btn btn-sm btn-teal" onclick="loadTemperatureReport()">ดูรายงาน</button>
+              </div>
+            </div>
+            <div id="temp-report"></div>
+          </div>
+
+          <!-- แนวทางแก้ไขเมื่อค่าผิดปกติ — ดูอ้างอิง หรือพิมพ์ติดข้างตู้เย็น/ห้องยา -->
+          <div class="card2 card2-pad mb-3 tint-rose">
+            <div class="card-head">
+              <div>
+                <div class="sec-title t-rose"><i class="fas fa-kit-medical"></i> แนวทางแก้ไขเมื่อค่าผิดปกติ</div>
+                <div class="sec-sub">ขั้นตอนเมื่ออุณหภูมิหรือความชื้นออกนอกเกณฑ์ ตามเกณฑ์ของแต่ละจุดวัด —
+                  พิมพ์ติดข้างตู้เย็นหรือในห้องยาได้</div>
+              </div>
+              <div class="d-flex gap-2">
+                <button class="btn btn-sm btn-soft" onclick="openTempGuide()"><i class="fas fa-book-medical me-1"></i> ดูแนวทาง</button>
+                <button class="btn btn-sm btn-teal" onclick="printTempGuide()"><i class="fas fa-print me-1"></i> พิมพ์ติดตู้/ห้อง</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card2 card2-pad" id="templog-card">
+            <div class="sec-title"><i class="fas fa-print"></i> พิมพ์แบบบันทึกรายเดือน</div>
+            <div class="sec-sub mb-3">เอกสารสำหรับเก็บเข้าแฟ้มตามระบบลูกโซ่ความเย็น — วันที่ยังไม่ได้บันทึกจะเว้นว่างให้เห็นชัด</div>
+
+            <div class="form-bar">
+              <div class="fb-item" style="--w:150px">
+                <label class="form-label form-label-sm">เดือน</label>
+                <input type="month" class="form-control form-control-sm" id="templog-month">
+              </div>
+              <div class="fb-item" style="--w:230px">
+                <label class="form-label form-label-sm">จุดวัด</label>
+                <select class="form-select form-select-sm" id="templog-point">
+                  <option value="">ทุกจุด (แยกหน้าละจุด)</option>
+                </select>
+              </div>
+              <div class="fb-item" style="--w:200px">
+                <label class="form-label form-label-sm">รูปแบบเอกสาร</label>
+                <select class="form-select form-select-sm" id="templog-format" onchange="tlSyncOptions()">
+                  <option value="table">ตารางตัวเลข (แนวตั้ง)</option>
+                  <option value="graph">กราฟเส้น (แนวนอน)</option>
+                  <option value="room">แบบห้องเก็บยา — อุณหภูมิ + ความชื้น หน้าเดียว</option>
+                </select>
+              </div>
+              <div class="fb-item fb-opt d-none" style="--w:220px" id="templog-series-wrap">
+                <label class="form-label form-label-sm">ค่าที่แสดงในกราฟ</label>
+                <select class="form-select form-select-sm" id="templog-series" onchange="tlSyncOptions()">
+                  <option value="both">ทั้งสองค่าในแผ่นเดียว</option>
+                  <option value="m1">ช่องธรรมดาอย่างเดียว</option>
+                  <option value="m2">ช่องแช่แข็งอย่างเดียว</option>
+                </select>
+              </div>
+              <div class="fb-item fb-go">
+                <button class="btn btn-sm btn-teal w-100" onclick="loadTempLog()">
+                  <i class="fas fa-eye me-1"></i> แสดงตัวอย่าง
+                </button>
+              </div>
+              <div class="fb-item fb-go">
+                <button class="btn btn-sm btn-soft w-100" onclick="openBlankTempForm()" title="ไม่ระบุเดือนและชื่อห้อง/ตู้ — เว้นไว้เขียนเอง">
+                  <i class="fas fa-file-circle-plus me-1"></i> ฟอร์มเปล่า
+                </button>
+              </div>
+            </div>
+
+            <div class="form-check mt-2 d-none" id="templog-official-wrap">
+              <input class="form-check-input" type="checkbox" id="templog-official" onchange="tlSyncOptions()">
+              <label class="form-check-label" for="templog-official">
+                ใช้สเกลมาตรฐาน +10 ถึง −25 °C ตามแบบฟอร์มราชการ
+                <span class="hint d-block">ไม่ติ๊ก = ย่อสเกลให้พอดีค่าที่บันทึกจริง อ่านง่ายกว่าเมื่อดูค่าเดียว</span>
+              </label>
+            </div>
+
+            <div class="mt-2 d-none" id="templog-line-wrap">
+              <label class="form-label mb-1" for="templog-line">สีเส้นกราฟ</label>
+              <select class="form-select form-select-sm w-auto" id="templog-line" onchange="tlLineChange(this.value)"></select>
+            </div>
+
+            <div class="form-check mt-2 d-none" id="templog-blank-wrap">
+              <input class="form-check-input" type="checkbox" id="templog-blank" onchange="tlSyncOptions()">
+              <label class="form-check-label" for="templog-blank">
+                พิมพ์แบบฟอร์มเปล่า (ไว้กรอกมือ)
+                <span class="hint d-block">ไม่ติ๊ก = ลงจุดค่าที่บันทึกในระบบให้ทั้งเดือน พร้อมชื่อผู้บันทึก</span>
+              </label>
+            </div>
+
+            <div id="templog-actions" class="doc-actions d-none">
+              <button class="btn btn-sm btn-teal" onclick="printTempLog()"><i class="fas fa-print me-1"></i> พิมพ์</button>
+              <button class="btn btn-sm btn-soft" onclick="exportTempLog()"><i class="fas fa-file-excel me-1"></i> ส่งออก Excel</button>
+              <button class="btn btn-sm btn-soft" onclick="exportTempCsv()"><i class="fas fa-file-csv me-1"></i> ส่งออก CSV</button>
+            </div>
+
+            <div id="templog-sign" class="mb-3"></div>
+            <div id="templog-preview"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================= Stock Card ======================= -->
+      <div class="page" id="pg-stockcard">
+        <div class="hero g-card">
+          <div class="hero-body">
+            <div class="eyebrow" id="sc-eyebrow">Stock Card</div>
+            <h4 id="sc-title">บัญชีคุมสินค้าคงคลัง</h4>
+            <div class="sub" id="sc-sub">ทุกจำนวนแสดงทั้งหน่วยใหญ่ (หน่วยเบิก) และหน่วยย่อย (หน่วยจ่าย)</div>
+          </div>
+          <div class="hero-act no-print">
+            <button class="btn btn-sm btn-light-glass" onclick="openLabelPrinter()"><i class="fas fa-tags me-1"></i> พิมพ์สติกเกอร์ Lot/EXP</button>
+          </div>
+        </div>
+        <!-- รายงานรับ-จ่าย: เลือกแบบรายงานในหน้า (ซ่อนในหน้า Stock Card) -->
+        <div class="seg seg-wide mb-3 no-print d-none" id="sc-repseg">
+          <button class="seg-btn" data-v="date" onclick="scPickView('date')">
+            <i class="fas fa-calendar-day me-1"></i> รายวัน</button>
+          <button class="seg-btn" data-v="month" onclick="scPickView('month')">
+            <i class="fas fa-calendar-week me-1"></i> รายเดือน</button>
+          <button class="seg-btn" data-v="batch" onclick="scPickView('batch')">
+            <i class="fas fa-layer-group me-1"></i> ตามรอบบันทึก</button>
+          <button class="seg-btn" data-v="disp" onclick="scPickView('disp')">
+            <i class="fas fa-file-invoice-dollar me-1"></i> เบิกจ่ายประจำเดือน</button>
+        </div>
+        <!-- รายงานเบิกจ่ายประจำเดือน (ย้ายจากหน้าใบเบิก · CF-0.2.4) — แสดงเมื่อเลือกแท็บ เบิกจ่ายประจำเดือน -->
+        <div id="req-pane-month" style="display:none">
+          <div class="card2 card2-pad mb-3 no-print">
+            <div class="c-head">
+              <div class="c-title"><i class="fas fa-file-invoice-dollar t-out"></i> รายงานเบิกจ่ายประจำเดือน</div>
+              <div class="c-sub">สรุปยาที่จ่ายออกไปใช้ในเดือนที่เลือก พร้อมมูลค่า แยกยาทั่วไป / ยาโรคเรื้อรัง (NCDs)
+                และช่องลงชื่อท้ายรายงาน</div>
+            </div>
+            <div class="row g-2 align-items-end">
+              <div class="col-md-2"><label class="form-label" for="mr-month">เดือน</label>
+                <input type="month" class="form-control" id="mr-month"></div>
+              <div class="col-md-2 drug-only"><label class="form-label" for="mr-group">กลุ่มยา</label>
+                <select class="form-select" id="mr-group">
+                  <option value="ALL">ทุกกลุ่ม</option>
+                  <option value="ทั่วไป">ยาทั่วไป</option>
+                  <option value="NCDs">ยาโรคเรื้อรัง (NCDs)</option>
+                </select></div>
+              <div class="col-md-2"><label class="form-label">หมวดหมู่</label>
+                <div class="catpk" data-catpk="mr-cat"></div></div>
+              <div class="col-md-3"><label class="form-label" for="mr-mode">รูปแบบตาราง</label>
+                <select class="form-select" id="mr-mode" onchange="renderMonthReport()">
+                  <option value="item">รวมตามรายการยา (1 บรรทัด/ยา)</option>
+                  <option value="detail">ทุกครั้งที่จ่าย (มีวันที่ · Lot · ผู้เบิก)</option>
+                </select></div>
+              <div class="col-md-3 d-flex gap-2 flex-wrap">
+                <button class="btn btn-teal" onclick="buildMonthReport()">
+                  <i class="fas fa-table-list me-1"></i> สร้างรายงาน</button>
+                <button class="btn btn-soft" onclick="printMonthReport()">
+                  <i class="fas fa-print me-1"></i> พิมพ์</button>
+                <button class="btn btn-soft" onclick="exportMonthReport()">
+                  <i class="fas fa-file-excel me-1"></i> Excel</button>
+              </div>
+            </div>
+            <div class="no-print mt-3" id="mr-sign-edit"></div>
+          </div>
+          <div class="card2 card2-pad"><div id="mr-preview"></div></div>
+        </div>
+        <div id="sc-body">
+        <div class="card2 card2-pad mb-3 no-print">
+          <div class="row g-2 align-items-end">
+            <div class="col-md-4 col-xl"><label class="form-label">หมวดหมู่</label>
+              <div class="catpk" data-catpk="sc-cat"></div></div>
+            <div class="col-md-4 col-xl drug-only"><label class="form-label" for="sc-dgroup">กลุ่มยา</label>
+              <select class="form-select" id="sc-dgroup">
+                <option value="ALL">ทุกกลุ่ม</option>
+                <option value="ทั่วไป">ยาทั่วไป</option>
+                <option value="NCDs">ยาโรคเรื้อรัง (NCDs)</option>
+              </select></div>
+            <div class="col-md-4 col-xl"><label class="form-label" for="sc-item-q">รายการ</label>
+              <!-- พิมพ์ค้นหาได้เหมือนหน้าบันทึกรับ-จ่าย · เว้นว่าง = ทุกรายการ -->
+              <div class="ipk ipk-field">
+                <input type="text" class="form-control ipk-input" id="sc-item-q"
+                  placeholder="ทุกรายการ — พิมพ์ค้นหา" autocomplete="off" spellcheck="false"
+                  onfocus="ipkFocus('sc',this)" oninput="ipkFilter('sc',this)"
+                  onkeydown="ipkKey(event,'sc',this)" onblur="ipkBlur('sc',this)">
+                <button type="button" class="ipk-x" id="sc-item-x" style="display:none"
+                  onclick="scItemClear()" title="ดูทุกรายการ"><i class="fas fa-xmark"></i></button>
+              </div>
+              <input type="hidden" id="sc-item" value=""></div>
+            <div class="col-md-4 col-xl"><label class="form-label" for="sc-period">ช่วงเวลา</label>
+              <select class="form-select" id="sc-period" onchange="scPeriodApply(this.value)"></select></div>
+            <div class="col-md-4 col-xl"><label class="form-label" for="sc-from">ตั้งแต่</label>
+              <input type="date" class="form-control" id="sc-from"></div>
+            <div class="col-md-4 col-xl"><label class="form-label" for="sc-to">ถึง</label>
+              <input type="date" class="form-control" id="sc-to"></div>
+            <div class="col-md-4 col-xl d-grid gap-2">
+              <button class="btn btn-teal" onclick="loadStockCard()"><i class="fas fa-magnifying-glass me-1"></i> ค้นหา</button>
+            </div>
+          </div>
+          <div class="d-flex gap-2 mt-3 flex-wrap align-items-center">
+            <!-- เฉพาะรายงานรับ-จ่าย: ดูเฉพาะรับ/เฉพาะจ่าย -->
+            <select class="form-select form-select-sm d-none" style="width:auto" id="sc-dir" onchange="scRegroup();updateStockCardHead()" title="แสดงเฉพาะทิศทาง">
+              <option value="ALL">ทั้งรับและจ่าย</option>
+              <option value="IN">รับเท่านั้น</option>
+              <option value="OUT">จ่ายเท่านั้น</option>
+            </select>
+            <select class="form-select form-select-sm" style="width:auto" id="sc-orient" onchange="onScOrientChange()" title="แนวกระดาษตอนพิมพ์">
+              <option value="landscape">พิมพ์แนวนอน (แนะนำ)</option>
+              <option value="portrait">พิมพ์แนวตั้ง</option>
+            </select>
+            <button class="btn btn-sm btn-teal" onclick="printStockCard()"><i class="fas fa-print me-1"></i> พิมพ์เอกสาร</button>
+            <button class="btn btn-sm btn-soft" onclick="exportStockCard()"><i class="fas fa-file-excel me-1"></i> ส่งออก Excel</button>
+            <button class="btn btn-sm btn-soft" onclick="showLotTable()"><i class="fas fa-boxes-stacked me-1"></i> ดูคงเหลือแยก Lot</button>
+            <span class="ms-auto d-flex align-items-center gap-2" id="sc-format">
+              <label class="hint mb-0" for="sc-mode"><i class="fas fa-file-lines me-1"></i> รูปแบบพิมพ์</label>
+              <select class="form-select form-select-sm" style="width:auto" id="sc-group" onchange="scRegroup()" title="การจัดเรียงในรายงาน">
+                <option value="form">แบบฟอร์ม รบ.301 — ทะเบียนควบคุมยา (แนะนำ)</option>
+                <option value="item">รวมตามรายการยา → Lot</option>
+                <option value="cat">แยกตามหมวดหมู่ → รายการยา</option>
+                <option value="date">ตามวันที่ — สรุปรายวัน</option>
+                <option value="month">ตามเดือน — สรุปรายเดือน</option>
+                <option value="batch">ตามรอบการบันทึก (ชุดบันทึก)</option>
+              </select>
+              <select class="form-select form-select-sm" style="width:auto" id="sc-mode" onchange="loadStockCard()">
+                <option value="move">ความเคลื่อนไหว รับ-จ่าย</option>
+                <option value="lot">ยอดคงเหลือแยก Lot</option>
+              </select>
+              <span id="sc-formopts" class="d-flex align-items-center gap-2">
+                <select class="form-select form-select-sm" style="width:auto" id="sc-unit" onchange="onScFormOpt()" title="หน่วยของจำนวนในแบบฟอร์ม">
+                  <option value="auto">หน่วยอัตโนมัติ</option>
+                  <option value="pack">จำนวนเป็นหน่วยใหญ่</option>
+                  <option value="base">จำนวนเป็นหน่วยย่อย</option>
+                </select>
+                <label class="hint mb-0 d-flex align-items-center gap-1" style="white-space:nowrap">
+                  <input type="checkbox" id="sc-pb" checked onchange="onScFormOpt()"> 1 รายการ/หน้า</label>
+              </span>
+            </span>
+          </div>
+        </div>
+        <div class="card2 card2-pad print-area">
+          <div class="print-only doc-head" id="sc-print-head"></div>
+          <div class="print-only doc-meta" id="sc-print-meta"></div>
+          <div id="sc-result"></div>
+          <div class="sign-wrap print-only" id="sc-print-sign"></div>
+          <div class="no-print mt-3" id="sc-sign-edit"></div>
+        </div>
+        </div>
+      </div>
+
+      <!-- ======================= ใบเบิกส่วนกลาง ======================= -->
+      <div class="page" id="pg-requisition">
+        <div class="hero g-req">
+          <div class="hero-body">
+            <div class="eyebrow">Requisition</div>
+            <h4>ใบเบิกยาและเวชภัณฑ์</h4>
+            <div class="sub">เบิกเข้าคลังจากส่วนกลาง และคุมการเบิกจ่ายภายในหน่วยงาน — แยกเป็นคนละใบ</div>
+          </div>
+        </div>
+
+        <!-- สองใบนี้คนละทิศทางกัน ส่วนกลาง = ของเข้าคลัง · ย่อย = ของออกจากคลัง
+             จึงแยกเป็นแท็บ ไม่ปนกันในหน้าเดียว -->
+        <div class="seg seg-wide mb-3 no-print" id="req-tabs">
+          <button class="seg-btn on" onclick="reqTab('central')">
+            <i class="fas fa-truck-ramp-box me-1"></i> ใบเบิกส่วนกลาง</button>
+          <button class="seg-btn d-none" onclick="reqTab('sub')">
+            <i class="fas fa-clipboard-list me-1"></i> ใบเบิกย่อย (ทะเบียนคุมการเบิกจ่าย)</button>
+        </div>
+
+        <div id="req-pane-central">
+        <div class="card2 card2-pad mb-3 no-print">
+          <div class="row g-2 align-items-end">
+            <div class="col-md-2"><label class="form-label" for="req-year">ปีงบประมาณ</label>
+              <input type="text" class="form-control" id="req-year" inputmode="numeric" maxlength="4" onchange="loadReqRounds()"></div>
+            <div class="col-md-3"><label class="form-label" for="req-round">รอบเบิก</label>
+              <select class="form-select" id="req-round" onchange="onReqRoundChange()"></select></div>
+            <div class="col-md-2"><label class="form-label" for="req-from">เดือนเริ่ม</label>
+              <input type="month" class="form-control" id="req-from"></div>
+            <div class="col-md-2"><label class="form-label" for="req-to">เดือนสิ้นสุด</label>
+              <input type="month" class="form-control" id="req-to"></div>
+            <div class="col-md-3 d-grid">
+              <button class="btn btn-teal" onclick="buildRequisition()"><i class="fas fa-wand-magic-sparkles me-1"></i> สร้างร่างใบเบิก</button>
+              <button class="btn btn-soft" onclick="openRoundImport()"><i class="fas fa-clock-rotate-left me-1"></i> นำเข้ารอบย้อนหลัง</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="req-draft" style="display:none">
+          <div class="card2 card2-pad mb-3 no-print">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div>
+                <div class="sec-title"><i class="fas fa-table-list"></i> ร่างใบเบิก <span class="pill p-violet" id="req-period">—</span></div>
+                <div class="sec-sub" id="req-meta">—</div>
+              </div>
+              <div class="d-flex gap-2 flex-wrap">
+                <button class="btn btn-sm btn-soft" onclick="reqFillSuggest()"><i class="fas fa-wand-sparkles me-1"></i> เติมค่าแนะนำทั้งหมด</button>
+                <button class="btn btn-sm btn-soft" onclick="reqExportExcel()"><i class="fas fa-file-excel me-1"></i> ส่งออก Excel</button>
+                <button class="btn btn-sm btn-soft" onclick="printPage()"><i class="fas fa-print me-1"></i> พิมพ์ใบเบิก</button>
+                <button class="btn btn-sm btn-teal" onclick="saveRequisitionDraft()"><i class="fas fa-floppy-disk me-1"></i> บันทึกใบเบิก</button>
+              </div>
+            </div>
+            <div class="info-box mt-3">
+              <i class="fas fa-lightbulb me-1"></i>
+              ค่าแนะนำ = ยอดที่ใช้ไปในรอบนี้ ปัดขึ้นเป็น<b>จำนวนเต็มหน่วยใหญ่</b> — แก้ตัวเลขเองได้ทุกแถวก่อนบันทึก
+            </div>
+            <div id="req-unit-help" class="mt-3"></div>
+          </div>
+          <div class="card2 card2-pad">
+            <div id="req-lines"></div>
+            <div class="no-print mt-3" id="req-sign-edit"></div>
+            <div class="sign-wrap print-only" id="req-print-sign"></div>
+          </div>
+        </div>
+
+        <div class="card2 card2-pad mt-3" id="cover-card">
+          <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3 no-print">
+            <div>
+              <div class="sec-title t-violet"><i class="fas fa-file-signature"></i> ใบปะหน้าใบเบิก</div>
+              <div class="sec-sub">เอกสารนำหน้าที่ส่งไปพร้อมรายการเบิก — คลิกที่ข้อความในเอกสารเพื่อแก้ได้ทุกช่อง</div>
+            </div>
+            <div class="d-flex gap-2 flex-wrap align-items-end">
+              <div>
+                <label class="form-label mb-1" for="cover-req">ใช้ข้อมูลจากใบเบิก</label>
+                <select class="form-select form-select-sm" style="width:auto" id="cover-req" onchange="loadCover()"></select>
+              </div>
+              <button class="btn btn-sm btn-soft" onclick="saveCover()"><i class="fas fa-floppy-disk me-1"></i> บันทึกใบปะหน้า</button>
+              <button class="btn btn-sm btn-soft admin-only" onclick="saveCoverAsDefault()"><i class="fas fa-thumbtack me-1"></i> ตั้งเป็นค่าตั้งต้น</button>
+              <button class="btn btn-sm btn-teal" onclick="printCover()"><i class="fas fa-print me-1"></i> พิมพ์ใบปะหน้า</button>
+            </div>
+          </div>
+          <div id="cover-doc"></div>
+        </div>
+
+        <div class="card2 card2-pad mt-3">
+          <div class="sec-title"><i class="fas fa-folder-open"></i> ใบเบิกที่บันทึกไว้</div>
+          <div class="sec-sub mb-3">เมื่อของมาถึง กดสร้างชุดรับเข้าจากใบเบิกได้เลย</div>
+          <div id="req-history"></div>
+        </div>
+        </div><!-- /req-pane-central -->
+
+        <!-- ================= ใบเบิกย่อย ================= -->
+        <div id="req-pane-sub" style="display:none">
+          <div class="card2 card2-pad mb-3 no-print">
+            <div class="c-head">
+              <div class="c-title"><i class="fas fa-clipboard-list t-out"></i> ทะเบียนคุมการเบิกจ่าย</div>
+              <div class="c-sub">ดึงรายการที่จ่ายออกไปใช้จริงมากรอกในแบบฟอร์มให้เลย
+                ไม่ต้องคัดลอกมือซ้ำ — เว้นบรรทัดว่างท้ายตารางไว้เขียนเพิ่มได้</div>
+            </div>
+            <div class="row g-2 align-items-end">
+              <div class="col-md-2"><label class="form-label" for="sr-kind">ชนิดทะเบียน</label>
+                <select class="form-select" id="sr-kind">
+                  <option value="ยา">ยา</option>
+                  <option value="เวชภัณฑ์">เวชภัณฑ์</option>
+                  <option value="ยาและเวชภัณฑ์">ยาและเวชภัณฑ์</option>
+                </select></div>
+              <div class="col-md-2"><label class="form-label" for="sr-fy">ปีงบประมาณ</label>
+                <select class="form-select" id="sr-fy" onchange="srFiscalChange()"></select></div>
+              <div class="col-md-2"><label class="form-label" for="sr-from">ตั้งแต่วันที่</label>
+                <input type="date" class="form-control" id="sr-from"></div>
+              <div class="col-md-2"><label class="form-label" for="sr-to">ถึงวันที่</label>
+                <input type="date" class="form-control" id="sr-to"></div>
+              <div class="col-md-2"><label class="form-label">หมวดหมู่</label>
+                <div class="catpk" data-catpk="sr-cat"></div></div>
+              <div class="col-md-2 drug-only"><label class="form-label" for="sr-group">กลุ่มยา</label>
+                <select class="form-select" id="sr-group">
+                  <option value="ALL">ทุกกลุ่ม</option>
+                  <option value="ทั่วไป">ยาทั่วไป</option>
+                  <option value="NCDs">ยา NCDs</option>
+                </select></div>
+            </div>
+            <div class="row g-2 align-items-end mt-1">
+              <div class="col-md-3"><label class="form-label" for="sr-blank">บรรทัดว่างท้ายตาราง</label>
+                <select class="form-select" id="sr-blank">
+                  <option value="0">ไม่เว้น</option>
+                  <option value="5" selected>5 บรรทัด</option>
+                  <option value="10">10 บรรทัด</option>
+                  <option value="20">20 บรรทัด (เขียนมือทั้งแผ่น)</option>
+                </select></div>
+              <div class="col-md-3"><label class="form-label" for="sr-unit">หน่วยที่แสดง</label>
+                <select class="form-select" id="sr-unit">
+                  <option value="pack">หน่วยใหญ่ (กล่อง/ขวด)</option>
+                  <option value="base">หน่วยย่อย (เม็ด/ml)</option>
+                </select></div>
+              <div class="col-md-6 d-flex gap-2 flex-wrap">
+                <button class="btn btn-teal" onclick="buildSubRegister()">
+                  <i class="fas fa-table-list me-1"></i> สร้างทะเบียน</button>
+                <button class="btn btn-soft" onclick="printSubRegister()">
+                  <i class="fas fa-print me-1"></i> พิมพ์</button>
+                <button class="btn btn-soft" onclick="exportSubRegister()">
+                  <i class="fas fa-file-excel me-1"></i> ส่งออก Excel</button>
+              </div>
+            </div>
+          </div>
+          <div class="card2 card2-pad"><div id="sr-preview"></div></div>
+        </div>
+
+      </div>
+
+      <!-- ======================= รายงานอัตราการใช้ · รายการหมดสต็อก (CF-0.2.6) ======================= -->
+      <div class="page" id="pg-usage">
+        <div class="hero g-card">
+          <div class="hero-body">
+            <div class="eyebrow">Usage report</div>
+            <h4>รายงานอัตราการใช้</h4>
+            <div class="sub">ยอดเบิกใช้ต่อเดือนของแต่ละรายการ</div>
+          </div>
+        </div>
+        <div class="seg seg-wide mb-3 no-print" id="us-seg">
+          <button class="seg-btn on" data-v="usage" onclick="usPage('usage')"><i class="fas fa-chart-column me-1"></i> อัตราการใช้</button>
+          <button class="seg-btn" data-v="stockout" onclick="usPage('stockout')"><i class="fas fa-box-open me-1"></i> รายการหมดสต็อก</button>
+        </div>
+
+        <div id="us-pane-usage">
+          <div class="card2 card2-pad mb-3 no-print">
+            <div class="row g-2 align-items-end">
+              <div class="col-md-2"><label class="form-label" for="us-span">ช่วง</label>
+                <select class="form-select" id="us-span">
+                  <option value="1">1 เดือน</option>
+                  <option value="3" selected>3 เดือนย้อนหลัง</option>
+                  <option value="6">6 เดือนย้อนหลัง</option>
+                </select></div>
+              <div class="col-md-2"><label class="form-label" for="us-end">ถึงเดือน</label>
+                <input type="month" class="form-control" id="us-end"></div>
+              <div class="col-md-2 drug-only"><label class="form-label" for="us-group">กลุ่มยา</label>
+                <select class="form-select" id="us-group">
+                  <option value="ALL">ทุกกลุ่ม</option><option value="ทั่วไป">ยาทั่วไป</option><option value="NCDs">ยาโรคเรื้อรัง (NCDs)</option>
+                </select></div>
+              <div class="col-md-2"><label class="form-label">หมวดหมู่</label><div class="catpk" data-catpk="us-cat"></div></div>
+              <div class="col-md-2"><label class="form-label" for="us-sort">เรียงตาม</label>
+                <select class="form-select" id="us-sort" onchange="renderUsageReport()">
+                  <option value="cat">หมวด → ชื่อ</option><option value="value">มูลค่ามาก → น้อย</option><option value="qty">จำนวนมาก → น้อย</option>
+                </select></div>
+              <div class="col-md-2 d-flex gap-2 flex-wrap">
+                <button class="btn btn-teal" onclick="buildUsageReport()"><i class="fas fa-table-list me-1"></i> สร้างรายงาน</button>
+                <select class="form-select us-orient" style="width:auto" onchange="usSetOrient(this.value)" title="แนวกระดาษตอนพิมพ์">
+                  <option value="portrait">แนวตั้ง</option><option value="landscape">แนวนอน</option></select>
+                <button class="btn btn-soft" onclick="printUsageDoc('us-doc', 'รายงานอัตราการใช้')" title="พิมพ์"><i class="fas fa-print"></i></button>
+                <button class="btn btn-soft" onclick="exportUsageReport()"><i class="fas fa-file-excel"></i></button>
+              </div>
+            </div>
+          </div>
+          <div class="card2 card2-pad"><div id="us-result"></div></div>
+        </div>
+
+        <div id="us-pane-stockout" style="display:none">
+          <div class="card2 card2-pad mb-3 no-print">
+            <div class="row g-2 align-items-end">
+              <div class="col-md-2 drug-only"><label class="form-label" for="so-group">กลุ่มยา</label>
+                <select class="form-select" id="so-group" onchange="renderStockoutReport()">
+                  <option value="ALL">ทุกกลุ่ม</option><option value="ทั่วไป">ยาทั่วไป</option><option value="NCDs">ยาโรคเรื้อรัง (NCDs)</option>
+                </select></div>
+              <div class="col-md-3"><label class="form-label">หมวดหมู่</label><div class="catpk" data-catpk="so-cat"></div></div>
+              <div class="col-md-3"><label class="form-check-label d-flex align-items-center gap-2 mb-2">
+                <input type="checkbox" class="form-check-input" id="so-low" onchange="renderStockoutReport()"> รวมรายการใกล้หมด (ต่ำกว่าขั้นต่ำ)</label></div>
+              <div class="col-md-4 d-flex gap-2 flex-wrap">
+                <button class="btn btn-teal" onclick="buildStockoutReport()"><i class="fas fa-rotate me-1"></i> ตรวจใหม่</button>
+                <select class="form-select us-orient" style="width:auto" onchange="usSetOrient(this.value)" title="แนวกระดาษตอนพิมพ์">
+                  <option value="portrait">แนวตั้ง</option><option value="landscape">แนวนอน</option></select>
+                <button class="btn btn-soft" onclick="printUsageDoc('so-doc', 'รายการหมดสต็อก')"><i class="fas fa-print me-1"></i> พิมพ์</button>
+                <button class="btn btn-soft" onclick="exportStockoutReport()"><i class="fas fa-file-excel me-1"></i> Excel</button>
+              </div>
+            </div>
+          </div>
+          <div class="card2 card2-pad"><div id="so-result"></div></div>
+        </div>
+      </div>
+
+      <!-- ======================= มูลค่ายา ======================= -->
+      <div class="page" id="pg-value">
+        <div class="hero g-value">
+          <div class="hero-body">
+            <div class="eyebrow">Cost &amp; Loss</div>
+            <h4>มูลค่ายาและการสูญเสีย</h4>
+            <div class="sub">คิดด้วยราคาทุนของ Lot ที่รับเข้าจริง — เห็นทั้งมูลค่าซื้อเข้าและมูลค่าที่เสียไป</div>
+          </div>
+        </div>
+        <!-- แถบตัวกรองกลุ่มยา — คุมทั้งหน้า ทุกตัวเลขข้างล่างเปลี่ยนตามนี้ -->
+        <div id="value-filter" class="vfilter drug-only"></div>
+
+        <div id="value-warning"></div>
+
+        <!-- ===== แถบที่ 1: ตัวเลขรวม ===== -->
+        <div class="dash-band">
+          <div class="band-head">
+            <div class="band-ic b-teal"><i class="fas fa-coins"></i></div>
+            <div>
+              <div class="band-title">ตัวเลขรวมของช่วงที่ดู</div>
+              <div class="band-sub" id="value-scope">มูลค่าคงคลังตอนนี้ และยอดสะสมย้อนหลัง</div>
+            </div>
+          </div>
+          <div class="tiles" id="value-tiles"></div>
+        </div>
+
+        <!-- ===== แถบที่ 2: ภาพรวมเป็นกราฟ ===== -->
+        <div class="dash-band">
+          <div class="band-head">
+            <div class="band-ic b-blue"><i class="fas fa-chart-line"></i></div>
+            <div>
+              <div class="band-title">ภาพรวมมูลค่า</div>
+              <div class="band-sub">ดูแนวโน้มรายเดือน และสัดส่วนของที่ยังอยู่ในคลัง</div>
+            </div>
+          </div>
+          <div class="row g-3">
+            <div class="col-xl-7">
+              <div class="card2 card2-pad tint-blue">
+                <div class="c-head">
+                  <div class="c-title"><i class="fas fa-chart-column t-blue"></i> มูลค่ารายเดือน</div>
+                  <div class="c-sub">แท่งสีคือมูลค่าสูญเสียแยกตามสาเหตุ เส้นคือมูลค่าซื้อเข้า</div>
+                </div>
+                <div class="chart-box" style="height:270px"><canvas id="value-chart"></canvas></div>
+              </div>
+            </div>
+            <div class="col-xl-5">
+              <div class="card2 card2-pad tint-violet">
+                <div class="c-head">
+                  <div class="c-title"><i class="fas fa-shapes t-violet"></i> มูลค่าคงคลังตามหมวด</div>
+                  <div class="c-sub">รวมทุก Lot ที่ยังมีของ</div>
+                </div>
+                <div class="chart-box" style="height:270px"><canvas id="value-cat-chart"></canvas></div>
+              </div>
+            </div>
+          </div>
+          <div class="card2 card2-pad tint-slate mt-3 drug-only" id="value-groups"></div>
+        </div>
+
+        <!-- ===== แถบแนวโน้มการใช้ยา — ใช้อะไรมาก เดือนละเท่าไร ต่อรอบเบิกเท่าไร ===== -->
+        <div class="dash-band">
+          <div class="band-head">
+            <div class="band-ic b-teal"><i class="fas fa-chart-line"></i></div>
+            <div>
+              <div class="band-title">แนวโน้มการใช้ยา</div>
+              <div class="band-sub">ยอดเบิกใช้จริง (ใช้งานปกติ) แยกหมวดและรายการ — ดูว่าใช้อะไรมาก เดือนละเท่าไร รอบเบิกละเท่าไร</div>
+            </div>
+          </div>
+          <div class="card2 card2-pad">
+            <div class="ut-bar" id="ut-bar"></div>
+            <div class="chart-box" style="height:300px"><canvas id="usage-chart"></canvas></div>
+            <div id="ut-note" class="hint mt-2"></div>
+          </div>
+          <div class="card2 card2-pad mt-3">
+            <div class="c-head">
+              <div class="c-head-row">
+                <div class="c-title"><i class="fas fa-ranking-star t-teal"></i> รายการที่ใช้มากที่สุด</div>
+                <button class="btn btn-sm btn-soft" onclick="exportUsageTrend()"><i class="fas fa-file-excel me-1"></i> ส่งออก Excel</button>
+              </div>
+              <div class="c-sub">เรียงตามมูลค่าที่ใช้ — กดชื่อรายการเพื่อดูกราฟรายเดือนของรายการนั้น</div>
+            </div>
+            <div id="ut-table"></div>
+          </div>
+        </div>
+
+        <!-- ===== แถบที่ 3: ตารางและการคิดยอด ===== -->
+        <div class="dash-band">
+          <div class="band-head">
+            <div class="band-ic b-indigo"><i class="fas fa-table-list"></i></div>
+            <div>
+              <div class="band-title">ตารางและการคิดยอด</div>
+              <div class="band-sub">ตัวเลขรายเดือนสำหรับอ้างอิง และเครื่องคิดยอดเฉพาะหมวดที่ต้องการ</div>
+            </div>
+          </div>
+          <div class="card2 card2-pad">
+            <div class="c-head">
+              <div class="c-head-row">
+                <div class="c-title"><i class="fas fa-table t-blue"></i> ตารางสรุปรายเดือน</div>
+                <div class="d-flex gap-2">
+                  <button class="btn btn-sm btn-soft" onclick="exportValueReport()"><i class="fas fa-file-excel me-1"></i> ส่งออก Excel</button>
+                  <button class="btn btn-sm btn-soft admin-only" onclick="openCloseMonth()"><i class="fas fa-lock me-1"></i> ปิดยอดเดือน</button>
+                </div>
+              </div>
+              <div class="c-sub">ปิดยอดเดือนที่ผ่านไปแล้วเพื่อล็อกตัวเลขไว้อ้างอิง</div>
+            </div>
+            <div id="value-table"></div>
+          </div>
+
+          <div class="card2 card2-pad tint-green mt-3">
+            <div class="c-head">
+              <div class="c-title"><i class="fas fa-calculator t-teal"></i> คิดยอดเฉพาะที่เลือก</div>
+              <div class="c-sub">ติ๊กเลือกหมวดหมู่ที่ต้องการ ระบบคิดมูลค่ารวมให้ทันที (อยู่ในกลุ่มยาที่กรองไว้ด้านบน)</div>
+            </div>
+            <div id="value-picker"></div>
+            <div id="value-sum" class="mt-3"></div>
+          </div>
+
+          <div class="card2 card2-pad mt-3">
+            <div class="c-head">
+              <div class="c-head-row">
+                <div class="c-title"><i class="fas fa-boxes-stacked t-cyan"></i> มูลค่าคงคลังรายรายการ</div>
+                <button class="btn btn-sm btn-soft" onclick="exportValueItems()">
+                  <i class="fas fa-file-excel me-1"></i> ส่งออกที่เลือก
+                </button>
+              </div>
+              <div class="c-sub">เรียงจากมูลค่ามากไปน้อย — คลิกชื่อเพื่อดูแนวโน้มราคาทุน</div>
+            </div>
+            <div id="value-items"></div>
+          </div>
+        </div>
+
+        <!-- ===== แถบที่ 4: แผนจัดการของใกล้หมดอายุ ===== -->
+        <div class="dash-band">
+          <div class="band-head">
+            <div class="band-ic b-amber"><i class="fas fa-clipboard-list"></i></div>
+            <div>
+              <div class="band-title">แผนจัดการยาใกล้หมดอายุ</div>
+              <div class="band-sub">เทียบของที่เหลือกับอัตราการใช้จริง แล้วบอกว่าแต่ละ Lot ควรทำอย่างไร · ใช้แทนรายการไหนได้บ้างเพื่อระบายให้หมดทัน</div>
+            </div>
+          </div>
+          <div class="card2 card2-pad tint-amber">
+            <div class="c-head">
+              <div class="c-head-row">
+                <div class="c-title"><i class="fas fa-wand-magic-sparkles t-amber"></i> วิเคราะห์ Lot ที่ต้องรีบใช้</div>
+                <div class="d-flex gap-2 flex-wrap">
+                  <select class="form-select form-select-sm" style="width:auto" id="xp-horizon" title="ดู Lot ที่จะหมดอายุภายในกี่วัน">
+                    <option value="">ตามเกณฑ์เตือนในตั้งค่า</option>
+                    <option value="180" selected>มองล่วงหน้า 6 เดือน</option>
+                    <option value="365">มองล่วงหน้า 1 ปี</option>
+                  </select>
+                  <button class="btn btn-sm btn-grad-ai" onclick="loadExpiryPlan()"><i class="fas fa-wand-magic-sparkles me-1"></i> วิเคราะห์แนวทาง</button>
+                  <button class="btn btn-sm btn-soft d-none" id="xp-print" onclick="printExpiryPlan()"><i class="fas fa-print me-1"></i> พิมพ์แผน</button>
+                </div>
+              </div>
+              <div class="c-sub">กดปุ่มวิเคราะห์เมื่อต้องการ — ใช้เวลาสักครู่เพราะต้องคำนวณอัตราการใช้ย้อนหลัง</div>
+            </div>
+            <div id="expiry-plan"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======================= ใบตัดจำหน่าย ======================= -->
+      <!-- ============ เอกสารเปล่า ============ -->
+      <div class="page" id="pg-blankdocs">
+        <div class="hero g-blank">
+          <div class="hero-body">
+            <div class="eyebrow">Blank forms</div>
+            <h4>เอกสารเปล่า &amp; ดาวน์โหลด</h4>
+            <div class="sub">แบบฟอร์มว่างไว้เขียนมือ — กด PDF เพื่อพิมพ์หรือบันทึกเป็นไฟล์ · กด Excel เพื่อดาวน์โหลดไปกรอกในคอมพิวเตอร์ · โปรแกรมพิมพ์สติกเกอร์เก็บไว้ในเครื่อง</div>
+          </div>
+        </div>
+        <div class="card2 card2-pad mb-3">
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="bd-fill" checked onchange="bdFillChange(this.checked)">
+            <label class="form-check-label" for="bd-fill"><b>ใส่ชื่อหน่วยงาน อำเภอ จังหวัด และผู้ลงนามจากหน้าตั้งค่าให้เลย</b>
+              <span class="hint d-block">ปิด = เว้นเส้นประไว้เขียนเองทุกช่อง (ใช้แจกหน่วยงานอื่นได้)</span></label>
+          </div>
+          <div class="hint mt-2"><i class="fas fa-circle-info me-1"></i>
+            ปุ่ม PDF เปิดหน้าต่างพิมพ์ — เลือกเครื่องพิมพ์ หรือเลือกปลายทาง <b>"บันทึกเป็น PDF"</b> (Save as PDF) เพื่อเก็บเป็นไฟล์ ·
+            ต้องการหลายแผ่นตั้งจำนวนสำเนาในหน้าต่างพิมพ์ · ไฟล์ Excel มีเส้นตารางพร้อม และใบตัดจำหน่ายคิดมูลค่ารวมให้เอง</div>
+        </div>
+        <div class="bd-grid" id="bd-list"></div>
+      </div>
+
+      <div class="page" id="pg-disposal">
+        <div class="hero g-disp">
+          <div class="hero-body">
+            <div class="eyebrow">Disposal</div>
+            <h4>ทะเบียนใบตัดจำหน่าย</h4>
+            <div class="sub">ยาหมดอายุ ชำรุด และสูญหาย ต้องมีเอกสารและผู้อนุมัติทุกครั้ง</div>
+          </div>
+        </div>
+        <div class="card2 card2-pad mb-3 no-print">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <div class="sec-title t-rose"><i class="fas fa-file-signature"></i> เอกสารทั้งหมด</div>
+              <div class="sec-sub">กดที่เลขที่เอกสารเพื่อเปิดแบบฟอร์มสำหรับพิมพ์</div>
+            </div>
+            <button class="btn btn-sm btn-grad-disp" onclick="goPage('batch'); setTimeout(function(){setBatchMode('DISPOSAL')},60)">
+              <i class="fas fa-plus me-1"></i> ตัดจำหน่ายรายการใหม่</button>
+          </div>
+        </div>
+        <div class="card2 card2-pad no-print"><div id="disposal-list"></div></div>
+        <div class="card2 mt-3 print-area" id="disposal-doc-wrap" style="display:none">
+          <div class="d-flex justify-content-end gap-2 p-3 no-print">
+            <button class="btn btn-sm btn-soft" onclick="document.getElementById('disposal-doc-wrap').style.display='none'">ปิด</button>
+            <button class="btn btn-sm btn-teal" onclick="printPage()"><i class="fas fa-print me-1"></i> พิมพ์แบบฟอร์ม</button>
+          </div>
+          <div id="disposal-doc"></div>
+        </div>
+      </div>
+
+      <!-- ======================= ทะเบียนยา ======================= -->
+      <div class="page" id="pg-items">
+        <div class="hero g-items">
+          <div class="hero-body">
+            <div class="eyebrow">Master Data</div>
+            <h4>ทะเบียนยาและวัสดุ</h4>
+            <div class="sub">นำเข้าจากไฟล์ใบเบิกส่วนกลางได้ แล้วแก้หน่วยนับทุกช่องก่อนบันทึก</div>
+          </div>
+        </div>
+        <div class="card2 card2-pad mb-3">
+          <div class="row g-2 align-items-end mb-3">
+            <div class="col-md-3"><label class="form-label" for="item-search">ค้นหา</label>
+              <input type="text" class="form-control" id="item-search" placeholder="ชื่อยา ชื่อสามัญ หรือรหัส" oninput="renderItems()"></div>
+            <div class="col-md-2"><label class="form-label" for="item-cat">หมวดหมู่</label>
+              <select class="form-select" id="item-cat" onchange="renderItems()"></select></div>
+            <div class="col-md-2 drug-only"><label class="form-label" for="item-group">กลุ่มยา</label>
+              <select class="form-select" id="item-group" onchange="renderItems()">
+                <option value="ALL">ทุกกลุ่ม</option>
+                <option value="ทั่วไป">ยาทั่วไป</option>
+                <option value="NCDs">ยาโรคเรื้อรัง (NCDs)</option>
+              </select></div>
+            <div class="col-md-3"><label class="form-label" for="item-status">สถานะ</label>
+              <select class="form-select" id="item-status" onchange="renderItems()">
+                <option value="ใช้งาน">เฉพาะที่ใช้งาน</option>
+                <option value="ALL">ทุกสถานะ</option>
+                <option value="ยกเลิก">เฉพาะที่ยกเลิก</option>
+                <option value="NOPRICE">ยังไม่มีราคาทุน</option>
+              </select></div>
+            <div class="col-md-2 d-grid">
+              <button class="btn btn-teal" onclick="openItemForm()"><i class="fas fa-plus me-1"></i> เพิ่มรายการ</button>
+            </div>
+          </div>
+          <div class="d-flex gap-2 flex-wrap align-items-center">
+            <div id="item-bulk" class="d-none w-100"></div>
+            <button class="btn btn-sm btn-teal sup-only" onclick="openSupplyCatalog()"><i class="fas fa-book-medical me-1"></i> เลือกจากบัญชีพัสดุ รพ.</button>
+            <button class="btn btn-sm btn-soft sup-only" onclick="openSupplyImport()"><i class="fas fa-file-import me-1"></i> นำเข้าบัญชีพัสดุ (Excel)</button>
+            <button class="btn btn-sm btn-soft drug-only" onclick="openImportCentral()"><i class="fas fa-file-import me-1"></i> นำเข้าไฟล์ส่วนกลาง</button>
+            <button class="btn btn-sm btn-soft drug-only" onclick="openDrugGroupImport()"><i class="fas fa-heart-pulse me-1"></i> นำเข้ากลุ่มยา</button>
+            <button class="btn btn-sm btn-soft admin-only drug-only" onclick="openLegacyImport()"><i class="fas fa-database me-1"></i> ย้ายข้อมูลระบบเดิม</button>
+            <button class="btn btn-sm btn-soft drug-only" onclick="openEpiVaccines()"><i class="fas fa-syringe me-1"></i> เพิ่มรายการวัคซีน</button>
+            <button class="btn btn-sm btn-soft drug-only" onclick="openItemTemplate()"><i class="fas fa-file-excel me-1"></i> แบบฟอร์ม Excel</button>
+            <button class="btn btn-sm btn-soft" onclick="openItemAudit()"><i class="fas fa-stethoscope me-1"></i> ตรวจสอบทะเบียน</button>
+            <button class="btn btn-sm btn-soft admin-only drug-only" onclick="fixTabletPackUnit()"><i class="fas fa-box me-1"></i> ตั้งยาเม็ดเป็นหน่วยกล่อง</button>
+          </div>
+        </div>
+        <div id="items-unit-help" class="mb-3"></div>
+        <div class="card2 card2-pad"><div id="items-table"></div></div>
+      </div>
+
+      <!-- ======================= จุดวัด & QR ======================= -->
+      <div class="page" id="pg-points">
+        <div class="hero g-temp">
+          <div class="hero-body">
+            <div class="eyebrow">Measuring Points &amp; QR</div>
+            <h4>จุดวัดอุณหภูมิและป้าย QR</h4>
+            <div class="sub">ตั้งเกณฑ์และ PIN ประจำจุด แล้วพิมพ์ป้าย QR ไปติดหน้าตู้</div>
+          </div>
+        </div>
+        <div class="mb-3 no-print" id="qr-url-warning" style="display:none"></div>
+        <div class="card2 card2-pad mb-3 no-print">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <div class="sec-title t-cyan"><i class="fas fa-location-dot"></i> ทะเบียนจุดวัด</div>
+              <div class="sec-sub">เพิ่มตู้เย็นใหม่ได้ตลอด ไม่ต้องแก้โค้ด</div>
+            </div>
+            <div class="d-flex gap-2 flex-wrap">
+              <button class="btn btn-sm btn-soft" onclick="printSystemQr()" title="QR สำหรับสแกนเปิดหน้าเข้าสู่ระบบ — ติดในห้องทำงาน"><i class="fas fa-right-to-bracket me-1"></i> ป้าย QR เข้าระบบ</button>
+              <button class="btn btn-sm btn-soft" onclick="printAllQrLabels()"><i class="fas fa-print me-1"></i> พิมพ์ป้าย QR ทุกจุด</button>
+              <button class="btn btn-sm btn-teal admin-only" onclick="openPointForm()"><i class="fas fa-plus me-1"></i> เพิ่มจุดวัด</button>
+            </div>
+          </div>
+        </div>
+        <div class="card2 card2-pad no-print mb-3"><div id="points-table"></div></div>
+
+        <div class="card2 card2-pad no-print mb-3">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+              <div class="sec-title t-green"><i class="fas fa-id-badge"></i> ผู้บันทึกอุณหภูมิและ PIN ส่วนตัว</div>
+              <div class="sec-sub">แต่ละคนจำ PIN ของตัวเองเลขเดียว สแกน QR ที่จุดไหนก็ใส่ PIN เดิม ระบบรู้ชื่อเอง</div>
+            </div>
+            <button class="btn btn-sm btn-teal admin-only" onclick="openRecorderForm()"><i class="fas fa-user-plus me-1"></i> เพิ่มผู้บันทึก</button>
+          </div>
+          <div id="recorders-table"></div>
+        </div>
+
+        <div class="card2 card2-pad admin-only no-print">
+          <div class="sec-title t-violet"><i class="fas fa-shield-halved"></i> ประวัติการเข้าใช้ผ่าน QR</div>
+          <div class="sec-sub mb-3">ทั้งที่บันทึกสำเร็จและที่ใส่ PIN ผิด</div>
+          <div id="qr-log"></div>
+        </div>
+        <div class="mt-3 print-area" id="qr-labels-wrap" style="display:none">
+          <div class="d-flex justify-content-end gap-2 mb-2 no-print">
+            <button class="btn btn-sm btn-soft" onclick="document.getElementById('qr-labels-wrap').style.display='none'">ปิด</button>
+            <button class="btn btn-sm btn-teal" onclick="printPage()"><i class="fas fa-print me-1"></i> พิมพ์</button>
+          </div>
+          <div id="qr-labels"></div>
+        </div>
+      </div>
+
+      <!-- ======================= ปีงบประมาณ ======================= -->
+      <div class="page" id="pg-fiscal">
+        <div class="hero g-set">
+          <div class="hero-body">
+            <div class="eyebrow">Fiscal Year</div>
+            <h4>ปีงบประมาณ</h4>
+            <div class="sub">ปีงบไทยเริ่ม 1 ต.ค. ถึง 30 ก.ย. ปีถัดไป — ดูยอดรายปี ปิดปีงบ และใช้ประวัติย้อนหลังวางแผนเบิกปีหน้า</div>
+          </div>
+        </div>
+
+        <div class="card2 card2-pad mb-3 tint-blue">
+          <div class="c-head c-head-row">
+            <div>
+              <div class="c-title"><i class="fas fa-calendar-check t-blue"></i> สรุปยอดรายปีงบประมาณ</div>
+              <div class="c-sub">คิดจากบันทึกรับ-จ่ายจริง ยกมาต้นปี รับเข้า เบิกใช้ สูญเสีย และคงเหลือปลายปี</div>
+            </div>
+            <div class="d-flex gap-2 flex-wrap align-items-end">
+              <select class="form-select form-select-sm w-auto" id="fy-year" onchange="loadFiscalSummary()"></select>
+              <button class="btn btn-sm btn-soft" onclick="exportFiscalSummary()"><i class="fas fa-file-excel me-1"></i> ส่งออก</button>
+            </div>
+          </div>
+          <div id="fy-tiles" class="kpi-grid mb-3"></div>
+          <div id="fy-table"></div>
+        </div>
+
+        <div class="card2 card2-pad mb-3 tint-indigo">
+          <div class="c-head c-head-row">
+            <div>
+              <div class="c-title"><i class="fas fa-chart-column t-violet"></i> อัตราการใช้ย้อนหลังและประมาณการปีหน้า</div>
+              <div class="c-sub">ตารางแบบเดียวกับไฟล์แผนเบิกของส่วนกลาง — ใช้วางแผนจำนวนที่จะเบิกปีงบถัดไป</div>
+            </div>
+            <div class="d-flex gap-2 flex-wrap align-items-end">
+              <select class="form-select form-select-sm w-auto" id="fy-back" onchange="loadUsageHistory()">
+                <option value="3" selected>ย้อนหลัง 3 ปี</option>
+                <option value="2">ย้อนหลัง 2 ปี</option>
+                <option value="4">ย้อนหลัง 4 ปี</option>
+                <option value="5">ย้อนหลัง 5 ปี</option>
+              </select>
+              <button class="btn btn-sm btn-soft" onclick="exportUsageHistory()"><i class="fas fa-file-excel me-1"></i> ส่งออกแผนเบิก</button>
+            </div>
+          </div>
+          <div id="fy-usage"></div>
+        </div>
+
+        <div class="card2 card2-pad admin-only tint-amber">
+          <div class="c-head">
+            <div class="c-title"><i class="fas fa-box-archive t-amber"></i> ปิดปีงบประมาณ</div>
+            <div class="c-sub">
+              เก็บสรุปยอดของปีนั้นแบบแช่แข็งไว้ถาวร สำรองไฟล์ทั้งก้อน และล็อกข้อมูลของปีนั้น
+              · ชีตใช้งานเก็บข้อมูล 2 ปีงบ ปีที่เก่ากว่านั้นย้ายไปไฟล์เก็บถาวรพร้อมลงยอดยกมาให้
+            </div>
+          </div>
+          <div id="fy-close"></div>
+        </div>
+      </div>
+
+      <!-- ======================= ตั้งค่าระบบ ======================= -->
+      <div class="page" id="pg-settings">
+        <div class="hero g-set">
+          <div class="hero-body">
+            <div class="eyebrow">System</div>
+            <h4>ตั้งค่าระบบ</h4>
+            <div class="sub">เลือกหัวข้อทางซ้าย แก้ทีละเรื่อง แล้วกดบันทึกของหัวข้อนั้น — ค่าที่บันทึกมีผลกับทั้งระบบทันที</div>
+          </div>
+        </div>
+
+        <!-- เมนูตั้งค่าแบบแบ่งหมวด (สร้างจาก SET_NAV ใน JsEnv) — จอเล็กเมนูเลื่อนแนวนอนอยู่ด้านบน -->
+        <div class="set-layout">
+        <aside class="set-side">
+          <div class="set-search"><i class="fas fa-magnifying-glass"></i>
+            <input type="search" id="set-q" placeholder="ค้นหา เช่น ผู้บริหาร · PIN · ปีงบ" autocomplete="off" oninput="setNavFilter(this.value)">
+          </div>
+          <nav id="set-nav"></nav>
+        </aside>
+        <div class="set-main">
+
+        <div class="set-tab" id="tab-general">
+          <div id="settings-form"></div>
+        </div>
+
+        <div class="set-tab" id="tab-onboard" style="display:none">
+          <div class="card2 card2-pad insight-card">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+              <div>
+                <div class="sec-title"><i class="fas fa-wand-magic-sparkles"></i> ตัวช่วยตั้งระบบ</div>
+                <div class="sec-sub">สำหรับหน่วยบริการที่เพิ่งทำสำเนาระบบไปใช้ — ตั้งชื่อหน่วยงาน บัญชีผู้ดูแล ทะเบียนยา และจุดวัด จบในหน้าเดียว</div>
+              </div>
+              <button class="btn btn-sm btn-grad-ai" onclick="openOnboard(true)"><i class="fas fa-rocket me-1"></i> เปิดตัวช่วย</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="set-tab" id="tab-users" style="display:none">
+          <div class="card2 card2-pad">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <div>
+                <div class="sec-title"><i class="fas fa-users-gear"></i> ผู้ใช้งานระบบ</div>
+                <div class="sec-sub">Viewer ดูอย่างเดียวและบันทึกอุณหภูมิได้ · Editor บันทึกคลังได้ · Admin จัดการทั้งหมด</div>
+              </div>
+              <button class="btn btn-sm btn-teal" onclick="openUserForm()"><i class="fas fa-plus me-1"></i> เพิ่มผู้ใช้</button>
+            </div>
+            <div id="users-table"></div>
+          </div>
+        </div>
+
+        <div class="set-tab" id="tab-stores" style="display:none">
+          <div class="card2 card2-pad">
+            <div class="sec-title"><i class="fas fa-warehouse"></i> คลังในระบบ</div>
+            <div class="sec-sub mb-3">แต่ละคลังเก็บข้อมูลในไฟล์ Google Sheet ของตัวเอง · ผู้รับผิดชอบกำหนดที่หัวข้อผู้ใช้งาน · ชื่อผู้ลงนามของแต่ละคลังตั้งที่หัวข้อผู้ลงนาม</div>
+            <div id="stores-panel"></div>
+          </div>
+        </div>
+
+        <div class="set-tab" id="tab-backup" style="display:none">
+          <div class="card2 card2-pad">
+            <div class="sec-title"><i class="fas fa-cloud-arrow-up"></i> สำรองข้อมูล</div>
+            <div class="sec-sub mb-3" id="backup-sub">สำรองรายวันเก็บ 30 วัน รายเดือนเก็บ 2 ปี และสำรองอัตโนมัติก่อนปรับยอดทุกครั้ง</div>
+            <div id="backup-panel"></div>
+          </div>
+        </div>
+
+        <div class="set-tab" id="tab-batches" style="display:none">
+          <div class="card2 card2-pad">
+            <div class="sec-title"><i class="fas fa-rotate-left"></i> ชุดบันทึกทั้งหมด</div>
+            <div class="sec-sub mb-3">ถ้ากรอกผิดทั้งชุด ย้อนกลับได้ที่นี่ — ระบบจะสำรองข้อมูลให้ก่อนเสมอ</div>
+            <div class="info-box mb-3" id="batches-hint"></div>
+            <div id="batches-table"></div>
+          </div>
+        </div>
+
+        <div class="set-tab" id="tab-speed" style="display:none">
+          <div class="card2 card2-pad">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+              <div>
+                <div class="sec-title"><i class="fas fa-gauge-high"></i> ตรวจความเร็วระบบ</div>
+                <div class="sec-sub">จับเวลาการอ่านข้อมูลแต่ละส่วน และเวลาที่หน้าจอรอเซิร์ฟเวอร์จริงในเครื่องนี้ — ใช้เวลาราว 10–30 วินาที</div>
+              </div>
+              <div class="d-flex gap-2">
+                <button class="btn btn-sm btn-soft" onclick="copySpeedReport()"><i class="fas fa-copy me-1"></i> คัดลอกผล</button>
+                <button class="btn btn-sm btn-teal" onclick="runSpeedCheck()"><i class="fas fa-play me-1"></i> เริ่มตรวจ</button>
+              </div>
+            </div>
+            <div id="speed-panel"></div>
+          </div>
+        </div>
+
+        <div class="set-tab" id="tab-install" style="display:none">
+          <div class="card2 card2-pad">
+            <div class="sec-title" id="install-title"><i class="fas fa-screwdriver-wrench"></i> เตรียมโครงสร้างและที่อยู่เว็บแอป</div>
+            <div class="sec-sub mb-3" id="install-sub">ใช้ตอนติดตั้งครั้งแรก และทุกครั้งที่ deploy ใหม่</div>
+            <div id="install-panel"></div>
+          </div>
+        </div>
+        </div><!-- /set-main -->
+        </div><!-- /set-layout -->
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- ============ Modal กลาง ============ -->
+<div class="modal fade" id="mainModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable" id="mainModalDialog">
+    <div class="modal-content" style="border-radius:20px;border:0">
+      <div class="modal-header" style="border-bottom:1px solid var(--line)">
+        <h6 class="modal-title fw-bold" id="mainModalTitle">—</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="mainModalBody"></div>
+      <div class="modal-footer" style="border-top:1px solid var(--line)" id="mainModalFooter"></div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sweetalert2/11.10.7/sweetalert2.all.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.2/chart.umd.min.js"></script>
+<!-- html2canvas และ jsPDF โหลดเมื่อกดปุ่มบันทึกภาพ/PDF เท่านั้น ไม่ถ่วงเวลาเปิดหน้า -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<?!= include('JsCore'); ?>
+<?!= include('JsItems'); ?>
+<?!= include('JsStock'); ?>
+<?!= include('JsReport'); ?>
+<?!= include('TempGuide'); ?>
+<?!= include('JsEnv'); ?>
+<?!= include('JsLabel'); ?>
+<?!= include('JsShelf'); ?>
+<?!= include('JsBlank'); ?>
+<?!= include('JsUsage'); ?>
+</body>
+</html>

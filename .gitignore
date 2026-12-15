@@ -1,0 +1,21 @@
+node_modules/
+.wrangler/
+# ค่าลับบนเครื่อง — ตัวอย่างอยู่ใน .dev.vars.example
+.dev.vars
+.env
+# ห้ามมีข้อมูลจริงในโฟลเดอร์นี้ (จะเผยแพร่เป็นโค้ดสาธารณะ)
+*.xlsx
+*.xls
+*.csv
+*.sqlite
+*.sqlite3
+*.db
+data/
+ฐานข้อมูลเดิม/
+# ไฟล์ที่สร้างจาก src/browser.js (npm run build)
+public/js/
+public/vendor/
+public/index.html
+public/qr.html
+public/sticker.html
+backup-sheet/.clasp.json

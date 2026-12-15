@@ -1,0 +1,1752 @@
+<script>
+/* ===================== ชั้นวาง 3 มิติ (R8.28 · R8.45 ตามแปลนห้องจริง) =====================
+ * ห้องเดียวตามแบบ "คลังยาและวัสดุ" — ยาและเวชภัณฑ์อยู่ในห้องเดียวกัน หน่วยเมตรจริง ขนาดตู้ตามรุ่นที่ใช้
+ * ผังเริ่มต้นอยู่ที่ sh3DefaultLayout_ · ผู้ใช้จัดเองได้ที่แปลน → จัดผัง (เก็บในตั้งค่า "ผังห้อง 3D")
+ * หมวดที่ยังไม่มีตู้ไปอยู่ชั้น "รอจัดตำแหน่ง" ไม่หายจากภาพ
+ * ดูได้สองแบบ: ห้อง 3D (กดตู้เข้าไปดูใกล้ ๆ) และแปลนมุมสูง (พิมพ์ได้)
+ * โหลด three.js ตอนกดเปิดครั้งแรกเท่านั้น แดชบอร์ดปกติจึงไม่ช้าลง
+ */
+var SH3 = null;
+var SH3_L = null;
+/* ผังเริ่มต้นจากแบบ "คลังยาและวัสดุ" — ขนาดห้องกะจากแบบร่าง · x = จากผนังซ้าย (ฝั่งประตู) · z = จากผนังหลัง · หน่วยเมตร
+ * face = ด้านที่หันหน้า S/N/E/W · w = กว้างตามหน้าตู้ · d = ลึก · units = จำนวนตู้ที่วางต่อกัน
+ * levelCats = หมวด → เลขชั้นที่วาง (1 = บนสุด) · range = ช่วงอักษรแรกของชื่อ */
+function sh3DefaultLayout_() {
+  var SUP = ['วัสดุการแพทย์', 'วัสดุเทคนิคการแพทย์', 'วัสดุทันตกรรม', 'วัสดุสำนักงาน', 'วัสดุงานบ้านงานครัว'];
+  return { v: 1, room: { W: 5.1, D: 2.73, H: 2.6, door: [0.42, 1.02], doorH: 2, doorOpen: 'in', doorHinge: 'bottom' }, items: {}, fixtures: [
+    { id: 'fridge', type: 'fridge', title: 'ตู้เย็น เก็บวัคซีน', color: '#0ea5e9', cats: ['วัคซีน'], face: 'E', x: 0, z: 1.04, w: 0.56, d: 0.635, h: 1.46, levels: 3 },
+    { id: 'saline', type: 'pallet', title: 'ชั้น น้ำเกลือ', color: '#f59e0b', cats: ['น้ำเกลือ'], face: 'E', x: 0, z: 1.69, w: 0.6, d: 0.6, h: 0.95, levels: 1 },
+    { id: 'liquid', type: 'open', title: 'ชั้นวางยาน้ำ', color: '#ef4444', cats: ['ยาน้ำ'], face: 'N', x: 0, z: 2.33, w: 0.9, d: 0.4, h: 0.6, levels: 2, units: 2 },
+    { id: 'herb', type: 'swing', title: 'ตู้เก็บยาสมุนไพร', color: '#ea580c', cats: ['สมุนไพร', 'ยาและเวชภัณฑ์คุมกำเนิด'], note: 'ยาคุมกำเนิดวางต่อจากยาสมุนไพร', face: 'N', x: 1.9, z: 2.273, w: 1.218, d: 0.457, h: 1.83, levels: 4 },
+    { id: 'ext', type: 'sliding', title: 'ตู้เก็บยาใช้ภายนอก', color: '#ec4899', cats: ['ยาภายนอก', 'ยา EENT'], levelCats: { 'ยาภายนอก': [1, 2, 3], 'ยา EENT': [4, 5, 6] }, note: 'ตู้บน: ยาใช้ภายนอก · ตู้ล่าง: ยา EENT', face: 'N', x: 3.305, z: 2.324, w: 1.795, d: 0.406, h: 1.76, levels: 6 },
+    { id: 'tabA', type: 'open', title: 'ชั้นวางยาเม็ด A–E', color: '#16a34a', cats: ['ยาเม็ด'], range: 'A-E', face: 'N', x: 3.1, z: 0.98, w: 1, d: 0.4, h: 1.5, levels: 4, units: 2 },
+    { id: 'tabF', type: 'open', title: 'ชั้นวางยาเม็ด F–Z', color: '#15803d', cats: ['ยาเม็ด'], face: 'S', x: 3.1, z: 1.39, w: 1, d: 0.4, h: 1.5, levels: 4, units: 2 },
+    { id: 'desk', type: 'desk', title: 'โต๊ะ ทำงาน', color: '#a8845f', cats: [], face: 'E', x: 2.62, z: 0.95, w: 0.91, d: 0.41, h: 0.75, levels: 1 },
+    { id: 'sup1', type: 'open', title: 'ชั้นเก็บวัสดุอุปกรณ์ทางการแพทย์', color: '#4338ca', cats: SUP, face: 'S', x: 0.05, z: 0, w: 1, d: 0.4, h: 1.5, levels: 4, units: 2 },
+    { id: 'sup2', type: 'swing', title: 'ตู้เก็บวัสดุอุปกรณ์ ทางการแพทย์', color: '#3730a3', cats: SUP, face: 'S', x: 2.07, z: 0, w: 1.218, d: 0.457, h: 1.83, levels: 4 },
+    { id: 'sup3', type: 'sliding', title: 'ตู้เก็บวัสดุอุปกรณ์ทางการแพทย์', color: '#312e81', cats: SUP, face: 'S', x: 3.305, z: 0, w: 1.795, d: 0.406, h: 1.76, levels: 6 }
+  ] };
+}
+/** เติมค่าที่ผังรุ่นเก่ายังไม่มี และคุมขนาดประตูให้อยู่ในห้อง */
+function sh3NormLayout_(L) {
+  var R = L.room = L.room || {};
+  R.W = Number(R.W) || 5; R.D = Number(R.D) || 3; R.H = Number(R.H) || 2.6;
+  var door = Array.isArray(R.door) ? R.door : [0.4, 1];
+  var dw = Math.min(Math.max(Number(door[1]) - Number(door[0]) || 0.6, 0.4), R.D);
+  var z0 = Math.min(Math.max(Number(door[0]) || 0, 0), R.D - dw);
+  R.door = [z0, z0 + dw];
+  R.doorH = Math.min(Math.max(Number(R.doorH) || 2, 1.5), R.H - 0.1);
+  R.doorOpen = R.doorOpen === 'out' ? 'out' : 'in';
+  R.doorHinge = R.doorHinge === 'top' ? 'top' : 'bottom';
+  L.items = L.items || {};
+  return L;
+}
+/* หมวดที่ยังไม่มีตู้ — โผล่เฉพาะเมื่อมีรายการ */
+var SH3_FX_WAIT = { id: 'wait', type: 'open', title: 'รอจัดตำแหน่ง', color: '#64748b', cats: [], face: 'S', x: 1.05, z: 1.15, w: 1, d: 0.4, h: 1.5, levels: 4, wait: true };
+/* รูปแบบตู้สำเร็จรูป (ขนาดตามรุ่นที่ใช้จริง) */
+var SH3_PRESETS = [
+  { k: 'open2', n: 'ชั้นโล่ง 2 ชั้น (90×40×60)', type: 'open', w: 0.9, d: 0.4, h: 0.6, levels: 2 },
+  { k: 'open4', n: 'ชั้นโล่ง 4 ชั้น (100×40×150)', type: 'open', w: 1, d: 0.4, h: 1.5, levels: 4 },
+  { k: 'swing', n: 'ตู้บานเปิดกระจกทรงสูง (122×46×183)', type: 'swing', w: 1.218, d: 0.457, h: 1.83, levels: 4 },
+  { k: 'slide2', n: 'ตู้บานเลื่อนกระจก ซ้อน 2 ใบ (180×41×176)', type: 'sliding', w: 1.795, d: 0.406, h: 1.76, levels: 6 },
+  { k: 'slide1', n: 'ตู้บานเลื่อนกระจก ใบเดียว (180×41×88)', type: 'sliding1', w: 1.795, d: 0.406, h: 0.88, levels: 3 },
+  { k: 'fridge', n: 'ตู้เย็น 2 ประตู (56×64×146)', type: 'fridge', w: 0.56, d: 0.635, h: 1.46, levels: 3 },
+  { k: 'pallet', n: 'พาเลทวางลัง (60×60)', type: 'pallet', w: 0.6, d: 0.6, h: 0.95, levels: 1 },
+  { k: 'desk', n: 'โต๊ะ (ไม่เก็บของ)', type: 'desk', w: 0.91, d: 0.41, h: 0.75, levels: 1 }
+];
+/** พื้นที่บนแปลนของตู้ (เมตร) ตามด้านที่หัน */
+function sh3FP_(f) {
+  var n = f.units || 1, horiz = f.face === 'S' || f.face === 'N';
+  return { w: horiz ? f.w * n : f.d, d: horiz ? f.d : f.w * n };
+}
+function sh3InRange_(name, range) {
+  var m = /^([A-Za-z])-([A-Za-z])$/.exec(range || ''), c = String(name || '').trim().charAt(0).toUpperCase();
+  return !!m && c >= m[1].toUpperCase() && c <= m[2].toUpperCase();
+}
+/**
+ * จัดรายการเข้าตู้: ที่จับวางเอง (L.items) มาก่อน · ที่เหลือตามหมวด/ช่วงอักษรของตู้
+ * หมวดเดียวอยู่หลายตู้ (ไม่มีช่วงอักษร) = เฉลี่ยต่อกันไปตามลำดับชื่อ · ไม่มีตู้ = รอจัดตำแหน่ง
+ * slots[u][t]: u = ตู้ที่เท่าไรในแถว · t = ชั้นนับจากบนสุด (0)
+ */
+function sh3Assign_(d, L) {
+  var fixtures = [], desks = [], byId = {};
+  L.fixtures.forEach(function (f0) {
+    if (f0.type === 'desk') { desks.push(f0); return; }
+    var f = Object.assign({}, f0, { list: [], slots: [] }), nl = f.type === 'pallet' ? 1 : (f.levels || 1);
+    f.nl = nl;
+    /* ตู้เย็น: ช่องแช่แข็งแยกจากชั้นปกติ ระบบไม่จัดให้เอง ต้องจับรายการใส่ (ชั้นในผังเก็บเป็น −1) */
+    if (f.type === 'fridge') f.freezer = [];
+    for (var u = 0; u < (f.units || 1); u++) {
+      var a = []; for (var t = 0; t < nl; t++) a.push([]); f.slots.push(a);
+      if (f.freezer) f.freezer.push([]);
+    }
+    fixtures.push(f); byId[f.id] = f;
+  });
+  var wait = Object.assign({}, SH3_FX_WAIT, { list: [], slots: [[[], [], [], []]], nl: 4 }), buckets = {}, order = [];
+  (d.zones || []).forEach(function (z, zi) {
+    z.items.forEach(function (it) {
+      it._zi = zi; it._sup = z.key === 'sup';
+      var man = (L.items || {})[it.itemId], mf = man && byId[man[0]];
+      it._frz = false;
+      if (mf && man[2] === -1 && mf.freezer && mf.freezer[man[1]]) { mf.freezer[man[1]].push(it); it._man = true; it._frz = true; return; }
+      if (mf && mf.slots[man[1]] && mf.slots[man[1]][man[2]]) { mf.slots[man[1]][man[2]].push(it); it._man = true; return; }
+      it._man = false;
+      var cand = fixtures.filter(function (f) { return f.cats.indexOf(it.category) > -1; });
+      var ranged = cand.filter(function (f) { return f.range && sh3InRange_(it.name, f.range); });
+      cand = ranged.length ? ranged.slice(0, 1) : cand.filter(function (f) { return !f.range; });
+      if (!cand.length) { wait.list.push(it); return; }
+      var pos = [];
+      cand.forEach(function (f) {
+        var pin = (f.levelCats || {})[it.category], lv = [];
+        for (var t = 0; t < f.nl; t++) if (!pin || !pin.length || pin.indexOf(t + 1) > -1) lv.push(t);
+        if (!lv.length) lv = [0];
+        for (var u = 0; u < f.slots.length; u++) lv.forEach(function (t) { pos.push({ f: f, u: u, t: t }); });
+      });
+      var key = pos.map(function (p) { return p.f.id + p.u + '.' + p.t; }).join('|');
+      if (!buckets[key]) { buckets[key] = { pos: pos, items: [], f: cand[0] }; order.push(key); }
+      buckets[key].items.push(it);
+    });
+  });
+  order.forEach(function (key) {
+    var b = buckets[key], cats = b.f.cats, list = b.items.slice().sort(function (a, c) {
+      return (cats.indexOf(a.category) - cats.indexOf(c.category)) || String(a.name).localeCompare(String(c.name), 'th');
+    }), at = 0;
+    b.pos.forEach(function (p, i) {
+      var take = Math.ceil((list.length - at) / (b.pos.length - i));
+      Array.prototype.push.apply(p.f.slots[p.u][p.t], list.slice(at, at + take));
+      at += take;
+    });
+  });
+  fixtures.forEach(function (f) {
+    (f.freezer || []).forEach(function (ls) { Array.prototype.push.apply(f.list, ls); });
+    f.slots.forEach(function (us) { us.forEach(function (ls) { Array.prototype.push.apply(f.list, ls); }); });
+  });
+  if (wait.list.length) {
+    wait.list.forEach(function (it, i) { wait.slots[0][Math.min(3, Math.floor(i * 4 / wait.list.length))].push(it); });
+    fixtures.push(wait);
+  }
+  return { fixtures: fixtures, desks: desks, room: L.room };
+}
+
+var SH3_STATUS = {
+  expired: { c: 0xe11d48, h: '#e11d48', t: 'มี Lot หมดอายุแล้ว' },
+  near: { c: 0xf59e0b, h: '#f59e0b', t: 'ใกล้หมดอายุ' },
+  low: { c: 0x6366f1, h: '#6366f1', t: 'ของใกล้หมด (พอใช้ไม่ถึง 1 เดือน)' },
+  ok: { c: 0x10b981, h: '#10b981', t: 'ปกติ' },
+  empty: { c: 0xcbd5e1, h: '#94a3b8', t: 'ไม่มีของ' }
+};
+
+function loadThree_(cb) {
+  if (window.THREE) { cb(); return; }
+  var s = document.createElement('script');
+  s.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+  s.onload = cb;
+  s.onerror = function () { veil(false); toast('โหลดตัวแสดงผล 3 มิติไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่', 'warn'); };
+  document.head.appendChild(s);
+}
+
+function openShelf3D() {
+  veil(true, 'กำลังจัดชั้นวาง');
+  var data = null, ready = false;
+  function go() { if (data && ready) { veil(false); shelfOpen_(data); } }
+  loadThree_(function () { ready = true; go(); });
+  call('getShelfData').then(function (d) { data = d; go(); })
+    .catch(function (e) { veil(false); alertError(e); });
+}
+
+function shelfOpen_(d) {
+  if (!d.zones || !d.zones.length) { toast('ยังไม่มีรายการในทะเบียน', 'warn'); return; }
+  modal('<i class="fas fa-cubes me-1 text-teal"></i> ชั้นวาง 3 มิติ',
+    '<div class="sh3-bar">' +
+      '<div class="sh3-zones sh3-view">' +
+        '<button class="sh3-zone" data-view="room" onclick="shelfOverview(false)"><i class="fas fa-cube me-1"></i>ห้อง 3D</button>' +
+        '<button class="sh3-zone" data-view="plan" onclick="shelfPlan()"><i class="fas fa-map me-1"></i>แปลนมุมสูง</button>' +
+      '</div>' +
+      '<div class="sh3-zones sh3-cm">' +
+        '<button class="sh3-zone" data-cm="year" onclick="shelfColorMode(\'year\')"><i class="fas fa-palette me-1"></i>สีปีหมดอายุ</button>' +
+        '<button class="sh3-zone" data-cm="level" onclick="shelfColorMode(\'level\')"><i class="fas fa-layer-group me-1"></i>สีคงเหลือ</button>' +
+        '<button class="sh3-zone" data-cm="status" onclick="shelfColorMode(\'status\')"><i class="fas fa-traffic-light me-1"></i>สีสถานะ</button>' +
+      '</div>' +
+      '<div class="sh3-chips" id="sh3-chips"></div>' +
+      '<input type="search" class="form-control form-control-sm sh3-q" id="sh3-q" placeholder="ค้นหารายการ แล้วกด Enter">' +
+      (APP.user && APP.user.role === 'Admin' ? '<button class="btn btn-sm btn-soft" onclick="shelfShapeEditor()" title="เลือกรูปทรงที่แสดงของแต่ละหน่วย">' +
+        '<i class="fas fa-shapes me-1"></i> รูปทรงตามหน่วย</button>' : '') +
+    '</div>' +
+    '<div class="sh3-stage" id="sh3-stage">' +
+      '<div class="sh3-nav d-none" id="sh3-nav">' +
+        '<button class="btn btn-sm btn-light" id="sh3-prev" onclick="shelfStep(-1)"><i class="fas fa-chevron-left me-1"></i> ตู้ก่อนหน้า</button>' +
+        '<span id="sh3-where"></span>' +
+        '<button class="btn btn-sm btn-light" id="sh3-next" onclick="shelfStep(1)">ตู้ถัดไป <i class="fas fa-chevron-right ms-1"></i></button>' +
+      '</div>' +
+      '<div class="sh3-hint" id="sh3-hint">กดที่ตู้ หรือเลือกหมวดด้านบน เพื่อเข้าไปดูใกล้ ๆ</div>' +
+      '<div class="sh3-legend" id="sh3-legend"></div>' +
+      '<div class="sh3-tip" id="sh3-tip"></div>' +
+      '<div class="sh3-panel" id="sh3-panel"></div>' +
+      '<div class="sh3-camctl">' +
+        '<div class="sh3-camhelp">ลากเพื่อหมุน · ลูกกลิ้งหรือบีบนิ้วเพื่อซูม · คลิกขวาลากหรือสองนิ้วเพื่อเลื่อน</div>' +
+        '<div class="sh3-cambtns"><button type="button" class="btn btn-sm btn-light" onclick="sh3CamZoom(0.8)" title="ซูมเข้า" aria-label="ซูมเข้า"><i class="fas fa-plus"></i></button>' +
+        '<button type="button" class="btn btn-sm btn-light" onclick="sh3CamZoom(1.25)" title="ซูมออก" aria-label="ซูมออก"><i class="fas fa-minus"></i></button>' +
+        '<button type="button" class="btn btn-sm btn-light" id="sh3-camhome" onclick="sh3CamHome()"><i class="fas fa-rotate-left me-1"></i><span id="sh3-camhome-t">กลับมุมเริ่มต้น</span></button></div>' +
+      '</div>' +
+      '<div class="sh3-plan d-none" id="sh3-plan"></div>' +
+    '</div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>', 'modal-xl');
+  setTimeout(function () { shelfBuild_(d); }, 60);
+}
+
+/* หน่วยใหญ่ → รูปทรง (จับคำในชื่อหน่วย ไม่รู้จัก = กล่อง) — vial ต้องมาก่อนขวด เพราะบางที่เขียน "ขวด (vial)" */
+var SH3_SHAPES = [
+  [/vial|ไวอัล|ไวแอล|แอมพูล|amp/i, 'vial'], [/กระปุก|jar/i, 'jar'], [/ขวด|bottle|bot\b/i, 'bottle'],
+  [/หลอด|tube/i, 'tube'], [/ซอง|ถุง|sachet|bag/i, 'sachet'], [/ม้วน|roll/i, 'roll'],
+  [/รีม|ream/i, 'ream'], [/แพ็ค|แพค|pack/i, 'pack'], [/แกลลอน|gallon/i, 'gallon'], [/โหล/i, 'flat'],
+  [/ชิ้น|อัน|ตัว|คู่|ด้าม|แท่ง/i, 'small']
+];
+var SH3_SHAPE_NAMES = { box: 'กล่อง', bottle: 'ขวด', jar: 'กระปุก', vial: 'ขวดเล็ก (vial)', tube: 'หลอด', sachet: 'ซอง / ถุง',
+  roll: 'ม้วน', ream: 'รีมกระดาษ', flat: 'กล่องแบน', pack: 'แพ็ค', gallon: 'แกลลอน', small: 'ชิ้นเล็ก' };
+/** หน่วย → รูปทรง: ใช้ค่าที่ตั้งไว้ (ปุ่ม "รูปทรงตามหน่วย") ก่อน ไม่งั้นเดาจากชื่อหน่วย */
+function sh3ShapeOf_(unit) {
+  var set = (APP.cfg && APP.cfg.shape3d) || {};
+  if (SH3_SHAPE_NAMES[set[String(unit || '').trim()]]) return set[String(unit || '').trim()];
+  return sh3ShapeGuess_(unit);
+}
+function sh3ShapeGuess_(unit) {
+  var u = String(unit || '');
+  for (var i = 0; i < SH3_SHAPES.length; i++) if (SH3_SHAPES[i][0].test(u)) return SH3_SHAPES[i][1];
+  return 'box';
+}
+/* ระยะห่างตามความลึกระหว่าง Lot (หน้า→หลัง) ของแต่ละรูปทรง */
+var SH3_STEP = { box: .16, bottle: .17, jar: .2, vial: .13, tube: .14, sachet: .11, roll: .18, pack: .14, gallon: .16, small: .14 };
+/* รูปทรงแบน ซ้อนขึ้นด้านบนแทนซ้อนไปด้านหลัง (ปึกกระดาษ กล่องแบน) */
+var SH3_STACK_V = { ream: 0.105, flat: 0.085 };
+
+/** ชิ้นส่วนของรูปทรง (วางบนพื้นชั้น จุดกำเนิด = กึ่งกลางฐาน) · body ใช้สีของ Lot · cap ใช้สีฝา */
+function sh3Parts_(kind, cache) {
+  if (cache[kind]) return cache[kind];
+  var C = function (rt, rb, h, s) { return new THREE.CylinderGeometry(rt, rb, h, s || 16); };
+  var P = function (geo, cap, x, y, z, rx, rz) { return { geo: geo, cap: cap, p: [x, y, z], r: [rx || 0, 0, rz || 0] }; };
+  var parts = {
+    box: [P(new THREE.BoxGeometry(0.43, 0.30, 0.14), 0, 0, 0.15, 0)],
+    bottle: [P(C(0.075, 0.075, 0.22), 0, 0, 0.11, 0), P(C(0.035, 0.075, 0.05), 0, 0, 0.245, 0), P(C(0.038, 0.038, 0.05, 12), 1, 0, 0.295, 0)],
+    jar: [P(C(0.11, 0.11, 0.2, 20), 0, 0, 0.1, 0), P(C(0.115, 0.115, 0.05, 20), 1, 0, 0.225, 0)],
+    vial: [-0.07, 0.07].reduce(function (a, x) {
+      return a.concat([P(C(0.042, 0.042, 0.13, 12), 0, x, 0.065, 0), P(C(0.024, 0.03, 0.025, 10), 0, x, 0.142, 0),
+        P(C(0.034, 0.034, 0.03, 12), 2, x, 0.168, 0)]);
+    }, []),
+    tube: [P(C(0.045, 0.062, 0.33, 14), 0, 0, 0.064, 0, 0, Math.PI / 2), P(C(0.026, 0.026, 0.05, 10), 1, -0.19, 0.064, 0, 0, Math.PI / 2),
+      P(new THREE.BoxGeometry(0.03, 0.012, 0.12), 0, 0.175, 0.064, 0)],
+    sachet: [P(new THREE.BoxGeometry(0.34, 0.27, 0.03), 0, 0, 0.14, 0, -0.18)],
+    roll: [P(C(0.085, 0.085, 0.12, 20), 0, 0, 0.06, 0), P(C(0.035, 0.035, 0.122, 12), 1, 0, 0.06, 0)],
+    ream: [P(new THREE.BoxGeometry(0.42, 0.1, 0.3), 0, 0, 0.05, 0)],
+    flat: [P(new THREE.BoxGeometry(0.44, 0.08, 0.3), 0, 0, 0.04, 0)],
+    pack: [P(new THREE.BoxGeometry(0.4, 0.2, 0.12), 0, 0, 0.1, 0), P(new THREE.BoxGeometry(0.41, 0.03, 0.125), 1, 0, 0.17, 0)],
+    gallon: [P(new THREE.BoxGeometry(0.2, 0.28, 0.13), 0, 0, 0.14, 0), P(C(0.03, 0.03, 0.04, 10), 1, -0.05, 0.3, 0),
+      P(new THREE.BoxGeometry(0.03, 0.06, 0.03), 0, 0.06, 0.31, 0), P(new THREE.BoxGeometry(0.1, 0.025, 0.03), 0, 0.03, 0.34, 0)],
+    small: [P(new THREE.BoxGeometry(0.26, 0.18, 0.12), 0, 0, 0.09, 0)]
+  }[kind] || null;
+  cache[kind] = parts || sh3Parts_('box', cache);
+  return cache[kind];
+}
+
+/* สีกล่องตามปีหมดอายุ — ตารางสีเดียวกับสติกเกอร์ Lot/EXP */
+function sh3YearHex_(expDate) {
+  var c = (typeof expColorOf === 'function' && expColorOf(expDate)) || '#94a3b8';
+  return new THREE.Color(c).getHex();
+}
+
+/* สีระดับคงเหลือ — พอใช้กี่เดือน (การใช้ 90 วันล่าสุด) */
+var SH3_LEVEL = [
+  { k: 'full', c: 0x10b981, h: '#10b981', t: 'พอใช้ (มากกว่า 2 เดือน)' },
+  { k: 'mid', c: 0xfacc15, h: '#facc15', t: 'เริ่มน้อย (1–2 เดือน)' },
+  { k: 'low', c: 0x6366f1, h: '#6366f1', t: 'ใกล้หมด (ไม่ถึง 1 เดือน)' },
+  { k: 'none', c: 0x94a3b8, h: '#94a3b8', t: 'ยังไม่มีการเบิกใช้ใน 90 วัน' },
+  { k: 'empty', c: 0xcbd5e1, h: '#cbd5e1', t: 'ไม่มีของ' }
+];
+function sh3LevelOf_(it) {
+  if (!it.lots.length || !(it.remain > 0)) return SH3_LEVEL[4];
+  if (it.months === null || it.months === undefined) return SH3_LEVEL[3];
+  return it.months >= 2 ? SH3_LEVEL[0] : it.months >= 1 ? SH3_LEVEL[1] : SH3_LEVEL[2];
+}
+
+/* ป้ายชื่อที่ขอบชั้น — สีพื้นบอกสถานะ (ใช้ได้ทั้งสองโหมดสี) */
+var SH3_TAG = {
+  ok: ['#ffffff', '#0f172a'], near: ['#fde68a', '#78350f'], expired: ['#fecdd3', '#9f1239'],
+  low: ['#ddd6fe', '#3730a3'], empty: ['#e2e8f0', '#475569']
+};
+
+/* ป้ายข้อความ → texture */
+function sh3Text_(text, o) {
+  o = o || {};
+  var c = document.createElement('canvas'), w = o.w || 512, h = o.h || 128;
+  c.width = w; c.height = h;
+  var g = c.getContext('2d');
+  g.fillStyle = o.bg || '#ffffff'; g.fillRect(0, 0, w, h);
+  g.fillStyle = o.fg || '#0f172a';
+  g.font = (o.weight || 600) + ' ' + (o.size || 56) + 'px "Noto Sans Thai", sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  var t = String(text);
+  /* ป้ายชื่อตู้: ย่อตัวอักษรให้พอดีป้าย ไม่ตัดคำ */
+  if (o.fit) {
+    var fs0 = o.size || 56;
+    while (fs0 > 14 && g.measureText(t).width > w - 16) {
+      fs0 -= 2;
+      g.font = (o.weight || 600) + ' ' + fs0 + 'px "Noto Sans Thai", sans-serif';
+    }
+  }
+  /* ป้ายช่องแคบ: ตัดเป็น 2 บรรทัด */
+  if (o.wrap && g.measureText(t).width > w - 12) {
+    var cut = t.length;
+    while (cut > 1 && g.measureText(t.slice(0, cut)).width > w - 12) cut--;
+    var sp = t.lastIndexOf(' ', cut);
+    if (sp > 2) cut = sp;
+    var t2 = t.slice(cut).trim();
+    if (g.measureText(t2).width > w - 12) {
+      while (g.measureText(t2 + '…').width > w - 12 && t2.length > 2) t2 = t2.slice(0, -1);
+      t2 += '…';
+    }
+    var lh = (o.size || 56) * 1.12;
+    g.fillText(t.slice(0, cut).trim(), w / 2, h / 2 - lh / 2 + 2);
+    g.fillText(t2, w / 2, h / 2 + lh / 2 + 2);
+    var tw = new THREE.CanvasTexture(c);
+    tw.anisotropy = 4;
+    return tw;
+  }
+  if (g.measureText(t).width > w - 16) {
+    while (g.measureText(t + '…').width > w - 16 && t.length > 2) t = t.slice(0, -1);
+    t += '…';
+  }
+  g.fillText(t, w / 2, h / 2 + 2);
+  var tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function shelfBuild_(d) {
+  shelfDispose_();
+  SH3_L = sh3NormLayout_(d.layout && d.layout.fixtures ? d.layout : sh3DefaultLayout_());
+  var chipsEl = document.getElementById('sh3-chips');
+  if (chipsEl) chipsEl.innerHTML = '';
+  var stage = document.getElementById('sh3-stage');
+  if (!stage) return;
+  var renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  stage.insertBefore(renderer.domElement, stage.firstChild);
+  var scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xe8edf3);
+  var camera = new THREE.PerspectiveCamera(30, 1, 0.05, 100);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb8c2cc, 0.85));
+  var sun = new THREE.DirectionalLight(0xffffff, 0.55);
+  sun.position.set(SH3_L.room.W / 2 + 2, 7, SH3_L.room.D + 4); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  var sunR = Math.max(SH3_L.room.W, SH3_L.room.D) + 3;
+  ['left', 'bottom'].forEach(function (k) { sun.shadow.camera[k] = -sunR; });
+  ['right', 'top'].forEach(function (k) { sun.shadow.camera[k] = sunR; });
+  sun.shadow.camera.far = sunR * 6;
+  scene.add(sun);
+  /* พื้นนอกห้องสีเรียบ — ไม่มีตารางยาวสุดสายตา ให้สายตาอยู่ที่ห้อง */
+  var ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0xdfe4ea, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+  var plan = sh3Assign_(d, SH3_L), fixtures = plan.fixtures;
+  var cabinets = [];
+  fixtures.forEach(function (fx, fi) {
+    fx.first = cabinets.length;
+    fx.slots.forEach(function (lv, u) {
+      var frz = fx.freezer ? fx.freezer[u] : [];
+      var items = lv.reduce(function (a, x) { return a.concat(x); }, frz.slice());
+      cabinets.push({ zi: items.length ? items[0]._zi : 0, fx: fx, ci: fi, cat: fx.title, no: u + 1, of: fx.slots.length, cold: fx.type === 'fridge',
+        slots: lv, freezer: frz, items: items, W: fx.w, D: fx.d, H: fx.h });
+    });
+  });
+
+  var steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: .45, metalness: .6 });
+  var steelBoard = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: .5, metalness: .5 });
+  var trayMat = new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: .6, transparent: true, opacity: .55, depthWrite: false });
+  var fridgeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: .35, metalness: .1 });
+  /* กระจกไม่เขียนค่าความลึก — ไม่งั้นพอหมุนกล้อง ของหลังกระจกจะหายเป็นช่วง ๆ ตามลำดับการวาด */
+  var glassMat = new THREE.MeshStandardMaterial({ color: 0xbfe3ff, transparent: true, opacity: .18, roughness: .1, depthWrite: false });
+  var geoCache = {};
+  var capMat = [null, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .4 }),
+    new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: .25, metalness: .7 })];
+  var warnTex = (function () {
+    var c = document.createElement('canvas'); c.width = c.height = 64;
+    var g = c.getContext('2d');
+    g.fillStyle = '#e11d48'; g.beginPath(); g.arc(32, 32, 30, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#fff'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('!', 32, 35);
+    return new THREE.CanvasTexture(c);
+  })();
+  var warnMat = new THREE.SpriteMaterial({ map: warnTex, depthTest: false });
+  var pick = [], cabPick = [], mats = [];
+  /* ผนังพื้นหลังตอนดูตู้ใกล้ ๆ — ชั้นเหล็ก/ช่องว่างไม่โปร่งเห็นห้องด้านหลัง (ย้ายไปหลังตู้ที่เลือก) */
+  var backdrop = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshStandardMaterial({ color: 0xece7dc, roughness: .95, side: THREE.DoubleSide }));
+  backdrop.visible = false; backdrop.receiveShadow = true;
+  scene.add(backdrop);
+
+  var blackMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: .5, metalness: .5 });
+  var steelBody = new THREE.MeshStandardMaterial({ color: 0xf1f0ea, roughness: .55, metalness: .15 });
+  var woodMat = new THREE.MeshStandardMaterial({ color: 0xb08968, roughness: .9 });
+
+  cabinets.forEach(function (cb, idx) {
+    var W = cb.W, D = cb.D, H = cb.H, fx = cb.fx, type = fx.type, g = new THREE.Group();
+    function box(w, h, dd, x, y, z, m) {
+      var o = new THREE.Mesh(new THREE.BoxGeometry(w, h, dd), m);
+      o.position.set(x, y, z); o.castShadow = o.receiveShadow = true;
+      o.userData.cab = idx; g.add(o); cabPick.push(o);
+      return o;
+    }
+    function pane(w, h, x, y, z) {
+      var o = new THREE.Mesh(new THREE.PlaneGeometry(w, h), glassMat);
+      o.position.set(x, y, z); g.add(o);
+    }
+    var hex = new THREE.Color(fx.color).getHex();
+    var bandMat = new THREE.MeshStandardMaterial({ color: hex, roughness: .5 });
+    var base = 0.05, cap = 0.04;
+    if (type === 'fridge') {
+      /* ตู้เย็น 2 ประตูสีเงิน ช่องแช่แข็งบน ช่องธรรมดาล่าง — ประตูทั้งสองโปร่งตอนดูใกล้ ๆ ให้เห็นของ */
+      var fz = H * 0.27;
+      cap = fz + 0.05; base = 0.08;
+      var silver = new THREE.MeshStandardMaterial({ color: 0xc4c9cf, roughness: .35, metalness: .55 });
+      box(W, H, 0.03, W / 2, H / 2, -D / 2 + 0.015, fridgeMat);
+      box(0.03, H, D, 0.015, H / 2, 0, silver);
+      box(0.03, H, D, W - 0.015, H / 2, 0, silver);
+      box(W, 0.04, D, W / 2, H - 0.02, 0, silver);
+      box(W, base, D, W / 2, base / 2, 0, silver);
+      box(W, 0.04, D, W / 2, H - fz, 0, fridgeMat);
+      box(0.015, 0.14, 0.02, W - 0.05, H - fz - 0.12, D / 2 + 0.012, steelMat);
+      box(0.015, 0.1, 0.02, W - 0.05, H - fz + 0.07, D / 2 + 0.012, steelMat);
+      cb.doors = [0, 1].map(function () { return new THREE.MeshStandardMaterial({ color: 0xc4c9cf, roughness: .35, metalness: .55, transparent: true, opacity: 1 }); });
+      var ld = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.01, H - fz - base - 0.03), cb.doors[0]);
+      ld.position.set(W / 2, (H - fz + base) / 2, D / 2 + 0.002); g.add(ld);
+      var fd = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.01, fz - 0.05), cb.doors[1]);
+      fd.position.set(W / 2, H - fz / 2, D / 2 + 0.002); g.add(fd);
+      var fzSign = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.7, 0.05),
+        new THREE.MeshBasicMaterial({ map: sh3Text_('ช่องแช่แข็ง', { bg: '#0369a1', fg: '#fff', size: 36, weight: 700, fit: true, w: 280, h: 50 }) }));
+      fzSign.position.set(W / 2, H - 0.07, -D / 2 + 0.035); g.add(fzSign);
+    } else if (type === 'pallet') {
+      [-1, 0, 1].forEach(function (k) { box(W, 0.07, 0.08, W / 2, 0.035, k * (D / 2 - 0.05), woodMat); });
+      for (var sl = 0; sl < 6; sl++) box(0.08, 0.02, D, (sl + 0.5) * W / 6, 0.08, 0, woodMat);
+    } else if (type === 'open') {
+      /* ชั้นโล่งเหล็กสีดำ: เสา 4 มุม ไม่มีแผ่นหลัง */
+      [[0.012, -1], [0.012, 1], [W - 0.012, -1], [W - 0.012, 1]].forEach(function (p) {
+        box(0.025, H, 0.025, p[0], H / 2, p[1] * (D / 2 - 0.012), blackMat);
+      });
+    } else {
+      /* ตู้เหล็กประตูกระจก: swing = บานเปิด 2 บาน · sliding = บานเลื่อน ตู้ซ้อน 2 ใบ */
+      box(W, H, 0.015, W / 2, H / 2, -D / 2 + 0.008, steelBody);
+      box(0.02, H, D, 0.01, H / 2, 0, steelBody);
+      box(0.02, H, D, W - 0.01, H / 2, 0, steelBody);
+      box(W, 0.03, D, W / 2, H - 0.015, 0, steelBody);
+      box(W, base, D, W / 2, base / 2, 0, steelBody);
+      pane(W - 0.04, H - base - 0.03, W / 2, (H + base - 0.03) / 2, D / 2 + 0.002);
+      box(0.012, H - base - 0.03, 0.012, W / 2, (H + base - 0.03) / 2, D / 2 + 0.002, steelMat);
+      /* sliding = ซ้อน 2 ใบ (แผ่นคั่นตรงรอยต่อ อยู่ใต้แถบป้ายของชั้นบน) · sliding1 = ใบเดียว */
+      if (type === 'sliding') box(W, 0.025, D, W / 2, base + Math.round((fx.levels || 1) / 2) * (H - base - cap) / (fx.levels || 1) - 0.0125, 0, steelBody);
+    }
+    var L = cb.slots.length, lh = (H - base - cap) / L, stripOf = function (h) { return h * 0.18; };
+    if (type !== 'pallet') {
+      var boardMat = cb.cold ? fridgeMat : type === 'open' ? blackMat : steelBoard;
+      for (var l = 0; l < L; l++) box(W - 0.01, 0.018, D - 0.01, W / 2, base + l * lh + stripOf(lh), 0, boardMat);
+      box(W - 0.01, 0.018, D - 0.01, W / 2, base + L * lh, 0, boardMat);
+    }
+    /* แถบสีประจำตู้ที่ขอบบน + ป้ายชื่อเหนือตู้ (หันตามหน้าตู้) */
+    if (type !== 'pallet') box(W, 0.03, 0.012, W / 2, H - 0.015, D / 2 + 0.006, bandMat);
+    var label = cb.cat + (cb.of > 1 ? ' · ตู้ ' + cb.no + '/' + cb.of : '');
+    var sign = new THREE.Mesh(new THREE.PlaneGeometry(W, 0.12),
+      new THREE.MeshBasicMaterial({ map: sh3Text_(label, { bg: fx.color, fg: '#fff', size: 44, weight: 700, fit: true, w: Math.min(1024, Math.max(256, Math.round(W * 512))), h: Math.round(Math.min(1024, Math.max(256, W * 512)) * 0.12 / W) }) }));
+    sign.position.set(W / 2, H + 0.09, D / 2);   // แนวหน้าตู้ — ขอบบนหน้าตู้จะไม่บังป้าย
+    sign.userData.cab = idx; g.add(sign); cabPick.push(sign);
+    cb.sign = sign;
+
+    /* ---- ของบนชั้น: จำนวนช่องปรับตามจำนวนรายการ ของทุกรายการจึงอยู่ครบ ---- */
+    if (type === 'pallet') {
+      /* ลังวางซ้อนบนพาเลท: 1–3 ชั้นตามจำนวนคงเหลือ */
+      var pc = Math.max(1, Math.ceil(Math.sqrt(cb.items.length))), cell = Math.min(W, D) / pc, ch = 0.26;
+      cb.items.forEach(function (it, i) {
+        var col = i % pc, row = Math.floor(i / pc), st = SH3_STATUS[it.status] ? it.status : 'ok';
+        var cx = (col + 0.5) * cell + (W - pc * cell) / 2, cz = -D / 2 + (row + 0.5) * cell + (D - pc * cell) / 2;
+        var layers = st === 'empty' ? 1 : it.remainPack > 20 ? 3 : it.remainPack > 5 ? 2 : 1;
+        var ghost = st === 'empty', lv = sh3LevelOf_(it), lot = it.lots[0];
+        var mat = new THREE.MeshStandardMaterial({ roughness: .8, transparent: ghost, depthWrite: !ghost, opacity: ghost ? .35 : 1 });
+        mats.push({ it: it, zi: it._zi, mat: mat, base: ghost ? .35 : 1,
+          yc: ghost ? SH3_STATUS.empty.c : sh3YearHex_(lot.expDate), sc: SH3_STATUS[st].c, lc: lv.c });
+        for (var q = 0; q < layers; q++) {
+          var o = box(cell * .92, ch * .94, cell * .92, cx, 0.09 + (q + .5) * ch, cz, mat);
+          o.userData.item = it; pick.push(o);
+        }
+        var tagP = new THREE.Mesh(new THREE.PlaneGeometry(cell * .86, cell * .4),
+          new THREE.MeshBasicMaterial({ map: sh3Text_(it.name, { size: 34, w: 320, h: 150, wrap: true, bg: (SH3_TAG[st] || SH3_TAG.ok)[0], fg: (SH3_TAG[st] || SH3_TAG.ok)[1] }) }));
+        tagP.rotation.x = -Math.PI / 2;
+        tagP.position.set(cx, 0.09 + layers * ch + 0.003, cz);
+        tagP.userData.item = it; tagP.userData.cab = idx;
+        g.add(tagP); pick.push(tagP);
+        it._cab = idx;
+      });
+    } else {
+      /* แต่ละชั้นแบ่งช่องตามจำนวนรายการของชั้นนั้น ของทุกรายการจึงอยู่ครบ */
+      /* ชั้นหนึ่งแบ่งเป็นแถบป้ายด้านล่าง + แผ่นชั้น + พื้นที่วางของ · ของสูงสุดไม่ชนชั้นถัดไป จึงไม่มีอะไรทับกัน */
+      var drawLevel = function (lvItems, y0, lh) {
+        var cols = Math.max(3, lvItems.length), slot = W / cols, strip = stripOf(lh);
+        var k = Math.min(slot / 0.62, (lh - strip - 0.03) / 0.46);
+        var tagH = strip * 0.92;
+        var tagCanvasH = Math.max(40, Math.min(240, Math.round(320 * tagH / (slot * .94))));
+        lvItems.forEach(function (it, col) {
+          var st = SH3_STATUS[it.status] ? it.status : 'ok';
+          var cx = (col + 0.5) * slot, by = y0 + strip + 0.01;
+          var kind = sh3ShapeOf_(it.packUnit), parts = sh3Parts_(kind, geoCache), step = SH3_STEP[kind] || .16;
+          var lv = sh3LevelOf_(it), pieces, rack = it._sup, dk = D / k;
+          if (st === 'empty') pieces = [null];
+          else if (rack) {
+            /* เวชภัณฑ์: ส่วนใหญ่มี Lot เดียว (ระบบออกให้) — จำนวนชิ้น 1–4 ตามเดือนที่พอใช้ แทน 1 ชิ้นต่อ Lot */
+            var n = it.months !== null && it.months !== undefined
+              ? (it.months < 1 ? 1 : it.months < 2 ? 2 : it.months < 4 ? 3 : 4)
+              : (it.remainPack <= 1 ? 1 : it.remainPack <= 5 ? 2 : it.remainPack <= 20 ? 3 : 4);
+            pieces = [];
+            for (var q = 0; q < n; q++) pieces.push(it.lots[0]);
+          } else pieces = it.lots.slice(0, 3);
+          /* ขนาดของย่อตามช่อง — พิกัดในกลุ่มนี้เป็นหน่วยเดิมของรูปทรง */
+          var ig = new THREE.Group();
+          ig.position.set(cx, by, 0); ig.scale.set(k, k, k);
+          g.add(ig);
+          if (rack) {
+            var tray = new THREE.Mesh(new THREE.BoxGeometry(0.62 * 0.86, 0.05, dk * 0.9), trayMat);
+            tray.position.set(0, 0.025, 0); tray.userData.item = it; tray.userData.cab = idx;
+            ig.add(tray); pick.push(tray);
+          }
+          var lift = rack ? 0.05 : 0, vstep = SH3_STACK_V[kind];
+          step = Math.min(step, Math.max(dk - 0.2, 0.05) / Math.max(pieces.length, 1));
+          pieces.forEach(function (lot, j) {
+            var ghost = !lot;
+            var mat = new THREE.MeshStandardMaterial({ roughness: .5, transparent: ghost, depthWrite: !ghost, opacity: ghost ? 0.35 : 1 });
+            mats.push({ it: it, zi: it._zi, mat: mat, base: ghost ? 0.35 : 1,
+              yc: ghost ? SH3_STATUS.empty.c : sh3YearHex_(lot.expDate), sc: SH3_STATUS[st].c, lc: lv.c });
+            var z0 = vstep ? 0.02 : dk / 2 - 0.1 - j * step, y0 = vstep ? j * vstep : 0, top = 0;
+            parts.forEach(function (pt) {
+              var m = new THREE.Mesh(pt.geo, pt.cap && !ghost ? capMat[pt.cap] : mat);
+              m.position.set(pt.p[0], 0.02 + lift + y0 + pt.p[1], z0 + pt.p[2]);
+              m.rotation.set(pt.r[0], pt.r[1], pt.r[2]);
+              m.castShadow = true; m.userData.item = it; m.userData.cab = idx;
+              ig.add(m); pick.push(m);
+              top = Math.max(top, pt.p[1] * 2);
+            });
+            /* Lot ที่หมดอายุแล้ว — ป้าย ! สีแดงลอยเหนือชิ้นนั้น */
+            if (lot && lot.daysLeft !== null && lot.daysLeft < 0 && (!rack || j === 0)) {
+              var w = new THREE.Sprite(warnMat);
+              w.scale.set(0.13, 0.13, 1);
+              w.position.set(0, 0.02 + lift + y0 + Math.min(top, 0.36) + 0.09, z0);
+              ig.add(w);
+            }
+          });
+          var more = !rack && it.lots.length > 3 ? ' +' + (it.lots.length - 3) + ' Lot' : '';
+          var tagC = SH3_TAG[st] || SH3_TAG.ok;
+          var tag = new THREE.Mesh(new THREE.PlaneGeometry(slot * 0.94, tagH),
+            new THREE.MeshBasicMaterial({ map: sh3Text_(it.name + more, { size: Math.min(38, tagCanvasH * .36), w: 320, h: tagCanvasH, wrap: true, bg: tagC[0], fg: tagC[1] }) }));
+          tag.position.set(cx, y0 + strip / 2, D / 2 + (type === 'open' ? 0.002 : -0.012));
+          tag.userData.item = it; tag.userData.cab = idx;
+          g.add(tag); pick.push(tag);
+          it._cab = idx;
+        });
+      };
+      cb.slots.forEach(function (lvItems, t) { drawLevel(lvItems, base + (L - 1 - t) * lh, lh); });
+      if (type === 'fridge') {
+        var fzH = fz - 0.14;
+        box(W - 0.01, 0.018, D - 0.01, W / 2, H - fz + 0.03 + stripOf(fzH), 0, fridgeMat);
+        drawLevel(cb.freezer, H - fz + 0.03, fzH);
+      }
+    }
+    cb.group = g;
+  });
+
+  /* ---- ห้องตามแปลน: ผนังหลัง/ซ้าย/ขวา ด้านหน้าเปิดโล่งแบบบ้านตุ๊กตา ---- */
+  var RW = SH3_L.room.W, RD = SH3_L.room.D, WH = SH3_L.room.H, WT = 0.1;
+  var wallMat = new THREE.MeshStandardMaterial({ color: 0xf3eee4, roughness: .9 });
+  var roomObjs = [];
+  var wallSide = { b: [], l: [], r: [] };
+  function wall(side, m) { m.castShadow = false; wallSide[side].push(m); return m; }
+  function part(geo, mat, x, y, z, noHide) {
+    var m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z); m.receiveShadow = true; m.castShadow = true;
+    if (noHide) m.userData.noHide = true;
+    scene.add(m); roomObjs.push(m);
+    return m;
+  }
+  cabinets.forEach(function (cb) {
+    /* ตู้ที่ 1 อยู่ซ้ายสุดเมื่อยืนมองหน้าตู้ทุกทิศ — ชื่อยาจึงเรียงต่อกันถูกลำดับ */
+    var f = cb.fx, u = cb.no - 1, n = f.units || 1, g = cb.group;
+    if (f.face === 'S') g.position.set(f.x + u * f.w, 0, f.z + f.d / 2);
+    else if (f.face === 'N') { g.rotation.y = Math.PI; g.position.set(f.x + (n - u) * f.w, 0, f.z + f.d / 2); }
+    else if (f.face === 'W') { g.rotation.y = -Math.PI / 2; g.position.set(f.x + f.d / 2, 0, f.z + u * f.w); }
+    else { g.rotation.y = Math.PI / 2; g.position.set(f.x + f.d / 2, 0, f.z + (n - u) * f.w); }
+    scene.add(g);
+    g.updateMatrixWorld(true);
+    roomObjs.push(g);
+  });
+  /* พื้นกระเบื้อง */
+  (function () {
+    var c = document.createElement('canvas'); c.width = c.height = 128;
+    var cg = c.getContext('2d');
+    cg.fillStyle = '#e8efe9'; cg.fillRect(0, 0, 128, 128);
+    cg.strokeStyle = 'rgba(15,23,42,.10)'; cg.lineWidth = 3; cg.strokeRect(0, 0, 128, 128);
+    var tx = new THREE.CanvasTexture(c);
+    tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+    tx.repeat.set(RW / 0.4, RD / 0.4);
+    var fl = part(new THREE.PlaneGeometry(RW, RD), new THREE.MeshStandardMaterial({ map: tx, roughness: .8 }), RW / 2, 0.006, RD / 2, true);
+    fl.rotation.x = -Math.PI / 2; fl.castShadow = false;
+  })();
+  wall('b', part(new THREE.BoxGeometry(RW + 2 * WT, WH, WT), wallMat, RW / 2, WH / 2, -WT / 2));
+  wall('r', part(new THREE.BoxGeometry(WT, WH, RD), wallMat, RW + WT / 2, WH / 2, RD / 2));
+  /* ผนังซ้ายเว้นช่องประตู */
+  var dz0 = SH3_L.room.door[0], dz1 = SH3_L.room.door[1], DH = SH3_L.room.doorH, dw = dz1 - dz0;
+  if (dz0 > 0.001) wall('l', part(new THREE.BoxGeometry(WT, WH, dz0), wallMat, -WT / 2, WH / 2, dz0 / 2));
+  if (RD - dz1 > 0.001) wall('l', part(new THREE.BoxGeometry(WT, WH, RD - dz1), wallMat, -WT / 2, WH / 2, (dz1 + RD) / 2));
+  wall('l', part(new THREE.BoxGeometry(WT, WH - DH, dw), wallMat, -WT / 2, (WH + DH) / 2, (dz0 + dz1) / 2));
+  /* บานประตูแง้มไว้ 35° ให้เห็นทิศเปิด — หมุนรอบบานพับ */
+  var hingeTop = SH3_L.room.doorHinge === 'top', doorIn = SH3_L.room.doorOpen !== 'out';
+  var leafG = new THREE.Group();
+  leafG.position.set(-WT / 2, 0, hingeTop ? dz0 : dz1);
+  var leaf = new THREE.Mesh(new THREE.BoxGeometry(0.04, DH, dw), new THREE.MeshStandardMaterial({ color: 0xa8784f, roughness: .7 }));
+  leaf.position.set(0, DH / 2, hingeTop ? dw / 2 : -dw / 2);
+  leafG.add(leaf);
+  leafG.rotation.y = (doorIn === hingeTop ? 1 : -1) * 35 * Math.PI / 180;
+  scene.add(leafG); roomObjs.push(leafG); wallSide.l.push(leafG);
+  var doorSign = part(new THREE.PlaneGeometry(dw, 0.14), new THREE.MeshBasicMaterial({ map: sh3Text_(doorIn ? 'ประตู (เปิดเข้า)' : 'ประตู (เปิดออก)', { bg: '#475569', fg: '#fff', size: 40, fit: true, w: 320, h: Math.max(40, Math.round(320 * 0.14 / dw)) }) }), 0.003, DH + 0.09, (dz0 + dz1) / 2);
+  doorSign.rotation.y = Math.PI / 2; doorSign.castShadow = false; wallSide.l.push(doorSign);
+  /* โต๊ะ — ไม่เก็บของ */
+  plan.desks.forEach(function (k) {
+    var fp = sh3FP_(k);
+    part(new THREE.BoxGeometry(fp.w, 0.035, fp.d), woodMat, k.x + fp.w / 2, k.h, k.z + fp.d / 2);
+    [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(function (p) {
+      part(new THREE.BoxGeometry(0.04, k.h, 0.04), steelMat, k.x + 0.03 + p[0] * (fp.w - 0.06), k.h / 2, k.z + 0.03 + p[1] * (fp.d - 0.06));
+    });
+    var dpw = fp.w * .9, dph = Math.min(fp.d * .7, .2);
+    var dp = part(new THREE.PlaneGeometry(dpw, dph), new THREE.MeshBasicMaterial({ map: sh3Text_(k.title, { bg: '#7c5a3a', fg: '#fff', size: 44, fit: true, weight: 700, w: 400, h: Math.max(48, Math.round(400 * dph / dpw)) }) }),
+      k.x + fp.w / 2, k.h + 0.02, k.z + fp.d / 2);
+    dp.rotation.x = -Math.PI / 2; dp.castShadow = false;
+  });
+  /* ป้ายแบนบนหลังตู้ อ่านจากมุมสูงได้ทุกตู้ ไม่ว่าตู้จะหันไปทางไหน */
+  fixtures.forEach(function (f) {
+    var fp = sh3FP_(f), pw = fp.w * .96, ph = Math.min(fp.d * .8, .3);
+    var plate = part(new THREE.PlaneGeometry(pw, ph), new THREE.MeshBasicMaterial({
+      map: sh3Text_(f.title, { bg: f.color, fg: '#fff', size: 46, weight: 700, wrap: true, w: 400, h: Math.max(64, Math.round(400 * ph / pw)) }) }),
+      f.x + fp.w / 2, f.h + 0.012, f.z + fp.d / 2);
+    plate.rotation.x = -Math.PI / 2; plate.castShadow = false;
+    plate.userData.cab = f.first; cabPick.push(plate);
+  });
+
+  var startZone = 0;
+  d.zones.forEach(function (z, i) { if (z.store === d.current) startZone = i; });
+  /* โหมดสีจำแยกตามคลัง — ค่าตั้งต้น ยา = ปีหมดอายุ · เวชภัณฑ์ = ระดับคงเหลือ */
+  var modes = {};
+  d.zones.forEach(function (z, i) {
+    var m = z.key === 'sup' ? 'level' : 'year';
+    try { var s = localStorage.getItem('sh3_color_' + z.key); if (/^(year|level|status)$/.test(s)) m = s; } catch (e) { }
+    modes[i] = m;
+  });
+  SH3 = { d: d, renderer: renderer, scene: scene, camera: camera, cabinets: cabinets, fixtures: fixtures, pick: pick, cabPick: cabPick,
+    roomObjs: roomObjs, wallSide: wallSide, backdrop: backdrop, mats: mats, zone: startZone, cab: -1, plan: false, fly: null, raf: 0, modes: modes };
+  sh3ApplyColors_();
+
+  function resize() {
+    if (!SH3) return;
+    var w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+    if (SH3.plan) return;
+    if (SH3.cab < 0) shelfOverview(true); else shelfGoCab(SH3.cab, true);
+  }
+  SH3.ro = new ResizeObserver(resize);
+  SH3.ro.observe(stage);
+  resize();
+  shelfOverview(true);
+
+  /* ชี้ / คลิก */
+  var ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), tip = document.getElementById('sh3-tip');
+  function hitAt(ev, list) {
+    var r = renderer.domElement.getBoundingClientRect();
+    mouse.x = ((ev.clientX - r.left) / r.width) * 2 - 1;
+    mouse.y = -((ev.clientY - r.top) / r.height) * 2 + 1;
+    ray.setFromCamera(mouse, camera);
+    /* raycaster ไม่สนว่าซ่อนอยู่ — ข้ามของในห้องที่ซ่อนไว้ */
+    return ray.intersectObjects(list).filter(function (h) {
+      for (var o = h.object; o; o = o.parent) if (!o.visible) return false;
+      return true;
+    })[0];
+  }
+  /* ลากหมุน · สองนิ้ว/คลิกขวาเลื่อน · บีบนิ้ว/ลูกกลิ้งซูม — ลากเกิน 5 พิกเซลไม่นับเป็นการกดเลือก */
+  var cv = renderer.domElement, ptrs = {}, dragStart = null, pinch = null;
+  cv.style.touchAction = 'none';
+  var ptrList = function () { return Object.keys(ptrs).map(function (k) { return ptrs[k]; }); };
+  var pinchOf = function () {
+    var p = ptrList(), dx = p[0].x - p[1].x, dy = p[0].y - p[1].y;
+    return { d: Math.sqrt(dx * dx + dy * dy) || 1, x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
+  };
+  cv.addEventListener('pointerdown', function (ev) {
+    ptrs[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+    try { cv.setPointerCapture(ev.pointerId); } catch (e) { }
+    var n = ptrList().length;
+    if (n === 1) { dragStart = { x: ev.clientX, y: ev.clientY, moved: false, pan: ev.button === 2 || ev.shiftKey }; SH3.dragged = false; }
+    if (n === 2) { pinch = pinchOf(); SH3.dragged = true; }
+  });
+  cv.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+  var ptrEnd = function (ev) {
+    delete ptrs[ev.pointerId];
+    if (ptrList().length < 2) pinch = null;
+    if (!ptrList().length) dragStart = null;
+    else if (dragStart) { var q = ptrList()[0]; dragStart.x = q.x; dragStart.y = q.y; }
+  };
+  cv.addEventListener('pointerup', ptrEnd);
+  cv.addEventListener('pointercancel', ptrEnd);
+  cv.addEventListener('wheel', function (ev) {
+    ev.preventDefault();
+    sh3CamZoomBy_(Math.exp(Math.max(-60, Math.min(60, ev.deltaY)) * 0.0035), ev.clientX, ev.clientY);
+  }, { passive: false });
+  renderer.domElement.addEventListener('pointermove', function (ev) {
+    if (ptrs[ev.pointerId]) {
+      var old = ptrs[ev.pointerId], mx = ev.clientX - old.x, my = ev.clientY - old.y;
+      ptrs[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+      if (ptrList().length >= 2 && pinch) {
+        var pn = pinchOf();
+        sh3CamZoomBy_(pinch.d / pn.d, pn.x, pn.y);
+        sh3CamPan_(pn.x - pinch.x, pn.y - pinch.y);
+        pinch = pn;
+        tip.style.display = 'none';
+        return;
+      }
+      if (dragStart) {
+        if (!dragStart.moved && Math.abs(ev.clientX - dragStart.x) + Math.abs(ev.clientY - dragStart.y) > 5) { dragStart.moved = true; SH3.dragged = true; }
+        if (dragStart.moved) {
+          if (dragStart.pan) sh3CamPan_(mx, my); else sh3CamOrbit_(mx, my);
+          tip.style.display = 'none';
+          renderer.domElement.style.cursor = 'grabbing';
+        }
+        return;
+      }
+    }
+    var r = stage.getBoundingClientRect();
+    var h = hitAt(ev, pick.concat(cabPick));
+    var it = h && h.object.userData.item;
+    renderer.domElement.style.cursor = h ? 'pointer' : 'default';
+    if (!it || SH3.cab < 0) {
+      if (h && SH3.cab < 0) {
+        var c = cabinets[h.object.userData.cab];
+        tip.innerHTML = '<b>' + esc(c.cat) + '</b>' + (c.of > 1 ? ' · ตู้ ' + c.no + '/' + c.of : '') + '<br>' + c.items.length + ' รายการ · กดเพื่อดูใกล้ ๆ';
+      } else { tip.style.display = 'none'; return; }
+    } else {
+      tip.innerHTML = '<b>' + esc(it.name) + '</b><br>' + esc(SH3_STATUS[it.status].t) + ' · คงเหลือ ' + nfq(it.remainPack) + ' ' + esc(it.packUnit);
+    }
+    tip.style.display = 'block';
+    tip.style.left = Math.min(ev.clientX - r.left + 14, r.width - 220) + 'px';
+    tip.style.top = (ev.clientY - r.top + 14) + 'px';
+  });
+  renderer.domElement.addEventListener('pointerleave', function () { tip.style.display = 'none'; });
+  renderer.domElement.addEventListener('click', function (ev) {
+    if (SH3.dragged) { SH3.dragged = false; return; }
+    var h = hitAt(ev, pick.concat(cabPick));
+    if (!h) return;
+    var idx = h.object.userData.cab, it = h.object.userData.item;
+    if (SH3.cab !== idx) shelfGoCab(idx);
+    if (it) shelfShowItem_(it);
+  });
+  /* กำหนดแบบ property — สร้างฉากใหม่ (สลับแบบห้อง) จะไม่ผูกซ้ำ */
+  document.getElementById('sh3-q').onkeydown = function (e) { if (e.key === 'Enter') shelfSearch(this.value); };
+  document.getElementById('sh3-q').onsearch = function () { if (!this.value) shelfSearch(''); };
+
+  /* ปิดหน้าต่าง = หยุดวาดและคืนหน่วยความจำ */
+  var mm = document.getElementById('mainModal');
+  var onHide = function () { mm.removeEventListener('hidden.bs.modal', onHide); shelfDispose_(); };
+  mm.addEventListener('hidden.bs.modal', onHide);
+
+  (function loop() {
+    if (!SH3) return;
+    SH3.raf = requestAnimationFrame(loop);
+    var f = SH3.fly;
+    if (f) {
+      /* นับตามเวลา (0.6 วินาที) ไม่ใช่ตามเฟรม — เครื่องช้าก็ไปถึงพร้อมกัน */
+      f.t = Math.min(1, (performance.now() - f.at) / 600);
+      var e = f.t < .5 ? 2 * f.t * f.t : 1 - Math.pow(-2 * f.t + 2, 2) / 2;
+      camera.position.lerpVectors(f.fromC, f.toC, e);
+      SH3.look.lerpVectors(f.fromT, f.toT, e);
+      if (f.t >= 1) SH3.fly = null;
+    }
+    /* เปิดแปลน/หน้าจัดผังอยู่ ภาพ 3D ถูกบังหมด — ไม่ต้องวาด เครื่องจะได้ไม่หน่วง */
+    if (SH3.plan) return;
+    /* ภาพรวม: กล้องอ้อมไปนอกแนวผนังด้านไหน ผนังด้านนั้นซ่อน (ไม่บังตู้) */
+    if (SH3.cab < 0) {
+      var cw = camera.position;
+      wallSide.l.forEach(function (o) { o.visible = cw.x > 0; });
+      wallSide.r.forEach(function (o) { o.visible = cw.x < RW; });
+      wallSide.b.forEach(function (o) { o.visible = cw.z > 0; });
+    }
+    camera.lookAt(SH3.look);
+    renderer.render(scene, camera);
+  })();
+}
+
+/** สลับสีของในโซนที่ดูอยู่: ปีหมดอายุ (ตรงกับสติกเกอร์) · ระดับคงเหลือ · สถานะ */
+function shelfColorMode(mode) {
+  if (!SH3) return;
+  mode = /^(year|level|status)$/.test(mode) ? mode : 'year';
+  SH3.d.zones.forEach(function (z, i) {
+    SH3.modes[i] = mode;
+    try { localStorage.setItem('sh3_color_' + z.key, mode); } catch (e) { }
+  });
+  sh3ApplyColors_();
+}
+
+function sh3ApplyColors_() {
+  SH3.mats.forEach(function (m) {
+    var md = SH3.modes[m.zi];
+    m.mat.color.setHex(md === 'level' ? m.lc : md === 'status' ? m.sc : m.yc);
+  });
+  sh3Legend_();
+}
+
+function sh3Legend_() {
+  var mode = SH3.modes[SH3.zone];
+  document.querySelectorAll('.sh3-cm .sh3-zone').forEach(function (b) {
+    b.classList.toggle('on', b.getAttribute('data-cm') === mode);
+  });
+  var el = document.getElementById('sh3-legend');
+  if (!el) return;
+  var z = SH3.d.zones[SH3.zone] || { key: '', items: [] }, rack = z.key === 'sup';
+  var unit = '<div class="hint">' + (rack ? 'จำนวนชิ้น 1–4 = พอใช้กี่เดือน' : '1 ชิ้น = 1 Lot (หน้าสุดหมดอายุก่อน)') + '</div>';
+  var tags = '<div class="mt-1"><span class="sh3-tagk" style="background:#fde68a">ป้ายส้ม</span> ใกล้หมดอายุ · ' +
+    '<span class="sh3-tagk" style="background:#fecdd3">ป้ายแดง</span> หมดอายุ</div>' +
+    '<div><span class="sh3-tagk" style="background:#ddd6fe">ป้ายม่วง</span> ของใกล้หมด · <b style="color:#e11d48">!</b> = Lot หมดอายุแล้ว</div>';
+  if (mode === 'status') {
+    el.innerHTML = ['ok', 'near', 'expired', 'low', 'empty'].map(function (k) {
+      return '<div><i style="background:' + SH3_STATUS[k].h + '"></i>' + esc(SH3_STATUS[k].t) + '</div>';
+    }).join('') + unit;
+    return;
+  }
+  if (mode === 'level') {
+    el.innerHTML = '<div class="fw-semibold">สีคงเหลือ (การใช้ 90 วันล่าสุด)</div>' + SH3_LEVEL.map(function (L) {
+      return '<div><i style="background:' + L.h + '"></i>' + esc(L.t) + '</div>';
+    }).join('') + tags + unit;
+    return;
+  }
+  /* ปีที่มีอยู่จริงในโซนนี้ เรียงจากหมดก่อน */
+  var years = {}, noExp = false;
+  z.items.forEach(function (it) {
+    it.lots.forEach(function (l) { var y = expYearOf(l.expDate); if (y) years[y] = expColorOf(l.expDate); else noExp = true; });
+  });
+  el.innerHTML = '<div class="fw-semibold">สีปีหมดอายุ</div>' +
+    '<div class="sh3-years">' + Object.keys(years).sort().map(function (y) {
+      return '<span><i style="background:' + years[y] + '"></i>' + y + '</span>';
+    }).join('') + (noExp ? '<span><i style="background:#94a3b8"></i>ไม่มีวันหมดอายุ</span>' : '') + '</div>' + tags + unit;
+}
+
+function shelfDispose_() {
+  if (!SH3) return;
+  cancelAnimationFrame(SH3.raf);
+  if (SH3.ro) SH3.ro.disconnect();
+  SH3.scene.traverse(function (o) {
+    if (o.geometry) o.geometry.dispose();
+    if (o.material) {
+      if (o.material.map) o.material.map.dispose();
+      o.material.dispose();
+    }
+  });
+  SH3.renderer.dispose();
+  if (SH3.renderer.forceContextLoss) SH3.renderer.forceContextLoss();   // บันทึกผังซ้ำหลายรอบ WebGL จะไม่เกินโควตาของเบราว์เซอร์
+  if (SH3.renderer.domElement.parentNode) SH3.renderer.domElement.parentNode.removeChild(SH3.renderer.domElement);
+  SH3 = null;
+}
+
+/* กล้อง — ตั้งตำแหน่งตรง ๆ (instant) หรือบินไป */
+function sh3Cam_(pos, look, instant) {
+  if (!SH3.look) SH3.look = look.clone();
+  SH3.home = { p: pos.clone(), l: look.clone() };
+  if (instant) { SH3.camera.position.copy(pos); SH3.look.copy(look); SH3.fly = null; return; }
+  SH3.fly = { t: 0, at: performance.now(), fromC: SH3.camera.position.clone(), toC: pos, fromT: SH3.look.clone(), toT: look };
+}
+/* ---- ผู้ใช้คุมกล้องเอง: หมุนรอบจุดที่มอง จำกัดไม่ให้ลอดพื้นหรืออ้อมไปหลังตู้ ---- */
+function sh3CamStop_() {
+  /* กำลังบินอยู่ก็หยุด ณ จุดปัจจุบัน แล้วให้ผู้ใช้คุมต่อ */
+  SH3.fly = null;
+}
+function sh3CamReach_() {
+  /* เลื่อนจุดมองออกจากตำแหน่งเริ่มต้นได้ไม่เกินขนาดตู้/ห้อง */
+  if (SH3.cab >= 0) { var c = SH3.cabinets[SH3.cab]; return Math.max(c.W, c.H) * 0.8; }
+  return Math.max(SH3_L.room.W, SH3_L.room.D) * 0.7;
+}
+function sh3CamClampLook_(look) {
+  var off = look.clone().sub(SH3.home.l), max = sh3CamReach_();
+  if (off.length() > max) look.copy(SH3.home.l).add(off.setLength(max));
+}
+/** กันกล้องทะลุของ: ดูตู้ = อยู่หน้าตู้เสมอ · ภาพรวม = อยู่เหนือตู้ที่สูงที่สุด */
+function sh3CamKeep_() {
+  var cam = SH3.camera;
+  if (SH3.cab >= 0) {
+    var c = SH3.cabinets[SH3.cab], g = c.group;
+    var ctr = g.localToWorld(new THREE.Vector3(c.W / 2, c.H / 2, 0)), n = new THREE.Vector3(0, 0, 1).applyQuaternion(g.quaternion);
+    var gap = cam.position.clone().sub(ctr).dot(n), min = c.D / 2 + 0.12;
+    if (gap < min) cam.position.add(n.multiplyScalar(min - gap));
+  } else if (cam.position.y < 2.2) cam.position.y = 2.2;
+}
+function sh3CamOrbit_(dx, dy) {
+  if (!SH3 || !SH3.home) return;
+  sh3CamStop_();
+  var cam = SH3.camera, off = cam.position.clone().sub(SH3.look);
+  var s = new THREE.Spherical().setFromVector3(off);
+  var h = new THREE.Spherical().setFromVector3(SH3.home.p.clone().sub(SH3.home.l));
+  var diff = s.theta - dx * 0.005 - h.theta;
+  diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+  s.theta = h.theta + Math.max(-1.35, Math.min(1.35, diff));
+  s.phi = Math.max(0.12, Math.min(SH3.cab >= 0 ? Math.PI / 2 - 0.02 : 1.2, s.phi - dy * 0.005));
+  cam.position.copy(SH3.look).add(new THREE.Vector3().setFromSpherical(s));
+  sh3CamKeep_();
+}
+function sh3CamPan_(dx, dy) {
+  if (!SH3 || !SH3.home || (!dx && !dy)) return;
+  sh3CamStop_();
+  var cam = SH3.camera, el = SH3.renderer.domElement, r = cam.position.distanceTo(SH3.look);
+  var unit = 2 * r * Math.tan(cam.fov * Math.PI / 360) / (el.clientHeight || 1);
+  cam.updateMatrixWorld();
+  var right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+  var off = cam.position.clone().sub(SH3.look);
+  SH3.look.add(right.multiplyScalar(-dx * unit)).add(up.multiplyScalar(dy * unit));
+  sh3CamClampLook_(SH3.look);
+  cam.position.copy(SH3.look).add(off);
+  sh3CamKeep_();
+}
+/** ซูม: f < 1 เข้าใกล้ · ระบุตำแหน่งบนจอ = ซูมเข้าหาจุดนั้น ตัวหนังสือที่มุมตู้จึงอ่านได้ */
+function sh3CamZoomBy_(f, cx, cy) {
+  if (!SH3 || !SH3.home) return;
+  sh3CamStop_();
+  var cam = SH3.camera, off = cam.position.clone().sub(SH3.look), r = off.length();
+  var maxR = SH3.home.p.distanceTo(SH3.home.l) * 1.8, nr = Math.max(0.25, Math.min(maxR, r * f));
+  if (cx !== undefined) {
+    var el = SH3.renderer.domElement, b = el.getBoundingClientRect();
+    var dir = SH3.look.clone().sub(cam.position).normalize();
+    var ray = new THREE.Raycaster();
+    cam.updateMatrixWorld();
+    ray.setFromCamera(new THREE.Vector2(((cx - b.left) / b.width) * 2 - 1, -((cy - b.top) / b.height) * 2 + 1), cam);
+    var pt = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(dir, SH3.look), new THREE.Vector3());
+    if (pt) { SH3.look.add(pt.sub(SH3.look).multiplyScalar(1 - nr / r)); sh3CamClampLook_(SH3.look); }
+  }
+  cam.position.copy(SH3.look).add(off.setLength(nr));
+  sh3CamKeep_();
+}
+function sh3CamZoom(f) { sh3CamZoomBy_(f); }
+/** กลับหน้าตู้/ชั้น หรือมุมภาพรวมเริ่มต้น */
+function sh3CamHome() {
+  if (!SH3 || !SH3.home) return;
+  sh3Cam_(SH3.home.p.clone(), SH3.home.l.clone(), false);
+}
+function sh3Fit_(w, h) {
+  var cam = SH3.camera, v = cam.fov * Math.PI / 180, hz = 2 * Math.atan(Math.tan(v / 2) * cam.aspect);
+  return Math.max((w / 2) / Math.tan(hz / 2), (h / 2) / Math.tan(v / 2));
+}
+
+function sh3ShowAll_() { SH3.roomObjs.forEach(function (o) { o.visible = true; }); }
+
+/** ภาพรวมห้องจากมุมสูงเฉียง — ด้านหน้าเปิดโล่ง เห็นตู้ครบและอ่านป้ายบนหลังตู้ได้ */
+function shelfOverview(instant) {
+  if (!SH3) return;
+  SH3.cab = -1; SH3.plan = false;
+  sh3ShowAll_();
+  SH3.backdrop.visible = false;
+  sh3PlanShow_(false);
+  /* ภาพรวมอ่านป้ายแบนบนหลังตู้ — ป้ายเหนือตู้แสดงเฉพาะตอนดูใกล้ ๆ */
+  SH3.cabinets.forEach(function (c) {
+    c.sign.visible = false;
+    (c.doors || []).forEach(function (m) { m.opacity = 1; m.depthWrite = true; });
+  });
+  /* ถอยกล้องจนเห็นห้องครบทุกมุม ไม่ว่าจอหรือห้องจะมีสัดส่วนแบบไหน (เช็กจากพิกัดบนจอจริง) */
+  var R = SH3_L.room, cam = SH3.camera, look = new THREE.Vector3(R.W / 2, 0.5, R.D / 2), dir = new THREE.Vector3(0, 0.84, 0.54).normalize();
+  var keepP = cam.position.clone(), keepQ = cam.quaternion.clone(), dist = 1.5, top = 2.05, v = new THREE.Vector3();
+  for (var tr = 0; tr < 80; tr++) {
+    cam.position.copy(look).add(dir.clone().multiplyScalar(dist));
+    cam.lookAt(look); cam.updateMatrixWorld();
+    var fit = true;
+    [0, R.W].forEach(function (x) { [0, R.D].forEach(function (z) { [0, top].forEach(function (y) {
+      v.set(x, y, z).project(cam);
+      if (Math.abs(v.x) > 0.97 || Math.abs(v.y) > 0.95) fit = false;
+    }); }); });
+    if (fit) break;
+    dist *= 1.05;
+  }
+  var pos = cam.position.clone();
+  cam.position.copy(keepP); cam.quaternion.copy(keepQ);
+  sh3Cam_(pos, look, instant);
+  document.getElementById('sh3-stage').classList.remove('sh3-close');
+  document.getElementById('sh3-panel').style.display = 'none';
+  shelfUi_();
+}
+
+function shelfGoCab(idx, instant) {
+  if (!SH3 || !SH3.cabinets[idx]) return;
+  SH3.cab = idx; SH3.plan = false;
+  sh3PlanShow_(false);
+  var cb = SH3.cabinets[idx], g = cb.group, D = cb.D, H = cb.H;
+  SH3.zone = cb.zi;
+  SH3.cabinets.forEach(function (c) {
+    c.sign.visible = true;
+    (c.doors || []).forEach(function (m) { m.opacity = 1; m.depthWrite = true; });
+  });
+  (cb.doors || []).forEach(function (m) { m.opacity = 0.12; m.depthWrite = false; });
+  var bd = SH3.backdrop;
+  bd.scale.set(40, 12, 1);
+  bd.position.copy(g.localToWorld(new THREE.Vector3(cb.W / 2, 5.98, -D / 2 - 0.02)));
+  bd.quaternion.copy(g.quaternion);
+  bd.visible = true;
+  var pallet = cb.fx.type === 'pallet';
+  var center = g.localToWorld(new THREE.Vector3(cb.W / 2, H / 2 + 0.04, 0));
+  var dir = new THREE.Vector3(0, 0, 1).applyQuaternion(g.quaternion);
+  var dist = sh3Fit_(cb.W * 1.12, (H + 0.2) * 1.28) * 1.02;
+  /* พาเลทมองเฉียงลง เห็นป้ายบนหลังลัง */
+  var camPos = center.clone().add(dir.clone().multiplyScalar(dist)).add(new THREE.Vector3(0, pallet ? dist * 0.6 : H * 0.1, 0));
+  /* ตู้อื่น ผนัง โต๊ะ ซ่อนไว้ชั่วคราว — ไม่บังและไม่แย่งสายตา (กลับมาเมื่อเปลี่ยนมุมมอง) */
+  SH3.roomObjs.forEach(function (o) { o.visible = o === g || !!o.userData.noHide; });
+  document.getElementById('sh3-stage').classList.add('sh3-close');
+  sh3Cam_(camPos, center, instant);
+  shelfUi_();
+}
+
+/* กดชิปชื่อตู้ → ตู้แรกของชุดนั้น */
+function shelfGoCat(fi) {
+  if (!SH3 || !SH3.fixtures[fi]) return;
+  shelfGoCab(SH3.fixtures[fi].first);
+}
+
+/* ตู้ก่อนหน้า/ถัดไป ภายในหมวดเดียวกัน */
+function shelfStep(dir) {
+  if (!SH3 || SH3.cab < 0) return;
+  var cb = SH3.cabinets[SH3.cab], j = SH3.cab + dir;
+  if (SH3.cabinets[j] && SH3.cabinets[j].ci === cb.ci) shelfGoCab(j);
+}
+
+function shelfUi_() {
+  var nav = document.getElementById('sh3-nav'), hint = document.getElementById('sh3-hint');
+  if (!nav) return;
+  var cb = SH3.cab >= 0 ? SH3.cabinets[SH3.cab] : null;
+  nav.classList.toggle('d-none', !cb);
+  hint.classList.toggle('d-none', !!cb);
+  var chips = document.getElementById('sh3-chips');
+  if (!chips.children.length) {
+    chips.innerHTML = SH3.fixtures.map(function (f, i) {
+      return '<button class="sh3-chip" data-i="' + i + '" style="--cc:' + esc(f.color) + '" onclick="shelfGoCat(' + i + ')">' +
+        (f.type === 'fridge' ? '<i class="fas fa-snowflake me-1"></i>' : '<i class="sh3-dot"></i>') + esc(f.title) + '</button>';
+    }).join('');
+  }
+  document.querySelectorAll('.sh3-view .sh3-zone').forEach(function (b) {
+    var v = b.getAttribute('data-view');
+    b.classList.toggle('on', v === 'plan' ? !!SH3.plan : !SH3.plan);
+  });
+  hint.textContent = 'กดที่ตู้ หรือเลือกชื่อตู้ด้านบน เพื่อเข้าไปดูใกล้ ๆ';
+  var ch = document.getElementById('sh3-camhome-t');
+  if (ch) ch.textContent = cb ? (cb.fx.type === 'open' || cb.fx.type === 'pallet' ? 'กลับหน้าชั้น' : 'กลับหน้าตู้') : 'กลับมุมเริ่มต้น';
+  sh3Legend_();
+  document.querySelectorAll('#sh3-chips .sh3-chip').forEach(function (b) {
+    b.classList.toggle('on', !!cb && Number(b.getAttribute('data-i')) === cb.ci);
+  });
+  if (!cb) { document.getElementById('sh3-panel').style.display = 'none'; return; }
+  document.getElementById('sh3-where').innerHTML = '<b>' + esc(cb.cat) + '</b>' + (cb.of > 1 ? ' · ตู้ ' + cb.no + ' / ' + cb.of : '') +
+    ' <span class="hint">(' + cb.items.length + ' รายการ)</span>';
+  document.getElementById('sh3-prev').disabled = cb.no <= 1;
+  document.getElementById('sh3-next').disabled = cb.no >= cb.of;
+  var a = document.querySelector('#sh3-chips .sh3-chip.on');
+  if (a && a.scrollIntoView) a.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+/* ===================== แปลนมุมสูง (R8.45) =====================
+ * วาดจากผังชุดเดียวกับห้อง 3D · หน่วยเป็นเซนติเมตร · กดตู้แล้วเข้าไปดูใน 3D · พิมพ์พร้อมคำอธิบายได้ */
+function sh3TitleLines_(t) {
+  var p = String(t || '').trim().split(/\s+/);
+  return p.length > 3 ? [p.slice(0, 2).join(' '), p.slice(2).join(' ')] : p;
+}
+function sh3PlanSvg_(mode, A, selId, bad) {
+  var R = A.room, W = R.W * 100, D = R.D * 100, P = 16;
+  var dz0 = R.door[0] * 100, dz1 = R.door[1] * 100, dw = dz1 - dz0, out = R.doorOpen === 'out', top = R.doorHinge === 'top';
+  var padL = out ? dw + 10 : P;
+  var o = ['<svg class="sh3-plan-svg" viewBox="' + (-padL) + ' ' + (-P) + ' ' + (W + padL + P) + ' ' + (D + 2 * P) + '" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="แปลนห้องคลังยาและวัสดุ">'];
+  function text(x, y, t, size, fill, weight) {
+    return '<text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" text-anchor="middle" dominant-baseline="middle" font-size="' + size.toFixed(1) + '" font-weight="' + (weight || 700) + '" fill="' + fill + '">' + esc(t) + '</text>';
+  }
+  o.push('<rect x="0" y="0" width="' + W + '" height="' + D + '" fill="#f8fafc"/>');
+  /* ผนัง: เว้นช่องประตูฝั่งซ้าย · วาดบานและแนวเปิดตามบานพับและทิศเปิด */
+  var hz = top ? dz0 : dz1, fz = top ? dz1 : dz0, lx = out ? -dw : dw;
+  o.push('<path d="M0 ' + dz0 + 'V0H' + W + 'V' + D + 'H0V' + dz1 + '" fill="none" stroke="#334155" stroke-width="4"/>');
+  o.push('<path d="M0 ' + hz + 'L' + lx + ' ' + hz + '" fill="none" stroke="#a8784f" stroke-width="3"/>');
+  o.push('<path d="M' + lx + ' ' + hz + 'A' + dw + ' ' + dw + ' 0 0 ' + (out !== top ? 1 : 0) + ' 0 ' + fz + '" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/>');
+  o.push(text(lx * 0.42, (dz0 + dz1) / 2 - 6, 'ประตู', 10.5, '#475569', 600));
+  o.push(text(lx * 0.42, (dz0 + dz1) / 2 + 7, out ? 'เปิดออก' : 'เปิดเข้า', 9, '#64748b', 500));
+  function draw(f, i, isDesk) {
+    var fp = sh3FP_(f), fw = fp.w * 100, fd = fp.d * 100, x = f.x * 100, y = f.z * 100, n = f.units || 1;
+    var attr = mode === 'edit' ? ' data-fx="' + esc(f.id) + '"' : (mode === 'view' && !isDesk ? ' onclick="shelfGoCat(' + i + ')"' : '');
+    o.push('<g class="' + (isDesk ? 'sh3-plan-desk' : 'sh3-plan-fx') + (mode === 'edit' ? ' sh3-plan-drag' : '') + '"' + attr + '>');
+    o.push('<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + fw.toFixed(1) + '" height="' + fd.toFixed(1) + '" rx="2" fill="' + esc(f.color) + '"' +
+      ((bad || {})[f.id] ? ' stroke="#dc2626" stroke-width="3" stroke-dasharray="6 3"' : f.id === selId ? ' stroke="#f59e0b" stroke-width="3"' : f.wait ? ' stroke="#334155" stroke-width="1.5" stroke-dasharray="5 3"' : '') + '/>');
+    var horiz = f.face === 'S' || f.face === 'N';
+    for (var u = 1; u < n; u++) {
+      var ux = horiz ? x + u * f.w * 100 : x, uy = horiz ? y : y + u * f.w * 100;
+      o.push('<line x1="' + ux.toFixed(1) + '" y1="' + uy.toFixed(1) + '" x2="' + (horiz ? ux : x + fw).toFixed(1) + '" y2="' + (horiz ? y + fd : uy).toFixed(1) + '" stroke="#fff" stroke-opacity=".55" stroke-width="1"/>');
+    }
+    if (!isDesk) {
+      /* ขอบหน้าตู้ บอกด้านที่หยิบของ */
+      var fr = f.face === 'S' ? [x, y + fd, x + fw, y + fd] : f.face === 'N' ? [x, y, x + fw, y] : f.face === 'W' ? [x, y, x, y + fd] : [x + fw, y, x + fw, y + fd];
+      o.push('<line x1="' + fr[0].toFixed(1) + '" y1="' + fr[1].toFixed(1) + '" x2="' + fr[2].toFixed(1) + '" y2="' + fr[3].toFixed(1) + '" stroke="#fff" stroke-width="3"/>');
+    }
+    /* ชื่อพอดีบรรทัดเดียวก็ไม่ตัด · แคบเกินค่อยแบ่งบรรทัดตามช่องว่าง */
+    var one = String(f.title || ''), ls = (fw - 6) / (one.length * 0.56) >= 9.5 ? [one] : sh3TitleLines_(one);
+    var sz = Math.min(15, (fw - 6) / (Math.max.apply(null, ls.map(function (t) { return t.length; })) * 0.56)), cy = y + fd / 2;
+    var off = isDesk || mode === 'names' ? 0 : -5;
+    ls.forEach(function (t, k) { o.push(text(x + fw / 2, cy + (k - (ls.length - 1) / 2) * (sz + 2) + off, t, sz, '#fff')); });
+    if (!isDesk && mode !== 'names') o.push(text(x + fw / 2, cy + (ls.length - 1) / 2 * (sz + 2) + 9, f.list.length + ' รายการ', 9.5, '#fff', 500));
+    o.push('</g>');
+  }
+  A.desks.forEach(function (f, i) { draw(f, i, true); });
+  A.fixtures.forEach(function (f, i) { draw(f, i, false); });
+  o.push('</svg>');
+  return o.join('');
+}
+function sh3PlanLegend_(A) {
+  return '<div class="sh3-plan-list">' + A.fixtures.map(function (f) {
+    var cats = {};
+    f.list.forEach(function (it) { cats[it.category] = 1; });
+    var names = f.cats.filter(function (c) { return cats[c]; }).concat(Object.keys(cats).filter(function (c) { return f.cats.indexOf(c) === -1; }));
+    return '<div class="sh3-plan-row"><i style="background:' + esc(f.color) + '"></i><div><b>' + esc(f.title) + '</b> <span class="hint">' + f.list.length + ' รายการ</span>' +
+      '<div class="hint">' + esc(names.join(' · ') || 'ยังไม่มีรายการ') + '</div>' +
+      (f.freezer && f.freezer.some(function (x) { return x.length; }) ? '<div class="hint">ช่องแช่แข็ง: ' + esc(f.freezer.reduce(function (a, x) { return a.concat(x); }, []).map(function (it) { return it.name; }).join(' · ')) + '</div>' : '') +
+      Object.keys(f.levelCats || {}).map(function (c) { return '<div class="hint">' + esc(c) + ': ชั้น ' + esc(f.levelCats[c].join(', ')) + '</div>'; }).join('') +
+      (f.note ? '<div class="hint">' + esc(f.note) + '</div>' : '') + '</div></div>';
+  }).join('') + '</div>';
+}
+function sh3PlanShow_(on) {
+  var el = document.getElementById('sh3-plan');
+  if (!el) return;
+  el.classList.toggle('d-none', !on);
+  document.getElementById('sh3-stage').classList.toggle('sh3-planmode', !!on);
+}
+function sh3Plan_() { return sh3Assign_(SH3.d, SH3_L); }
+function shelfPlan() {
+  if (!SH3) return;
+  SH3.plan = true; SH3.cab = -1; SH3.ed = null;
+  sh3EditMode_(false);
+  var A = sh3Plan_(), wait = A.fixtures.filter(function (f) { return f.wait; })[0];
+  document.getElementById('sh3-plan').innerHTML =
+    '<div class="sh3-plan-head"><div class="hint">ขอบสีขาวของตู้ = ด้านหน้าที่หยิบของ · กดตู้เพื่อเข้าไปดูใน 3D · ห้องประมาณ ' + A.room.W + ' × ' + A.room.D + ' ม.</div><div class="d-flex gap-1 flex-wrap justify-content-end">' +
+    (canEdit() ? '<button class="btn btn-sm btn-teal" onclick="shelfEdit()"><i class="fas fa-pen-ruler me-1"></i> จัดผัง</button>' : '') +
+    '<select class="form-select form-select-sm w-auto" id="sh3-print-lv" aria-label="รายละเอียดที่จะพิมพ์">' +
+      SH3_PRINT_LV.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === sh3PrintLv_() ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>' +
+    '<button class="btn btn-sm btn-soft" onclick="shelfPlanPrint()"><i class="fas fa-print me-1"></i> พิมพ์แปลน</button></div></div>' +
+    (wait ? '<div class="note-box mb-2"><i class="fas fa-triangle-exclamation me-1"></i> ยังไม่กำหนดตู้: <b>' + wait.list.length + ' รายการ</b> รวมไว้ที่ชั้น "รอจัดตำแหน่ง" กลางห้องชั่วคราว</div>' : '') +
+    sh3PlanSvg_('view', A) + sh3PlanLegend_(A);
+  sh3PlanShow_(true);
+  document.getElementById('sh3-panel').style.display = 'none';
+  shelfUi_();
+}
+var SH3_PRINT_LV = [['names', 'เฉพาะชื่อตู้/ชั้น'], ['desc', 'ชื่อ + จำนวน + หมวดและคำอธิบาย'], ['items', 'ชื่อ + หมวด + รายการยาทุกชั้น']];
+function sh3PrintLv_() {
+  var v = '';
+  try { v = localStorage.getItem('sh3_print_lv') || ''; } catch (e) { }
+  return SH3_PRINT_LV.some(function (x) { return x[0] === v; }) ? v : 'desc';
+}
+function shelfPlanPrint() {
+  if (!SH3) return;
+  var sel = document.getElementById('sh3-print-lv'), lv = sel ? sel.value : sh3PrintLv_();
+  try { localStorage.setItem('sh3_print_lv', lv); } catch (e) { }
+  var withItems = lv === 'items', namesOnly = lv === 'names';
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  var c = APP.cfg || {}, A = sh3Plan_();
+  var detail = '';
+  if (withItems) {
+    detail = '<h2>รายการในแต่ละตู้และชั้น</h2>' + A.fixtures.map(function (f) {
+      return '<div class="fx"><div class="fxh"><i style="background:' + esc(f.color) + '"></i>' + esc(f.title) + ' — ' + f.list.length + ' รายการ</div>' +
+        f.slots.map(function (us, u) {
+          var head = f.slots.length > 1 ? 'ตู้ ' + (u + 1) + ' · ' : '';
+          var line = function (label, ls) {
+            return ls.length ? '<div class="lv"><b>' + head + label + ':</b> ' + ls.map(function (it) { return esc(it.name); }).join(' · ') + '</div>' : '';
+          };
+          return (f.freezer ? line('ช่องแช่แข็ง', f.freezer[u]) : '') + us.map(function (ls, t) { return line('ชั้น ' + (t + 1), ls); }).join('');
+        }).join('') + '</div>';
+    }).join('');
+  }
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>แปลนคลังยาและวัสดุ</title><style>' +
+    '@page{size:A4 landscape;margin:10mm}' + printBaseCss() +
+    'body{font-family:' + PRINT_FAMILY + ';color:#000;margin:0}h1{font-size:18pt;margin:0 0 2mm;text-align:center}h2{font-size:15pt;margin:0 0 3mm;page-break-before:always}.org{text-align:center;font-size:13pt;margin-bottom:3mm}' +
+    '.sh3-plan-svg{width:100%;max-height:' + (namesOnly ? 165 : 118) + 'mm;display:block}.sh3-plan-svg text{font-family:' + PRINT_FAMILY + '}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+    '.sh3-plan-list{display:grid;grid-template-columns:repeat(3,1fr);gap:1.5mm 5mm;margin-top:3mm;font-size:11pt}.sh3-plan-row{display:flex;gap:2mm;page-break-inside:avoid}.sh3-plan-row i,.fxh i{flex:none;display:inline-block;width:4mm;height:4mm;margin:1mm 1mm 0 0;border-radius:1mm}.hint{font-size:10pt;color:#444}' +
+    '.fx{margin-bottom:3mm}.fxh{font-weight:700;font-size:12.5pt;page-break-after:avoid}.lv{font-size:11pt;line-height:1.3;margin-left:5mm}' +
+    '</style></head><body><h1>แปลนการจัดวางยาและเวชภัณฑ์ในคลัง</h1><div class="org">' + esc(c.orgName || '') + '</div>' +
+    sh3PlanSvg_(namesOnly ? 'names' : 'print', A) + (namesOnly ? '' : sh3PlanLegend_(A)) + detail + '</body></html>');
+  w.document.close();
+  printWhenReady(w);
+}
+
+/* ===================== จัดผังเอง (R8.46) =====================
+ * แก้ในสำเนา แล้วกดบันทึกจึงมีผล · ค่าจากผู้ใช้อ่านผ่าน data-* ไม่ฝังลงโค้ดใน onclick */
+/* ===== ตัวช่วยจัดผัง (R8.47) ===== */
+/** ตู้ที่ทับกัน เกินขอบห้อง ขวางทางเข้า หรือชนบานประตู → { msgs, bad } */
+function sh3EdIssues_(L) {
+  var R = L.room, rects = L.fixtures.map(function (f) { var p = sh3FP_(f); return { f: f, x0: f.x, z0: f.z, x1: f.x + p.w, z1: f.z + p.d }; });
+  var hit = function (a, b) { return a.x0 < b.x1 - 0.005 && b.x0 < a.x1 - 0.005 && a.z0 < b.z1 - 0.005 && b.z0 < a.z1 - 0.005; };
+  var dz0 = R.door[0], dz1 = R.door[1], dw = dz1 - dz0, hz = R.doorHinge === 'top' ? dz0 : dz1;
+  var msgs = [], bad = {};
+  rects.forEach(function (a, i) {
+    rects.slice(i + 1).forEach(function (b) {
+      if (hit(a, b)) { msgs.push(a.f.title + ' ทับกับ ' + b.f.title); bad[a.f.id] = bad[b.f.id] = 1; }
+    });
+    if (a.x1 > R.W + 0.005 || a.z1 > R.D + 0.005) { msgs.push(a.f.title + ' เกินขอบห้อง'); bad[a.f.id] = 1; }
+    /* ทางเข้า 30 ซม. หน้าช่องประตู ต้องโล่งเสมอ */
+    if (hit(a, { x0: 0, z0: dz0, x1: 0.3, z1: dz1 })) { msgs.push(a.f.title + ' ขวางทางเข้าประตู'); bad[a.f.id] = 1; return; }
+    /* เปิดเข้า: ตรวจแนวบานหมุนเป็นเสี้ยววงกลมรอบบานพับ */
+    if (R.doorOpen !== 'out' && hit(a, { x0: 0, z0: dz0, x1: dw, z1: dz1 })) {
+      var cx = Math.max(a.x0, 0), cz = Math.max(a.z0, dz0), cz1 = Math.min(a.z1, dz1);
+      var nz = Math.min(Math.max(hz, cz), cz1);
+      if (Math.sqrt(cx * cx + (nz - hz) * (nz - hz)) < dw - 0.005) { msgs.push(a.f.title + ' ชนแนวเปิดประตู'); bad[a.f.id] = 1; }
+    }
+  });
+  return { msgs: msgs, bad: bad };
+}
+/** ดูดขอบตู้เข้าหาผนังหรือแนวตู้อื่นเมื่อห่างไม่เกิน 6 ซม. */
+function sh3EdSnap_(f, L) {
+  var p = sh3FP_(f), R = L.room, xs = [0, R.W - p.w], zs = [0, R.D - p.d];
+  L.fixtures.forEach(function (o) {
+    if (o === f) return;
+    var q = sh3FP_(o);
+    xs.push(o.x, o.x + q.w, o.x - p.w, o.x + q.w - p.w);
+    zs.push(o.z, o.z + q.d, o.z - p.d, o.z + q.d - p.d);
+  });
+  var near = function (v, list) {
+    var best = v, gap = 0.06;
+    list.forEach(function (c) { if (Math.abs(c - v) < gap) { gap = Math.abs(c - v); best = c; } });
+    return best;
+  };
+  f.x = near(f.x, xs); f.z = near(f.z, zs);
+}
+/** ชิดผนังที่ใกล้ที่สุด และหันหน้าตู้เข้ากลางห้อง */
+function sh3EdToWall_(f, L) {
+  var R = L.room, p = sh3FP_(f), c = [
+    { g: f.x, face: 'E' }, { g: R.W - f.x - p.w, face: 'W' }, { g: f.z, face: 'S' }, { g: R.D - f.z - p.d, face: 'N' }
+  ].sort(function (a, b) { return a.g - b.g; })[0];
+  f.face = c.face;
+  p = sh3FP_(f);
+  if (c.face === 'E') f.x = 0;
+  if (c.face === 'W') f.x = R.W - p.w;
+  if (c.face === 'S') f.z = 0;
+  if (c.face === 'N') f.z = R.D - p.d;
+}
+/** จับรายการในตู้ลงชั้นอัตโนมัติ: use = ใช้บ่อยอยู่ระดับสายตา · auto = คืนให้ระบบจัดตามหมวดและชื่อ */
+function sh3EdArrange_(kind, fid) {
+  var e = SH3.ed, A = sh3Assign_(SH3.d, e.L), f = A.fixtures.filter(function (x) { return x.id === fid; })[0];
+  if (!f) return;
+  /* ของในช่องแช่แข็งเลือกไว้เพราะต้องแช่จริง — ปุ่มจัดเรียงไม่แตะ */
+  var movable = f.list.filter(function (it) { return !it._frz; });
+  if (kind === 'auto') { movable.forEach(function (it) { delete e.L.items[it.itemId]; }); return; }
+  var rate = function (it) { return it.months > 0 ? it.remainPack / it.months : 0; };
+  var eye = 1.2, groups = {};
+  movable.forEach(function (it) {
+    var pin = (f.levelCats || {})[it.category], k = pin && pin.length ? pin.join(',') : '';
+    (groups[k] = groups[k] || []).push(it);
+  });
+  /* หมวดที่ระบุชั้นไว้ (เช่น ยา EENT ตู้ล่าง) ยังอยู่ในชั้นของมัน เรียงเฉพาะภายในชั้นเหล่านั้น */
+  Object.keys(groups).forEach(function (k) {
+    var pin = k ? k.split(',').map(Number) : null, pos = [];
+    f.slots.forEach(function (us, u) {
+      us.forEach(function (ls, t) {
+        if (!pin || pin.indexOf(t + 1) > -1) pos.push({ u: u, t: t, g: Math.abs(f.h * (f.nl - t - 0.5) / f.nl - eye) });
+      });
+    });
+    if (!pos.length) f.slots.forEach(function (us, u) { pos.push({ u: u, t: 0, g: 0 }); });
+    pos.sort(function (a, b) { return a.g - b.g || a.t - b.t || a.u - b.u; });
+    var list = groups[k].slice().sort(function (a, b) { return rate(b) - rate(a) || String(a.name).localeCompare(String(b.name), 'th'); }), at = 0;
+    pos.forEach(function (p, i) {
+      var take = Math.ceil((list.length - at) / (pos.length - i));
+      list.slice(at, at + take).forEach(function (it) { e.L.items[it.itemId] = [fid, p.u, p.t]; });
+      at += take;
+    });
+  });
+}
+
+/** โหมดจัดผัง: ซ่อนแถบค้นหา/สี ขยายพื้นที่ */
+function sh3EditMode_(on) {
+  var st = document.getElementById('sh3-stage');
+  if (!st) return;
+  st.classList.toggle('sh3-editing', !!on);
+  var bar = st.parentNode && st.parentNode.querySelector('.sh3-bar');
+  if (bar) bar.classList.toggle('d-none', !!on);
+}
+function sh3EdDirty_() { return !!(SH3 && SH3.ed && JSON.stringify(SH3.ed.L) !== SH3.ed.orig); }
+/* ปิดหน้าต่างทั้งที่ยังไม่ได้บันทึกผัง — ถามก่อน */
+function sh3EdGuardHide_(ev) {
+  if (!sh3EdDirty_() || SH3.ed.leaving) return;
+  ev.preventDefault();
+  confirmBox('ปิดโดยไม่บันทึกผัง?', 'สิ่งที่แก้ในหน้านี้จะหายไป', 'ปิดโดยไม่บันทึก', '#dc2626').then(function (ok) {
+    if (ok && SH3 && SH3.ed) { SH3.ed.leaving = true; closeModal(); }
+  });
+}
+function shelfEdit() {
+  if (!SH3) return;
+  var L = sh3NormLayout_(JSON.parse(JSON.stringify(SH3_L)));
+  SH3.ed = { L: L, orig: JSON.stringify(L), tab: 'layout', sel: '', picks: {}, q: '' };
+  sh3EditMode_(true);
+  document.getElementById('mainModal').addEventListener('hide.bs.modal', sh3EdGuardHide_);
+  sh3EdRender_();
+}
+function sh3EdFx_() { var e = SH3.ed; return e.L.fixtures.filter(function (f) { return f.id === e.sel; })[0] || null; }
+function sh3EdRender_() {
+  var e = SH3.ed, host = document.getElementById('sh3-plan');
+  var keep = host.scrollTop;
+  host.innerHTML =
+    '<div class="sh3-plan-head"><div class="seg"><button class="seg-btn' + (e.tab === 'layout' ? ' on' : '') + '" data-edtab="layout"><i class="fas fa-ruler-combined me-1"></i> ตู้และตำแหน่ง</button>' +
+    '<button class="seg-btn' + (e.tab === 'items' ? ' on' : '') + '" data-edtab="items"><i class="fas fa-boxes-stacked me-1"></i> จับรายการใส่ชั้น</button></div>' +
+    '<div class="d-flex gap-1 flex-wrap justify-content-end"><button class="btn btn-sm btn-soft" data-edact="reset">กลับเป็นผังเริ่มต้น</button>' +
+    '<button class="btn btn-sm btn-soft" data-edact="cancel">ยกเลิก</button>' +
+    '<button class="btn btn-sm btn-teal" data-edact="save"><i class="fas fa-floppy-disk me-1"></i> บันทึกผัง</button></div></div>' +
+    (e.tab === 'layout' ? sh3EdLayoutHtml_() : sh3EdItemsHtml_());
+  host.scrollTop = keep;
+  host.onclick = sh3EdClick_; host.onchange = sh3EdChange_; host.onpointerdown = sh3EdDown_;
+  var qb = document.getElementById('sh3-ed-q');
+  if (qb) {
+    var runQ = function () { var p = qb.selectionStart; e.q = qb.value; sh3EdRender_(); var n = document.getElementById('sh3-ed-q'); if (n) { n.focus(); n.setSelectionRange(p, p); } };
+    qb.onkeydown = function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); runQ(); } };
+    qb.onsearch = runQ;
+  }
+  host.ondragstart = function (ev) { var c = ev.target.closest && ev.target.closest('[data-item]'); if (c) SH3.ed.drag = c.getAttribute('data-item'); };
+  host.ondragover = function (ev) { if (ev.target.closest && ev.target.closest('[data-slot]')) ev.preventDefault(); };
+  host.ondrop = function (ev) {
+    var b = ev.target.closest && ev.target.closest('[data-slot]');
+    if (!b || !SH3.ed.drag) return;
+    ev.preventDefault();
+    SH3.ed.picks[SH3.ed.drag] = true; SH3.ed.drag = '';
+    sh3EdMove_(b.getAttribute('data-slot'));
+  };
+}
+function sh3EdPresetOf_(f) {
+  return SH3_PRESETS.filter(function (p) { return p.type === f.type && Math.abs(p.w - f.w) < .001 && Math.abs(p.d - f.d) < .001 && Math.abs(p.h - f.h) < .001 && p.levels === f.levels; })[0];
+}
+function sh3EdWarnHtml_(iss) {
+  return iss.msgs.length ? '<div class="note-box mb-2"><i class="fas fa-triangle-exclamation me-1"></i> <b>ควรตรวจ:</b> ' + esc(iss.msgs.join(' · ')) + '</div>' : '';
+}
+/** แก้ค่าในช่องกรอก: อัปเดตเฉพาะแปลนกับคำเตือน ไม่สร้างฟอร์มใหม่ ไม่งั้นกด Tab หรือกดปุ่มถัดไปทันทีแล้วโฟกัส/คลิกจะหาย */
+function sh3EdRefresh_() {
+  var e = SH3.ed, box = document.getElementById('sh3-ed-svg'), w = document.getElementById('sh3-ed-warn');
+  if (!box) return;
+  var iss = sh3EdIssues_(e.L);
+  box.innerHTML = sh3PlanSvg_('edit', sh3Assign_(SH3.d, e.L), e.sel, iss.bad);
+  if (w) w.innerHTML = sh3EdWarnHtml_(iss);
+}
+function sh3EdLayoutHtml_() {
+  var e = SH3.ed, R = e.L.room, f = sh3EdFx_(), A = sh3Assign_(SH3.d, e.L), iss = sh3EdIssues_(e.L);
+  var num = function (key, label, val, step) {
+    return '<label class="sh3-ed-f"><span>' + label + '</span><input type="number" class="form-control form-control-sm" data-' + key + ' value="' + val + '" step="' + (step || 1) + '"></label>';
+  };
+  var cm = function (v) { return Math.round(v * 1000) / 10; };
+  var opt = function (val, label, cur) { return '<option value="' + val + '"' + (val === cur ? ' selected' : '') + '>' + label + '</option>'; };
+  var room = '<div class="sh3-ed-sec"><b>ขนาดห้อง (ซม.)</b><div class="sh3-ed-grid">' +
+    num('room="W"', 'กว้าง', cm(R.W)) + num('room="D"', 'ลึก', cm(R.D)) + '</div>' +
+    '<div class="mt-2"><b>ประตู</b> <span class="hint">(ผนังซ้าย)</span></div><div class="sh3-ed-grid">' +
+    num('dr="z"', 'ห่างผนังหลัง', cm(R.door[0])) + num('dr="w"', 'กว้าง', cm(R.door[1] - R.door[0])) + num('dr="h"', 'สูง', cm(R.doorH)) + '</div>' +
+    '<div class="sh3-ed-grid2"><label class="sh3-ed-f"><span>ทิศเปิด</span><select class="form-select form-select-sm" data-drs="doorOpen">' +
+      opt('in', 'เปิดเข้าห้อง', R.doorOpen) + opt('out', 'เปิดออกนอกห้อง', R.doorOpen) + '</select></label>' +
+    '<label class="sh3-ed-f"><span>บานพับ</span><select class="form-select form-select-sm" data-drs="doorHinge">' +
+      opt('top', 'ฝั่งบนของแปลน', R.doorHinge) + opt('bottom', 'ฝั่งล่างของแปลน', R.doorHinge) + '</select></label></div></div>';
+  var form = '';
+  if (f) {
+    var cats = {};
+    (SH3.d.zones || []).forEach(function (z) { z.categories.forEach(function (c) { cats[c] = 1; }); z.items.forEach(function (it) { cats[it.category] = 1; }); });
+    (APP.cfg && APP.cfg.categories || []).forEach(function (c) { cats[c] = 1; });
+    f.cats.forEach(function (c) { cats[c] = 1; });
+    var preset = sh3EdPresetOf_(f);
+    var isDesk = f.type === 'desk';
+    form = '<div class="sh3-ed-sec"><b>ตู้ที่เลือก</b>' +
+      '<label class="sh3-ed-f w-100"><span>ชื่อ</span><input class="form-control form-control-sm" data-fld="title" value="' + esc(f.title) + '" maxlength="80"></label>' +
+      '<label class="sh3-ed-f w-100"><span>รูปแบบ</span><select class="form-select form-select-sm" data-preset="1"><option value="">กำหนดเอง</option>' +
+      SH3_PRESETS.map(function (p) { return '<option value="' + p.k + '"' + (preset && preset.k === p.k ? ' selected' : '') + '>' + esc(p.n) + '</option>'; }).join('') + '</select></label>' +
+      '<div class="sh3-ed-grid">' + num('fld="w" data-cm="1"', 'กว้าง/ตู้', cm(f.w)) + num('fld="d" data-cm="1"', 'ลึก', cm(f.d)) + num('fld="h" data-cm="1"', 'สูง', cm(f.h)) +
+      (isDesk ? '' : num('fld="levels" data-int="1"', 'จำนวนชั้น', f.levels || 1) + num('fld="units" data-int="1"', 'ตู้ต่อแถว', f.units || 1)) +
+      '<label class="sh3-ed-f"><span>สี</span><input type="color" class="form-control form-control-sm form-control-color" data-fld="color" value="' + esc(f.color) + '"></label></div>' +
+      '<div class="d-flex gap-1 my-2 flex-wrap"><button class="btn btn-sm btn-soft" data-edact="rotate"><i class="fas fa-rotate me-1"></i> หมุนตู้</button>' +
+      '<button class="btn btn-sm btn-soft" data-edact="wall" title="ชิดผนังที่ใกล้ที่สุด และหันหน้าเข้ากลางห้อง"><i class="fas fa-border-top-left me-1"></i> ชิดผนัง</button>' +
+      '<button class="btn btn-sm btn-outline-danger" data-edact="del"><i class="fas fa-trash me-1"></i> ลบ</button></div>' +
+      (isDesk ? '' : '<div class="fw-semibold small mb-1">หมวดที่เก็บ <span class="hint">(ระบุชั้น เช่น 1,2 · 1 = บนสุด · ว่าง = ทุกชั้น)</span></div><div class="sh3-ed-cats">' +
+        Object.keys(cats).map(function (c) {
+          var on = f.cats.indexOf(c) > -1, pin = (f.levelCats || {})[c];
+          return '<div class="sh3-ed-cat"><label><input type="checkbox" data-cat="' + esc(c) + '"' + (on ? ' checked' : '') + '> ' + esc(c) + '</label>' +
+            (on ? '<input class="form-control form-control-sm" data-pin="' + esc(c) + '" placeholder="ทุกชั้น" value="' + esc((pin || []).join(',')) + '">' : '') + '</div>';
+        }).join('') + '</div>' +
+        '<label class="sh3-ed-f w-100 mt-2"><span>ช่วงอักษรของชื่อ เช่น A-E <span class="hint">(ว่าง = ทั้งหมด)</span></span><input class="form-control form-control-sm" data-fld="range" value="' + esc(f.range || '') + '" maxlength="3"></label>' +
+        '<label class="sh3-ed-f w-100"><span>คำอธิบายบนแปลน</span><input class="form-control form-control-sm" data-fld="note" value="' + esc(f.note || '') + '" maxlength="300"></label>') +
+      '</div>';
+  } else form = '<div class="hint p-2">กดตู้บนแปลนเพื่อแก้ไข · ลากตู้เพื่อย้ายตำแหน่ง ระบบจะดูดเข้าหาผนังและแนวตู้ข้างเคียงให้เอง</div>';
+  return '<div id="sh3-ed-warn">' + sh3EdWarnHtml_(iss) + '</div><div class="sh3-ed-wrap"><div class="sh3-ed-main"><div id="sh3-ed-svg">' + sh3PlanSvg_('edit', A, e.sel, iss.bad) + '</div>' +
+    '<button class="btn btn-sm btn-soft mt-2" data-edact="add"><i class="fas fa-plus me-1"></i> เพิ่มตู้</button></div>' +
+    '<div class="sh3-ed-side">' + form + room + '</div></div>';
+}
+function sh3EdItemsHtml_() {
+  var e = SH3.ed, A = sh3Assign_(SH3.d, e.L), n = Object.keys(e.picks).length;
+  var chip = function (it, loc) {
+    return '<span class="sh3-ed-chip' + (e.picks[it.itemId] ? ' on' : '') + (it._man ? ' man' : '') + '" draggable="true" data-item="' + esc(it.itemId) + '" title="' + esc(it.category + (loc ? ' · ' + loc : '')) + '">' +
+      (it._man ? '<i class="fas fa-thumbtack me-1"></i>' : '') + esc(it.name) + '</span>';
+  };
+  var q = e.q.trim().toLowerCase(), found = '';
+  if (q) {
+    var hits = [];
+    A.fixtures.forEach(function (f) {
+      f.slots.forEach(function (us, u) { us.forEach(function (ls, t) { ls.forEach(function (it) {
+        if (it.name.toLowerCase().indexOf(q) > -1) hits.push(chip(it, f.title + ' ชั้น ' + (t + 1)));
+      }); }); });
+      (f.freezer || []).forEach(function (ls) { ls.forEach(function (it) {
+        if (it.name.toLowerCase().indexOf(q) > -1) hits.push(chip(it, f.title + ' ช่องแช่แข็ง'));
+      }); });
+    });
+    found = '<div class="sh3-ed-found">' + (hits.join('') || '<span class="hint">ไม่พบ</span>') + '</div>';
+  }
+  return '<div class="sh3-ed-bar"><input type="search" class="form-control form-control-sm" id="sh3-ed-q" placeholder="ค้นหารายการ แล้วกด Enter" value="' + esc(e.q) + '">' +
+    '<span class="small">เลือกแล้ว <b>' + n + '</b> รายการ</span>' +
+    '<button class="btn btn-sm btn-soft" data-edact="clearpick"' + (n ? '' : ' disabled') + '>ล้างที่เลือก</button>' +
+    '<button class="btn btn-sm btn-soft" data-edact="auto"' + (n ? '' : ' disabled') + ' title="ให้ระบบจัดตามหมวดเหมือนเดิม"><i class="fas fa-wand-magic-sparkles me-1"></i> คืนให้ระบบจัด</button></div>' +
+    '<div class="hint mb-2">กดรายการเพื่อเลือก (หลายรายการได้) แล้วกด "วางที่นี่" หรือลากไปวางบนชั้น · <i class="fas fa-thumbtack"></i> = จับวางเองแล้ว ไม่ถูกจัดใหม่อัตโนมัติ</div>' + found +
+    A.fixtures.map(function (f) {
+      return '<div class="sh3-ed-fx"><div class="sh3-ed-fxh"><span><i style="background:' + esc(f.color) + '"></i><b>' + esc(f.title) + '</b> <span class="hint">' + f.list.length + ' รายการ</span></span>' +
+        (f.wait || f.nl < 2 || !f.list.length ? '' : '<span class="d-flex gap-1 flex-wrap">' +
+          '<button class="btn btn-xs btn-soft" data-arr="use|' + esc(f.id) + '" title="รายการที่เบิกใช้เยอะ (90 วันล่าสุด) อยู่ชั้นระดับสายตา หยิบง่าย"><i class="fas fa-bolt me-1"></i>ใช้บ่อยไว้ระดับสายตา</button>' +
+          '<button class="btn btn-xs btn-soft" data-arr="auto|' + esc(f.id) + '" title="ล้างที่จับวางเองในตู้นี้ แล้วเรียงตามหมวดและชื่อ"><i class="fas fa-arrow-down-a-z me-1"></i>เรียงตามหมวดและชื่อ</button></span>') + '</div>' +
+        '<div class="sh3-ed-units">' + f.slots.map(function (us, u) {
+          var frzBox = f.freezer ? '<div class="sh3-ed-slot sh3-ed-frz" data-slot="' + esc(f.id) + '|' + u + '|-1"><div class="sh3-ed-slh"><span><i class="fas fa-snowflake me-1"></i>ช่องแช่แข็ง <span class="hint">' + f.freezer[u].length + '</span></span>' +
+            '<button class="btn btn-xs btn-teal sh3-ed-put" data-put="' + esc(f.id) + '|' + u + '|-1"' + (n ? '' : ' disabled') + '>วางที่นี่</button></div>' +
+            (f.freezer[u].length ? f.freezer[u].map(function (it) { return chip(it); }).join('') : '<span class="hint">ระบบไม่จัดให้เอง — เลือกวัคซีนที่ต้องแช่แข็งแล้วกดวางที่นี่</span>') + '</div>' : '';
+          return '<div class="sh3-ed-unit">' + (f.slots.length > 1 ? '<div class="hint">ตู้ ' + (u + 1) + '</div>' : '') + frzBox + us.map(function (ls, t) {
+            return '<div class="sh3-ed-slot" data-slot="' + esc(f.id) + '|' + u + '|' + t + '"><div class="sh3-ed-slh"><span>' + (f.nl > 1 ? 'ชั้น ' + (t + 1) : 'บนพาเลท') + ' <span class="hint">' + ls.length + '</span>' +
+              (f.type !== 'pallet' && f.w / Math.max(ls.length, 1) < 0.08 ? ' <span class="sh3-ed-full" title="เฉลี่ยกว้างไม่ถึง 8 ซม. ต่อรายการ">แน่น</span>' : '') + '</span>' +
+              (f.wait ? '' : '<button class="btn btn-xs btn-teal sh3-ed-put" data-put="' + esc(f.id) + '|' + u + '|' + t + '"' + (n ? '' : ' disabled') + '>วางที่นี่</button>') + '</div>' +
+              ls.map(function (it) { return chip(it); }).join('') + '</div>';
+          }).join('') + '</div>';
+        }).join('') + '</div></div>';
+    }).join('');
+}
+function sh3EdMove_(slot) {
+  var e = SH3.ed, p = String(slot).split('|');
+  if (p[0] === 'wait') { sh3EdRender_(); return; }
+  Object.keys(e.picks).forEach(function (id) { e.L.items[id] = [p[0], Number(p[1]), Number(p[2])]; });
+  e.picks = {};
+  sh3EdRender_();
+}
+function sh3EdClick_(ev) {
+  var t = ev.target, e = SH3 && SH3.ed;
+  if (!e || !t.closest) return;
+  var tab = t.closest('[data-edtab]');
+  if (tab) { e.tab = tab.getAttribute('data-edtab'); sh3EdRender_(); return; }
+  var arr = t.closest('[data-arr]');
+  if (arr) { var ap = arr.getAttribute('data-arr').split('|'); sh3EdArrange_(ap[0], ap[1]); e.picks = {}; sh3EdRender_(); return; }
+  var put = t.closest('[data-put]');
+  if (put) { sh3EdMove_(put.getAttribute('data-put')); return; }
+  var c = t.closest('[data-item]');
+  if (c) {
+    var id = c.getAttribute('data-item');
+    if (e.picks[id]) delete e.picks[id]; else e.picks[id] = true;
+    sh3EdRender_();
+    return;
+  }
+  var a = t.closest('[data-edact]');
+  if (!a) return;
+  var act = a.getAttribute('data-edact'), f = sh3EdFx_();
+  if (act === 'cancel') {
+    if (!sh3EdDirty_()) { shelfPlan(); return; }
+    confirmBox('ยกเลิกการแก้ผัง?', 'สิ่งที่แก้ในหน้านี้จะหายไป', 'ยกเลิกการแก้', '#dc2626').then(function (ok) { if (ok && SH3 && SH3.ed) shelfPlan(); });
+    return;
+  }
+  if (act === 'save') { sh3EdSave_(); return; }
+  if (act === 'clearpick') { e.picks = {}; }
+  if (act === 'auto') { Object.keys(e.picks).forEach(function (id) { delete e.L.items[id]; }); e.picks = {}; }
+  if (act === 'reset') {
+    confirmBox('กลับเป็นผังเริ่มต้น?', 'ตู้ที่ปรับและรายการที่จับวางเองในหน้านี้จะหายไป จนกว่าจะกดบันทึกผังยังไม่มีผลกับของจริง', 'กลับเป็นผังเริ่มต้น').then(function (ok) {
+      if (ok && SH3 && SH3.ed) { SH3.ed.L = sh3NormLayout_(sh3DefaultLayout_()); SH3.ed.sel = ''; sh3EdRender_(); }
+    });
+    return;
+  }
+  if (act === 'add') {
+    var nf = { id: 'f' + Date.now().toString(36), type: 'open', title: 'ตู้ใหม่', color: '#0d9488', cats: [], face: 'S', x: 1, z: 1, w: 1, d: 0.4, h: 1.5, levels: 4 };
+    e.L.fixtures.push(nf); e.sel = nf.id;
+  }
+  if (act === 'wall' && f) { sh3EdToWall_(f, e.L); sh3EdClamp_(f); }
+  if (act === 'rotate' && f) { f.face = { S: 'E', E: 'N', N: 'W', W: 'S' }[f.face] || 'S'; sh3EdClamp_(f); }
+  if (act === 'del' && f) { e.L.fixtures = e.L.fixtures.filter(function (x) { return x !== f; }); e.sel = ''; }
+  sh3EdRender_();
+}
+function sh3EdClamp_(f) {
+  var R = SH3.ed.L.room, fp = sh3FP_(f);
+  f.x = Math.round(Math.max(0, Math.min(R.W - fp.w, f.x)) * 1000) / 1000;
+  f.z = Math.round(Math.max(0, Math.min(R.D - fp.d, f.z)) * 1000) / 1000;
+}
+/** ค่าประตูอาจถูกปรับให้อยู่ในห้อง — เขียนค่าจริงกลับลงช่องกรอกโดยไม่สร้างฟอร์มใหม่ */
+function sh3EdDoorInputs_() {
+  var R = SH3.ed.L.room, cm = function (v) { return Math.round(v * 1000) / 10; };
+  [['z', R.door[0]], ['w', R.door[1] - R.door[0]], ['h', R.doorH]].forEach(function (p) {
+    var el = document.querySelector('#sh3-plan [data-dr="' + p[0] + '"]');
+    if (el) el.value = cm(p[1]);
+  });
+}
+function sh3EdChange_(ev) {
+  var t = ev.target, e = SH3 && SH3.ed;
+  if (!e || t.id === 'sh3-ed-q') return;
+  var R = e.L.room, f = sh3EdFx_(), v = Number(t.value), full = false;
+  var lim = function (x, a, b) { return Math.min(b, Math.max(a, x)); };
+  if (t.hasAttribute('data-room')) {
+    var rk = t.getAttribute('data-room');
+    if (v > 0) R[rk] = lim(v / 100, 1, 30);
+    t.value = Math.round(R[rk] * 1000) / 10;
+    sh3NormLayout_(e.L);
+    e.L.fixtures.forEach(sh3EdClamp_);
+    sh3EdDoorInputs_();
+  } else if (t.hasAttribute('data-dr')) {
+    var dk = t.getAttribute('data-dr'), dz = R.door[0], dw = R.door[1] - R.door[0];
+    if (t.value !== '' && v >= 0) {
+      if (dk === 'z') dz = v / 100;
+      if (dk === 'w') dw = lim(v / 100, 0.4, R.D);
+      if (dk === 'h') R.doorH = lim(v / 100, 1.5, R.H - 0.1);
+    }
+    dz = lim(dz, 0, R.D - dw);
+    R.door = [dz, dz + dw];
+    sh3EdDoorInputs_();
+  } else if (t.hasAttribute('data-drs')) {
+    R[t.getAttribute('data-drs')] = t.value;
+    sh3NormLayout_(e.L);
+  } else if (f && t.hasAttribute('data-preset')) {
+    var p = SH3_PRESETS.filter(function (x) { return x.k === t.value; })[0];
+    if (p) ['type', 'w', 'd', 'h', 'levels'].forEach(function (k) { f[k] = p[k]; });
+    full = true;
+  } else if (f && t.hasAttribute('data-fld')) {
+    var k = t.getAttribute('data-fld');
+    if (t.hasAttribute('data-cm')) {
+      /* ขนาดตู้ (ซม.) */
+      if (v > 0) f[k] = k === 'h' ? lim(v / 100, 0.1, 4) : lim(v / 100, 0.1, 10);
+      t.value = Math.round(f[k] * 1000) / 10;
+    } else if (t.hasAttribute('data-int')) {
+      if (v >= 1) f[k] = Math.round(lim(v, 1, k === 'levels' ? 12 : 10));
+      t.value = f[k] || 1;
+    } else if (k === 'title') {
+      f.title = t.value.trim() || f.title;
+      t.value = f.title;
+    } else if (k === 'range') {
+      var rg = t.value.trim().replace(/[–—]/g, '-').toUpperCase();
+      if (rg && !/^[A-Z]-[A-Z]$/.test(rg)) { toast('ช่วงอักษรต้องเขียนแบบ A-E', 'warn'); rg = f.range || ''; }
+      f.range = rg; t.value = rg;
+    } else f[k] = t.value;
+    var ps = document.querySelector('#sh3-plan [data-preset]'), pm = sh3EdPresetOf_(f);
+    if (ps) ps.value = pm ? pm.k : '';
+  } else if (f && t.hasAttribute('data-cat')) {
+    var c = t.getAttribute('data-cat');
+    if (t.checked) { if (f.cats.indexOf(c) === -1) f.cats.push(c); }
+    else {
+      f.cats = f.cats.filter(function (x) { return x !== c; });
+      if (f.levelCats) delete f.levelCats[c];
+    }
+    full = true;
+  } else if (f && t.hasAttribute('data-pin')) {
+    f.levelCats = f.levelCats || {};
+    var nums = t.value.split(/[,\s]+/).map(Number).filter(function (x) { return x >= 1 && x <= (f.levels || 1) && Math.floor(x) === x; });
+    var pc = t.getAttribute('data-pin');
+    if (nums.length) f.levelCats[pc] = nums; else delete f.levelCats[pc];
+    t.value = nums.join(',');
+  }
+  if (f) sh3EdClamp_(f);
+  if (full) sh3EdRender_(); else sh3EdRefresh_();
+}
+/* ลากตู้บนแปลน: ขยับทีละ 5 ซม. · กดเฉย ๆ = เลือกตู้ */
+function sh3EdDown_(ev) {
+  var g = ev.target.closest && ev.target.closest('[data-fx]'), e = SH3 && SH3.ed;
+  if (!g || !e) return;
+  var svg = g.ownerSVGElement, f = e.L.fixtures.filter(function (x) { return x.id === g.getAttribute('data-fx'); })[0];
+  if (!f) return;
+  ev.preventDefault();
+  e.sel = f.id;
+  var toCm = function (pe) {
+    var pt = svg.createSVGPoint(); pt.x = pe.clientX; pt.y = pe.clientY;
+    return pt.matrixTransform(svg.getScreenCTM().inverse());
+  };
+  var p0 = toCm(ev), x0 = f.x, z0 = f.z, moved = false;
+  function move(pe) {
+    var p = toCm(pe), dx = p.x - p0.x, dz = p.y - p0.y;
+    if (!moved && Math.abs(dx) + Math.abs(dz) < 3) return;
+    moved = true;
+    f.x = x0 + Math.round(dx / 5) * 0.05; f.z = z0 + Math.round(dz / 5) * 0.05;
+    sh3EdSnap_(f, e.L);
+    sh3EdClamp_(f);
+    g.setAttribute('transform', 'translate(' + ((f.x - x0) * 100).toFixed(1) + ' ' + ((f.z - z0) * 100).toFixed(1) + ')');
+  }
+  function up() {
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    document.removeEventListener('pointercancel', up);
+    sh3EdRender_();
+  }
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+  document.addEventListener('pointercancel', up);
+}
+function sh3EdSave_() {
+  var e = SH3.ed;
+  veil(true, 'กำลังบันทึกผัง');
+  call('saveShelfLayout', e.L, APP.user.username).then(function (saved) {
+    veil(false);
+    var d = SH3.d;
+    SH3.ed.leaving = true;
+    d.layout = saved;
+    shelfBuild_(d);
+    shelfPlan();
+    toast('บันทึกผังแล้ว');
+  }).catch(function (err) { veil(false); alertError(err); });
+}
+
+function shelfShowItem_(it) {
+  var p = document.getElementById('sh3-panel'), s = SH3_STATUS[it.status];
+  p.innerHTML = '<button type="button" class="btn-close float-end" onclick="this.parentNode.style.display=\'none\'"></button>' +
+    '<div class="fw-bold">' + esc(it.name) + '</div><div class="hint">' + esc(it.category) + '</div>' +
+    '<div class="mt-1"><span class="sh3-pill" style="background:' + s.h + '">' + esc(s.t) + '</span></div>' +
+    '<div class="mt-1">คงเหลือ <b>' + nfq(it.remainPack) + '</b> ' + esc(it.packUnit) +
+      ' <span class="hint">(' + nfq(it.remain) + ' ' + esc(it.baseUnit) + ')</span>' +
+      (it.months !== null && it.months !== undefined ? '<br>พอใช้ราว <b>' + nfq(it.months) + '</b> เดือน' : '') +
+      (it.value ? '<br>มูลค่า ' + baht(it.value) + ' บาท' : '') + '</div>' +
+    (it.lots.length ? '<table class="sh3-lots"><tr><th>Lot</th><th>หมดอายุ</th><th class="text-end">คงเหลือ</th></tr>' +
+      it.lots.map(function (l) {
+        var c = l.daysLeft === null ? '' : l.daysLeft < 0 ? 'color:#e11d48' : l.daysLeft <= 90 ? 'color:#b45309' : '';
+        return '<tr><td>' + expBand(l.expDate) + esc(l.lotNo) + '</td><td style="' + c + '">' + esc(l.expDate || '-') +
+          (l.daysLeft === null ? '' : '<div class="hint">' + (l.daysLeft < 0 ? 'เลยมา ' + (-l.daysLeft) : 'อีก ' + l.daysLeft) + ' วัน</div>') +
+          '</td><td class="text-end">' + nfq(l.remainPack) + '</td></tr>';
+      }).join('') + '</table>' : '<div class="hint mt-1">ไม่มีของในคลัง</div>');
+  p.style.display = 'block';
+}
+
+/* ค้นหา: รายการที่ตรงสว่าง ที่เหลือจาง แล้วไปที่ตู้ของรายการแรก */
+function shelfSearch(q) {
+  if (!SH3) return;
+  q = String(q || '').trim().toLowerCase();
+  var match = function (m) { return !q || m.it.name.toLowerCase().indexOf(q) > -1; };
+  var hits = [];
+  SH3.mats.forEach(function (m) { if (q && match(m) && hits.indexOf(m.it) === -1) hits.push(m.it); });
+  if (q && !hits.length) { toast('ไม่พบรายการที่ค้นหา', 'warn'); return; }
+  SH3.mats.forEach(function (m) {
+    var on = match(m);
+    m.mat.opacity = on ? m.base : 0.1;
+    m.mat.transparent = m.mat.opacity < 1;
+    m.mat.depthWrite = m.mat.opacity >= 1;
+    m.mat.needsUpdate = true;
+    m.mat.emissive.setHex(q && on ? 0x333333 : 0);
+  });
+  if (!q) { shelfOverview(); return; }
+  shelfGoCab(hits[0]._cab);
+  shelfShowItem_(hits[0]);
+  if (hits.length > 1) toast('พบ ' + hits.length + ' รายการ — แสดงตู้ของรายการแรก');
+}
+
+/* ===== ตั้งรูปทรงตามหน่วย (Admin) — เก็บใน ตั้งค่าระบบ "รูปทรง 3D ตามหน่วย" ===== */
+/* ภาพตัวอย่างรูปทรง — เรนเดอร์ครั้งเดียวด้วย renderer เล็กชั่วคราว แล้วเก็บเป็นรูป (dataURL) */
+var SH3_THUMBS = null;
+function sh3ShapeThumbs_() {
+  if (SH3_THUMBS) return SH3_THUMBS;
+  var out = {};
+  try {
+    var r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    r.setPixelRatio(1); r.setSize(112, 112); r.setClearColor(0x000000, 0);
+    var sc = new THREE.Scene();
+    sc.add(new THREE.HemisphereLight(0xffffff, 0x94a3b8, 0.95));
+    var dl = new THREE.DirectionalLight(0xffffff, 0.55); dl.position.set(2, 3, 2); sc.add(dl);
+    var cam = new THREE.PerspectiveCamera(32, 1, 0.01, 20);
+    cam.position.set(0.44, 0.4, 0.7); cam.lookAt(0, 0.12, 0);
+    var body = new THREE.MeshStandardMaterial({ color: 0x14b8a6, roughness: .45 });
+    var caps = [null, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .4 }),
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: .25, metalness: .7 })];
+    var shelf = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.02, 0.36), new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }));
+    shelf.position.y = -0.01; sc.add(shelf);
+    var cache = {};
+    Object.keys(SH3_SHAPE_NAMES).forEach(function (k) {
+      var g = new THREE.Group();
+      sh3Parts_(k, cache).forEach(function (pt) {
+        var m = new THREE.Mesh(pt.geo, pt.cap ? caps[pt.cap] : body);
+        m.position.set(pt.p[0], pt.p[1], pt.p[2]); m.rotation.set(pt.r[0], pt.r[1], pt.r[2]);
+        g.add(m);
+      });
+      sc.add(g);
+      r.render(sc, cam);
+      out[k] = r.domElement.toDataURL('image/png');
+      sc.remove(g);
+    });
+    Object.keys(cache).forEach(function (k) { cache[k].forEach(function (pt) { pt.geo.dispose(); }); });
+    r.dispose();
+    if (r.forceContextLoss) r.forceContextLoss();
+  } catch (e) { /* เครื่องที่ไม่รองรับ — ไม่มีภาพ ใช้ชื่อแทน */ }
+  SH3_THUMBS = out;
+  return out;
+}
+function sh3ThumbImg_(k, size) {
+  var src = (SH3_THUMBS || {})[k];
+  return src ? '<img src="' + src + '" width="' + size + '" height="' + size + '" alt="">' : '';
+}
+/** ช่องเลือกเปลี่ยน → ภาพเล็กหลังช่องเปลี่ยนตาม (อัตโนมัติ = ภาพของรูปทรงที่เดา) */
+function sh3ShapePick(el) {
+  var k = el.value || el.getAttribute('data-guess');
+  var box = el.parentNode.querySelector('.sh3-sp-thumb');
+  if (box) box.innerHTML = sh3ThumbImg_(k, 40);
+}
+/** กดภาพในแถวตัวอย่าง = ตั้งรูปทรงนั้นให้หน่วยที่กำลังเลือกอยู่ (ช่องที่โฟกัสล่าสุด) */
+function sh3ShapeGalleryPick(k) {
+  var el = SH3_SHAPE_LAST && document.body.contains(SH3_SHAPE_LAST) ? SH3_SHAPE_LAST : null;
+  /* ห้ามใช้ toast ตรงนี้ — toast ของ SweetAlert จะปิดหน้าต่างรูปทรงที่เปิดอยู่ */
+  var note = document.getElementById('sh3-g-note');
+  if (!el) { if (note) note.classList.add('warn'); return; }
+  el.value = k; sh3ShapePick(el);
+}
+/** กดแถวของหน่วย = เลือกแถวนั้นไว้รอรับรูปทรงจากภาพตัวอย่าง */
+function sh3ShapeRow(tr) {
+  document.querySelectorAll('.sh3-shape-tbl tr.on').forEach(function (x) { x.classList.remove('on'); });
+  tr.classList.add('on');
+  SH3_SHAPE_LAST = tr.querySelector('select');
+  var note = document.getElementById('sh3-g-note');
+  if (note) note.classList.remove('warn');
+}
+var SH3_SHAPE_LAST = null;
+
+function shelfShapeEditor() {
+  if (!SH3) return;
+  sh3ShapeThumbs_();
+  SH3_SHAPE_LAST = null;
+  var cnt = {};
+  SH3.d.zones.forEach(function (z) {
+    z.items.forEach(function (it) { var u = String(it.packUnit || '').trim(); if (u) cnt[u] = (cnt[u] || 0) + 1; });
+  });
+  var units = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a] || a.localeCompare(b, 'th'); });
+  var set = (APP.cfg && APP.cfg.shape3d) || {};
+  var opts = Object.keys(SH3_SHAPE_NAMES);
+  Swal.fire({
+    title: 'รูปทรงตามหน่วย', width: 680, showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก',
+    html: '<div class="text-start small mb-2">เลือกรูปทรงที่จะแสดงในชั้นวาง 3D ของแต่ละหน่วยใหญ่ · "อัตโนมัติ" = เดาจากชื่อหน่วย · ' +
+      '<span id="sh3-g-note" class="sh3-g-note">กดแถวของหน่วยในตาราง แล้วกดภาพรูปทรงด้านบนเพื่อเลือกได้เลย</span></div>' +
+      '<div class="sh3-gallery">' + opts.map(function (k) {
+        return '<button type="button" class="sh3-g-item" onclick="sh3ShapeGalleryPick(\'' + k + '\')" title="' + esc(SH3_SHAPE_NAMES[k]) + '">' +
+          sh3ThumbImg_(k, 56) + '<span>' + esc(SH3_SHAPE_NAMES[k]) + '</span></button>';
+      }).join('') + '</div>' +
+      '<div class="sh3-shape-tbl"><table class="table table-sm align-middle mb-0"><thead><tr><th class="text-start">หน่วย</th><th>รายการ</th><th>รูปทรง</th></tr></thead><tbody>' +
+      units.map(function (u, i) {
+        var gk = sh3ShapeGuess_(u), guess = SH3_SHAPE_NAMES[gk], cur = set[u] || gk;
+        return '<tr onclick="sh3ShapeRow(this)"><td class="text-start fw-semibold">' + esc(u) + '</td><td>' + cnt[u] + '</td><td><div class="sh3-sp">' +
+          '<select class="form-select form-select-sm" data-unit="' + esc(u) + '" data-guess="' + gk + '"' +
+          ' onchange="sh3ShapePick(this)">' +
+          '<option value="">อัตโนมัติ (' + esc(guess) + ')</option>' +
+          opts.map(function (k) { return '<option value="' + k + '"' + (set[u] === k ? ' selected' : '') + '>' + esc(SH3_SHAPE_NAMES[k]) + '</option>'; }).join('') +
+          '</select><span class="sh3-sp-thumb">' + sh3ThumbImg_(cur, 40) + '</span></div></td></tr>';
+      }).join('') + '</tbody></table></div>',
+    preConfirm: function () {
+      var out = {};
+      document.querySelectorAll('.sh3-shape-tbl select[data-unit]').forEach(function (el) {
+        if (el.value) out[el.getAttribute('data-unit')] = el.value;
+      });
+      return out;
+    }
+  }).then(function (r) {
+    if (!r.isConfirmed) return;
+    veil(true, 'กำลังบันทึกรูปทรง');
+    call('saveSettings', [{ key: 'รูปทรง 3D ตามหน่วย', value: JSON.stringify(r.value) }], APP.user.username).then(function () {
+      veil(false);
+      APP.cfg.shape3d = r.value;
+      toast('บันทึกรูปทรงแล้ว');
+      shelfBuild_(SH3.d);
+    }).catch(function (e) { veil(false); alertError(e); });
+  });
+}
+</script>

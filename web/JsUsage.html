@@ -1,0 +1,355 @@
+<script>
+/* ===================== รายงานอัตราการใช้ · รายการหมดสต็อก (CF-0.2.6) =====================
+ * หน้าเดียวสองแท็บ (pg-usage) — เมนูซ้ายมีสองปุ่ม usage / stockout ชี้มาหน้านี้
+ * ข้อมูลจากคำสั่งเดิมทั้งหมด คิดในหน้าเว็บ:
+ *   getDispenseRegister (onlyUse) = ยอดเบิกใช้งานปกติทีละครั้ง พร้อมมูลค่าตามราคาทุนของ Lot ที่จ่าย
+ *   getLotReport                  = คงเหลือราย Lot (รวมเป็นรายรายการ)
+ * "เดือนเต็ม" = ไม่นับเดือนปัจจุบันที่ยังไม่จบเดือน (กติกาเดียวกับร่างใบเบิก) */
+var US = { tab: 'usage', data: null, out: null };
+
+function usPage(tab) {
+  US.tab = tab === 'stockout' ? 'stockout' : 'usage';
+  var seg = document.getElementById('us-seg');
+  if (seg) Array.prototype.forEach.call(seg.querySelectorAll('.seg-btn'), function (b) {
+    b.classList.toggle('on', b.getAttribute('data-v') === US.tab);
+  });
+  document.getElementById('us-pane-usage').style.display = US.tab === 'usage' ? '' : 'none';
+  document.getElementById('us-pane-stockout').style.display = US.tab === 'stockout' ? '' : 'none';
+  var h = US.tab === 'usage'
+    ? ['Usage report', 'รายงานอัตราการใช้', 'ยอดเบิกใช้ต่อเดือนของแต่ละรายการ รวมทุก Lot พร้อมมูลค่ารวม — เดือนที่แล้ว หรือ 3 / 6 เดือนย้อนหลัง']
+    : ['Out of stock', 'รายการหมดสต็อก', 'รายการที่ของหมดแล้ว พร้อมประวัติการใช้ และข้อเสนอว่าควรเบิกหรือไม่'];
+  var hero = document.querySelector('#pg-usage .hero');
+  hero.querySelector('.eyebrow').textContent = h[0];
+  hero.querySelector('h4').textContent = h[1];
+  hero.querySelector('.sub').textContent = h[2];
+  if (!US.inited) usInit();
+  if (US.tab === 'usage' && !US.data) buildUsageReport();
+  if (US.tab === 'stockout' && !US.out) buildStockoutReport();
+}
+
+function usInit() {
+  US.inited = true;
+  catPkMount('us-cat');
+  catPkMount('so-cat');
+  var d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() - 1);
+  document.getElementById('us-end').value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  usSyncOrient();
+}
+
+/* ---------- เดือน ---------- */
+function usAddMonth(mk, n) {
+  var y = Number(mk.slice(0, 4)), m = Number(mk.slice(5, 7)) - 1 + n;
+  y += Math.floor(m / 12); m = ((m % 12) + 12) % 12;
+  return y + '-' + String(m + 1).padStart(2, '0');
+}
+function usThisMonth() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+function usMonthEnd(mk) { var p = mk.split('-'); return mk + '-' + String(new Date(Number(p[0]), Number(p[1]), 0).getDate()).padStart(2, '0'); }
+function usMonthShort(mk) { var p = mk.split('-'); return CS_MON_S[Number(p[1]) - 1] + ' ' + String(Number(p[0]) + 543).slice(-2); }
+function usMonthOf(dateText) {   /* 'วว/ดด/ปปปป' → 'ปปปป-ดด' */
+  var p = String(dateText || '').split('/');
+  return p.length === 3 ? p[2] + '-' + String(Number(p[1])).padStart(2, '0') : '';
+}
+function usSortItems(a, b) {
+  var conf = (APP.cfg && APP.cfg.categories) || [];
+  var ia = conf.indexOf(a.category), ib = conf.indexOf(b.category);
+  if (ia === -1) ia = 999; if (ib === -1) ib = 999;
+  return ia - ib || String(a.name).localeCompare(String(b.name), 'th');
+}
+
+/* ===================== รายงานอัตราการใช้ ===================== */
+function buildUsageReport() {
+  var end = document.getElementById('us-end').value;
+  if (!/^\d{4}-\d{2}$/.test(end)) { toast('กรุณาเลือกเดือนสุดท้าย', 'warn'); return; }
+  var span = Number(document.getElementById('us-span').value) || 3;
+  var months = [];
+  for (var k = span - 1; k >= 0; k--) months.push(usAddMonth(end, -k));
+  var f = {
+    from: months[0] + '-01', to: usMonthEnd(end),
+    category: document.getElementById('us-cat').value,
+    group: (document.getElementById('us-group') || {}).value || 'ALL',
+    onlyUse: true
+  };
+  veil(true, 'กำลังรวมยอดการใช้');
+  call('getDispenseRegister', f).then(function (rows) {
+    veil(false);
+    US.data = { months: months, rows: rows || [], f: f, partial: end >= usThisMonth() };
+    renderUsageReport();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function usAggregate() {
+  var d = US.data, map = {}, list = [];
+  d.rows.forEach(function (r) {
+    var a = map[r.itemId];
+    if (!a) {
+      a = map[r.itemId] = { itemId: r.itemId, name: r.name, category: r.category, group: r.group,
+        packUnit: r.packUnit, baseUnit: r.baseUnit, packSize: r.packSize || 1,
+        byMonth: {}, qty: 0, value: 0, times: 0, noCost: 0 };
+      list.push(a);
+    }
+    var mk = usMonthOf(r.date);
+    a.byMonth[mk] = (a.byMonth[mk] || 0) + (Number(r.qty) || 0);
+    a.qty += Number(r.qty) || 0;
+    a.value += Number(r.value) || 0;
+    a.times++;
+    if (!(Number(r.value) > 0)) a.noCost++;
+  });
+  list.forEach(function (a) {
+    a.value = round2(a.value);
+    a.qtyPack = round2(a.qty / a.packSize);
+    a.avgPack = round2(a.qtyPack / d.months.length);
+  });
+  var sort = (document.getElementById('us-sort') || {}).value || 'cat';
+  list.sort(sort === 'value' ? function (a, b) { return b.value - a.value || usSortItems(a, b); }
+    : sort === 'qty' ? function (a, b) { return b.qtyPack - a.qtyPack || usSortItems(a, b); } : usSortItems);
+  return list;
+}
+
+function renderUsageReport() {
+  var host = document.getElementById('us-result');
+  var d = US.data;
+  if (!d) return;
+  var list = usAggregate();
+  var c = APP.cfg || {};
+  var label = d.months.length === 1 ? 'เดือน ' + mrMonthLabel(d.months[0])
+    : mrMonthLabel(d.months[0]) + ' – ' + mrMonthLabel(d.months[d.months.length - 1]) + ' (' + d.months.length + ' เดือน)';
+  if (!list.length) {
+    host.innerHTML = emptyBox('ไม่มีการเบิกใช้ในช่วง ' + label, 'fa-chart-column');
+    return;
+  }
+  var grand = 0, noCost = 0;
+  list.forEach(function (a) { grand += a.value; noCost += a.noCost; });
+  var monthHead = d.months.length > 1 ? d.months.map(function (m) { return '<th class="num">' + esc(usMonthShort(m)) + '</th>'; }).join('') : '';
+  var lastCat = null, n = 0;
+  var sortCat = ((document.getElementById('us-sort') || {}).value || 'cat') === 'cat';
+  var body = list.map(function (a) {
+    var head = '';
+    if (sortCat && a.category !== lastCat) {
+      lastCat = a.category;
+      var catVal = list.filter(function (x) { return x.category === a.category; }).reduce(function (s, x) { return s + x.value; }, 0);
+      head = '<tr class="mr-cat"><td colspan="' + (6 + (d.months.length > 1 ? d.months.length : 0)) + '">หมวด ' + esc(a.category || 'ไม่ระบุหมวด') +
+        '<span class="mr-cat-s"> · ' + baht(catVal) + ' บาท</span></td></tr>';
+    }
+    n++;
+    return head + '<tr><td class="mr-n">' + n + '</td><td>' + esc(a.name) + '</td>' +
+      (d.months.length > 1 ? d.months.map(function (m) {
+        var q = round2((a.byMonth[m] || 0) / a.packSize);
+        return '<td class="num">' + (q ? nfq(q) : '<span class="hint">·</span>') + '</td>';
+      }).join('') : '') +
+      '<td class="num"><b>' + nfq(a.qtyPack) + '</b> ' + esc(a.packUnit) +
+        (a.packSize > 1 ? '<div class="mr-sub">' + nfq(round2(a.qty)) + ' ' + esc(a.baseUnit) + '</div>' : '') + '</td>' +
+      '<td class="num">' + nfq(a.avgPack) + '</td>' +
+      '<td class="num">' + nf(a.times) + '</td>' +
+      '<td class="num">' + (a.value > 0 ? '<b>' + baht(a.value) + '</b>' : '<span class="mr-nc">ไม่มีราคา</span>') +
+        (a.value > 0 && a.noCost ? '<div class="mr-sub">ไม่มีราคา ' + a.noCost + ' ครั้ง</div>' : '') + '</td></tr>';
+  }).join('');
+  var cols = 6 + (d.months.length > 1 ? d.months.length : 0);
+  host.innerHTML = '<div class="mr-doc" id="us-doc">' +
+    '<div class="mr-head"><div class="mr-title">รายงานอัตราการใช้ ' + esc(label) + '</div>' +
+    '<div class="mr-org">' + esc(c.orgName || '') + ' · ' + esc(APP.store) + '</div>' +
+    '<div class="mr-scope">นับเฉพาะการเบิกจ่ายไปใช้งานปกติ รวมทุก Lot · จำนวนเป็นหน่วยใหญ่ · มูลค่าคิดจากราคาทุนของ Lot ที่จ่าย' +
+    (d.partial ? ' · <b>เดือนปัจจุบันยังไม่จบเดือน</b>' : '') + '</div></div>' +
+    '<table class="mr-tbl"><thead><tr><th class="mr-n">ที่</th><th>รายการ</th>' + monthHead +
+    '<th class="num">รวม ' + (d.months.length > 1 ? d.months.length + ' เดือน' : '') + '</th><th class="num">เฉลี่ย/เดือน</th>' +
+    '<th class="num">ครั้งที่จ่าย</th><th class="num">มูลค่ารวม (บาท)</th></tr></thead><tbody>' + body +
+    '<tr class="mr-grand"><td colspan="' + (cols - 1) + '">รวมทั้งสิ้น ' + nf(list.length) + ' รายการ</td>' +
+    '<td class="num">' + baht(grand) + '</td></tr></tbody></table>' +
+    (noCost ? '<div class="mr-note">หมายเหตุ: มีการจ่าย ' + nf(noCost) + ' ครั้งจาก Lot ที่ยังไม่มีราคาทุน จึงไม่ได้นับรวมในมูลค่า</div>' : '') +
+    '</div>';
+}
+
+function exportUsageReport() {
+  if (!US.data) { toast('กดสร้างรายงานก่อน', 'warn'); return; }
+  var d = US.data, list = usAggregate();
+  var head = ['รหัส', 'รายการ', 'หมวดหมู่'].concat(d.months.length > 1 ? d.months.map(usMonthShort) : [])
+    .concat(['รวม (หน่วยใหญ่)', 'หน่วยใหญ่', 'รวม (หน่วยย่อย)', 'หน่วยย่อย', 'เฉลี่ย/เดือน', 'ครั้งที่จ่าย', 'มูลค่ารวม (บาท)']);
+  var aoa = [head];
+  list.forEach(function (a) {
+    aoa.push([a.itemId, a.name, a.category].concat(d.months.length > 1 ? d.months.map(function (m) { return round2((a.byMonth[m] || 0) / a.packSize); }) : [])
+      .concat([a.qtyPack, a.packUnit, round2(a.qty), a.baseUnit, a.avgPack, a.times, a.value]));
+  });
+  downloadSheet(aoa, 'อัตราการใช้', 'อัตราการใช้_' + d.months[0] + '_' + d.months[d.months.length - 1] + '.xlsx');
+}
+
+/* ===================== รายการหมดสต็อก =====================
+ * หมด = คงเหลือรวมทุก Lot ≤ 0 · ติ๊ก "รวมรายการใกล้หมด" = คงเหลือต่ำกว่ายอดขั้นต่ำ (กติกาเดียวกับร่างใบเบิก)
+ * ข้อเสนอ (ใช้ 3 เดือนเต็มก่อนเดือนนี้ + 6 เดือนเต็ม):
+ *   ควรเบิก      — มีการใช้ใน 3 เดือนเต็มล่าสุด ≥ 2 เดือน (ใช้ต่อเนื่อง)
+ *   พิจารณา      — ใช้ 1 เดือนใน 3 เดือน หรือใช้ใน 6 เดือนแต่ไม่ใช่ 3 เดือนล่าสุด (ใช้นาน ๆ ครั้ง)
+ *   ยังไม่ต้องเบิก — ไม่มีการใช้ใน 6 เดือนเต็ม
+ * แนะนำเบิก = เฉลี่ย/เดือน × (เดือนต่อรอบเบิก + สำรอง 1) − คงเหลือ  (เฉลี่ย 3 เดือน · จ่ายเป็นก้อนใช้ 6 เดือน) */
+function buildStockoutReport() {
+  var now = usThisMonth();
+  var m6 = [];
+  for (var k = 6; k >= 1; k--) m6.push(usAddMonth(now, -k));
+  var f = { from: m6[0] + '-01', to: usMonthEnd(now), category: 'ALL', group: 'ALL', onlyUse: true };
+  veil(true, 'กำลังตรวจรายการที่หมด');
+  Promise.all([call('getLotReport'), call('getDispenseRegister', f)]).then(function (res) {
+    veil(false);
+    US.out = { lots: res[0] || [], rows: res[1] || [], m6: m6, m3: m6.slice(-3), now: now };
+    renderStockoutReport();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function usStockoutList() {
+  var o = US.out;
+  var remain = {}, lots = {};
+  o.lots.forEach(function (l) {
+    remain[l.itemId] = round2((remain[l.itemId] || 0) + (Number(l.remain) || 0));
+    lots[l.itemId] = (lots[l.itemId] || 0) + 1;
+  });
+  var use = {}, lastUse = {}, nowUse = {};
+  o.rows.forEach(function (r) {
+    var mk = usMonthOf(r.date);
+    if (mk === o.now) { nowUse[r.itemId] = (nowUse[r.itemId] || 0) + (Number(r.qty) || 0); }
+    else (use[r.itemId] = use[r.itemId] || {})[mk] = ((use[r.itemId] || {})[mk] || 0) + (Number(r.qty) || 0);
+    var key = mk + '-' + String(r.date || '').slice(0, 2);   /* ปปปป-ดด-วว ไว้เทียบหาวันล่าสุด */
+    if (!lastUse[r.itemId] || key > lastUse[r.itemId].k) lastUse[r.itemId] = { k: key, date: r.date };
+  });
+  var cat = document.getElementById('so-cat').value;
+  var grp = (document.getElementById('so-group') || {}).value || 'ALL';
+  var withLow = (document.getElementById('so-low') || {}).checked;
+  var per = Number((APP.cfg || {}).monthsPerRound) || 2;
+  var out = [];
+  (APP.items || []).forEach(function (it) {
+    if (it.status && it.status !== 'ใช้งาน') return;
+    if (!catPkHas(cat, it.category)) return;
+    if (grp !== 'ALL' && (it.group || 'ทั่วไป') !== grp) return;
+    var size = it.packSize || 1;
+    var by = use[it.itemId] || {};
+    var used3 = o.m3.filter(function (m) { return (by[m] || 0) > 0; }).length;
+    var used6 = o.m6.filter(function (m) { return (by[m] || 0) > 0; }).length;
+    var avg3 = o.m3.reduce(function (s, m) { return s + (by[m] || 0); }, 0) / 3;
+    var avg6 = o.m6.reduce(function (s, m) { return s + (by[m] || 0); }, 0) / 6;
+    var lumpy = used3 === 1 && used6 >= 2;
+    var rate = lumpy ? avg6 : avg3;
+    var ncd = it.group === 'NCDs';
+    var minBase = rate * (ncd ? per : 0.5);
+    var rem = remain[it.itemId] || 0;
+    var isOut = rem <= 0.0001;
+    var isLow = !isOut && rate > 0 && rem < minBase - 0.0001;
+    if (!isOut && !(withLow && isLow)) return;
+    var advice = used3 >= 2 ? 'order' : (used3 === 1 || used6 > 0 ? 'consider' : 'skip');
+    var need = Math.max(rate * (per + 1) - Math.max(rem, 0), 0);
+    out.push({
+      it: it, size: size, by: by, rem: rem, isOut: isOut, avgPack: round2(rate / size), lumpy: lumpy,
+      minPack: round2(minBase / size), advice: advice, suggest: need > 0 ? Math.ceil(round2(need / size) - 0.01) : 0,
+      nowPack: round2((nowUse[it.itemId] || 0) / size), lastUse: lastUse[it.itemId] ? lastUse[it.itemId].date : '',
+      neverStocked: !lots[it.itemId]
+    });
+  });
+  var rank = { order: 0, consider: 1, skip: 2 };
+  out.sort(function (a, b) { return rank[a.advice] - rank[b.advice] || b.avgPack * (b.it.costPack || 0) - a.avgPack * (a.it.costPack || 0) || usSortItems(a.it, b.it); });
+  return out;
+}
+
+function renderStockoutReport() {
+  var host = document.getElementById('so-result');
+  if (!US.out) return;
+  var o = US.out, list = usStockoutList();
+  var per = Number((APP.cfg || {}).monthsPerRound) || 2;
+  var cnt = { order: 0, consider: 0, skip: 0 };
+  list.forEach(function (x) { cnt[x.advice]++; });
+  var adv = {
+    order: ['p-bad', 'ควรเบิก', 'ใช้ต่อเนื่อง (มีการใช้ ≥ 2 ใน 3 เดือนล่าสุด)'],
+    consider: ['p-warn', 'พิจารณา', 'ใช้นาน ๆ ครั้ง — ดูว่ามีผู้ป่วยรอใช้หรือยืมหน่วยข้างเคียงได้หรือไม่'],
+    skip: ['', 'ยังไม่ต้องเบิก', 'ไม่มีการใช้ใน 6 เดือน']
+  };
+  if (!list.length) { host.innerHTML = emptyBox('ไม่มีรายการที่หมดสต็อก', 'fa-box-open'); return; }
+  var c = APP.cfg || {};
+  host.innerHTML = '<div class="mr-doc" id="so-doc">' +
+    '<div class="mr-head"><div class="mr-title">รายการหมดสต็อก ณ วันที่ ' + esc(todayTh()) + '</div>' +
+    '<div class="mr-org">' + esc(c.orgName || '') + ' · ' + esc(APP.store) + '</div>' +
+    '<div class="mr-scope">ยอดใช้นับเฉพาะเบิกใช้งานปกติ · 3 เดือนเต็มล่าสุด = ' + o.m3.map(usMonthShort).join(', ') +
+    ' · แนะนำเบิก = เฉลี่ย/เดือน × ' + (per + 1) + ' เดือน (รอบเบิก ' + per + ' + สำรอง 1) − คงเหลือ</div>' +
+    '<div class="mt-2 no-print">' + ['order', 'consider', 'skip'].map(function (k) {
+      return cnt[k] ? '<span class="pill ' + adv[k][0] + ' me-1">' + adv[k][1] + ' ' + nf(cnt[k]) + '</span>' : '';
+    }).join('') + '</div></div>' +
+    '<table class="mr-tbl"><thead><tr><th class="mr-n">ที่</th><th>รายการ</th>' +
+    o.m6.map(function (m) { return '<th class="num">' + esc(usMonthShort(m)) + '</th>'; }).join('') +
+    '<th class="num">เดือนนี้<div class="mr-sub">ยังไม่จบ</div></th><th class="num">เฉลี่ย/เดือน</th><th class="num">ขั้นต่ำ</th>' +
+    '<th>ใช้ล่าสุด · รับล่าสุด</th><th>ข้อเสนอ</th><th class="num">แนะนำเบิก</th></tr></thead><tbody>' +
+    list.map(function (x, i) {
+      var it = x.it;
+      return '<tr><td class="mr-n">' + (i + 1) + '</td><td><b>' + esc(it.name) + '</b><div class="mr-sub">' + esc(it.category) +
+        (it.group === 'NCDs' ? ' · NCDs' : '') + ' · ' + esc(it.packUnit) + (x.size > 1 ? ' (' + nf(x.size) + ' ' + esc(it.baseUnit) + ')' : '') +
+        (x.isOut ? '' : ' · <span class="text-warning">เหลือ ' + nfq(round2(x.rem / x.size)) + ' ' + esc(it.packUnit) + '</span>') + '</div></td>' +
+        o.m6.map(function (m) {
+          var q = round2((x.by[m] || 0) / x.size);
+          return '<td class="num' + (o.m3.indexOf(m) > -1 ? '' : ' hint') + '">' + (q ? nfq(q) : '·') + '</td>';
+        }).join('') +
+        '<td class="num hint">' + (x.nowPack ? nfq(x.nowPack) : '·') + '</td>' +
+        '<td class="num"><b>' + (x.avgPack ? nfq(x.avgPack) : '0') + '</b>' + (x.lumpy ? '<div class="mr-sub">เฉลี่ย 6 ด.</div>' : '') + '</td>' +
+        '<td class="num">' + (x.minPack ? nf(Math.ceil(x.minPack - 0.001)) : '·') + '</td>' +
+        '<td class="mr-sub" style="white-space:nowrap">ใช้ ' + esc(x.lastUse || '— (6 ด.)') + '<br>รับ ' + esc(it.lastInAt ? String(it.lastInAt).split(' ')[0] : (x.neverStocked ? 'ไม่เคยรับ' : '—')) + '</td>' +
+        '<td><span class="pill ' + adv[x.advice][0] + '" title="' + esc(adv[x.advice][2]) + '">' + adv[x.advice][1] + '</span></td>' +
+        '<td class="num">' + (x.suggest ? '<b>' + nf(x.suggest) + '</b> ' + esc(it.packUnit) : '<span class="hint">—</span>') + '</td></tr>';
+    }).join('') + '</tbody></table>' +
+    '<div class="mr-note">ข้อเสนอ: <b>ควรเบิก</b> = ' + esc(adv.order[2]) + ' · <b>พิจารณา</b> = ' + esc(adv.consider[2]) +
+    ' · <b>ยังไม่ต้องเบิก</b> = ' + esc(adv.skip[2]) + ' · ขั้นต่ำ: ยาโรคเรื้อรัง = ใช้ 1 รอบเบิก · ทั่วไป = ใช้ครึ่งเดือน' +
+    ' · จ่ายเป็นก้อน (ใช้เดือนเดียวใน 3 เดือน) ใช้เฉลี่ย 6 เดือน</div></div>';
+}
+
+function todayTh() {
+  var d = new Date();
+  return d.getDate() + ' ' + CS_MON[d.getMonth()] + ' ' + (d.getFullYear() + 543);
+}
+
+function exportStockoutReport() {
+  if (!US.out) { toast('กดสร้างรายงานก่อน', 'warn'); return; }
+  var o = US.out, list = usStockoutList();
+  var lab = { order: 'ควรเบิก', consider: 'พิจารณา', skip: 'ยังไม่ต้องเบิก' };
+  var aoa = [['รหัส', 'รายการ', 'หมวดหมู่', 'กลุ่ม', 'หน่วยใหญ่'].concat(o.m6.map(usMonthShort))
+    .concat(['เดือนนี้ (ยังไม่จบ)', 'เฉลี่ย/เดือน', 'ขั้นต่ำ', 'คงเหลือ', 'ใช้ล่าสุด', 'รับล่าสุด', 'ข้อเสนอ', 'แนะนำเบิก'])];
+  list.forEach(function (x) {
+    aoa.push([x.it.itemId, x.it.name, x.it.category, x.it.group || '', x.it.packUnit]
+      .concat(o.m6.map(function (m) { return round2((x.by[m] || 0) / x.size); }))
+      .concat([x.nowPack, x.avgPack, Math.ceil(x.minPack - 0.001), round2(Math.max(x.rem, 0) / x.size), x.lastUse, x.it.lastInAt || '', lab[x.advice], x.suggest]));
+  });
+  downloadSheet(aoa, 'หมดสต็อก', 'รายการหมดสต็อก_' + o.now + '.xlsx');
+}
+
+/* แนวกระดาษตอนพิมพ์ — ตั้งต้นแนวตั้ง (ประหยัดกระดาษเมื่อรายการเยอะ) · จำค่าไว้ใช้ทั้งสองรายงาน */
+function usOrient() {
+  try { return localStorage.getItem('kakoa_us_orient') === 'landscape' ? 'landscape' : 'portrait'; } catch (e) { return 'portrait'; }
+}
+function usSetOrient(v) {
+  try { localStorage.setItem('kakoa_us_orient', v); } catch (e) {}
+  usSyncOrient();
+}
+function usSyncOrient() {
+  var v = usOrient();
+  document.querySelectorAll('.us-orient').forEach(function (el) { el.value = v; });
+}
+
+/* แนวตั้งกว้างแค่ราว 186 มม. — ย่อตัวอักษรและช่องไฟของตาราง ให้คอลัมน์เดือนไม่เบียดชื่อยา */
+var US_PORTRAIT_CSS =
+  '.mr-title{font-size:16px}.mr-org{font-size:13.5px}.mr-scope{font-size:11px}' +
+  '.mr-tbl{font-size:11.5px}' +
+  '.mr-tbl th,.mr-tbl td{padding:2px 3px}' +
+  '.mr-tbl th{font-size:11px}' +
+  '.mr-n{width:22px}' +
+  '.mr-sub,.mr-nc,.mr-cat-s{font-size:9.5px}' +
+  '.mr-note{font-size:11px}' +
+  '.pill{font-size:9.5px;padding:0 3px}';
+
+/** พิมพ์ใช้รูปแบบเอกสารเดียวกับรายงานเบิกจ่ายประจำเดือน (A4 TH Sarabun) — เลือกแนวตั้ง/แนวนอนได้ */
+function printUsageDoc(id, title) {
+  var doc = document.getElementById(id);
+  if (!doc) { toast('กดสร้างรายงานก่อน', 'warn'); return; }
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  var port = usOrient() === 'portrait';
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' +
+    (port ? '@page{size:A4 portrait;margin:10mm 10mm 10mm 12mm}' : '@page{size:A4 landscape;margin:12mm}') +
+    printBaseCss() + pskCss(MR_PRINT_CSS) +
+    '.num{text-align:right}.hint{color:#666}' +
+    '.pill{border:1px solid #999;border-radius:8px;padding:0 5px;font-size:12px}.no-print{display:none}' +
+    (port ? pskCss(US_PORTRAIT_CSS, { min: 9 }) : '') +
+    '</style></head><body>' + doc.outerHTML + '</body></html>');
+  w.document.close();
+  printWhenReady(w);
+}
+</script>

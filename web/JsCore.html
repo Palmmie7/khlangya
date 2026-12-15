@@ -1,0 +1,3045 @@
+<script>
+/* ===================== สถานะกลางของแอป ===================== */
+var APP = {
+  user: null,
+  store: 'คลังยา',      // คลังที่กำลังเปิดอยู่ — ขั้นที่ 3 จะมีปุ่มสลับคลัง
+  cfg: null,
+  items: [],
+  lots: {},
+  points: [],
+  charts: {}
+};
+
+/* ===================== ตัวช่วยเรียกฝั่งเซิร์ฟเวอร์ =====================
+ * ทุกคำสั่งหลังล็อกอินวิ่งผ่าน api(ชื่อคำสั่ง, โทเคน, อาร์กิวเมนต์, คลัง)
+ * เซิร์ฟเวอร์หาผู้ใช้จากโทเคนเอง ไม่เชื่อชื่อผู้ใช้ที่หน้าเว็บส่งไป
+ * เฉพาะคำสั่งก่อนล็อกอินเท่านั้นที่เรียกตรง */
+var CALL_PUBLIC = { loginUser: 1, resumeSession: 1, resumeBoot: 1, endSession: 1, isInstalled: 1, getLoginInfo: 1, requestAccess: 1 };
+
+/* เวลาของทุกคำขอไปเซิร์ฟเวอร์ (ไป-กลับ) เก็บ 300 ครั้งล่าสุดในหน่วยความจำ — ดูได้ที่ ตั้งค่าระบบ → ความเร็ว */
+var PERF_LOG = [];
+function perfNote(fn, t0, ok) {
+  PERF_LOG.push({ fn: fn, ms: Math.round((window.performance ? performance.now() : Date.now()) - t0), ok: ok, at: Date.now() });
+  if (PERF_LOG.length > 300) PERF_LOG.shift();
+}
+
+/* ข้อผิดพลาดชั่วคราวฝั่งเซิร์ฟเวอร์ Google (ไม่ใช่โค้ดของระบบ) — เช่น "อ่านจากพื้นที่เก็บข้อมูล … DEADLINE_EXCEEDED"
+ * เกิดตอน Google โหลดสคริปต์ไม่ทัน ลองใหม่อีกครั้งมักผ่าน (R8.59) */
+var CALL_TRANSIENT = /DEADLINE_EXCEEDED|UNAVAILABLE|reading from storage|พื้นที่เก็บข้อมูล|server error occurred|เกิดข้อผิดพลาดของเซิร์ฟเวอร์|NetworkError/;
+/* ลองใหม่อัตโนมัติเฉพาะคำสั่งอ่านอย่างเดียว — คำสั่งบันทึกไม่ลองซ้ำเอง กันบันทึกซ้ำ */
+var CALL_READONLY = /^(get|preview|audit|diagnose|bootData|isInstalled|resumeSession|resumeBoot)/;
+var CALL_RETRY_WAIT = [1200, 3500];
+
+function call(fn) {
+  var args = Array.prototype.slice.call(arguments, 1);
+  var t0 = window.performance ? performance.now() : Date.now();
+  return new Promise(function (resolve0, reject0) {
+    var resolve = function (v) { perfNote(fn, t0, true); resolve0(v); };
+    var reject = function (e) { perfNote(fn, t0, false); reject0(e); };
+    function attempt(n) {
+      var runner = google.script.run
+        .withSuccessHandler(resolve)
+        .withFailureHandler(function (err) {
+          var msg = err && err.message ? err.message : String(err);
+          var at = msg.indexOf('[[LOGIN]]');
+          if (at > -1) {
+            msg = msg.substring(at + 9) || 'กรุณาเข้าสู่ระบบอีกครั้ง';
+            sessionLost(msg);
+            reject(new Error(msg));
+            return;
+          }
+          if (CALL_TRANSIENT.test(msg)) {
+            if (CALL_READONLY.test(fn) && n < CALL_RETRY_WAIT.length) {
+              setTimeout(function () { attempt(n + 1); }, CALL_RETRY_WAIT[n]);
+              return;
+            }
+            msg = 'เซิร์ฟเวอร์ Google ขัดข้องชั่วคราว (ไม่ใช่ข้อมูลในระบบเสีย) — รอสักครู่แล้วลองใหม่' +
+              (CALL_READONLY.test(fn) ? '' : ' · ถ้าเป็นการบันทึก ให้ตรวจรายการล่าสุดก่อนกดบันทึกซ้ำ') +
+              ' (' + msg + ')';
+          }
+          reject(new Error(msg));
+        });
+      if (CALL_PUBLIC[fn]) runner[fn].apply(null, args);
+      else runner.api(fn, (APP.user && APP.user.session) || '', args, APP.store || 'คลังยา');
+    }
+    attempt(0);
+  });
+}
+
+/** โทเคนหมดอายุ/ถูกยกเลิกระหว่างใช้งาน — กลับไปหน้าล็อกอิน (ร่างที่กรอกค้างยังอยู่ในเครื่อง) */
+function sessionLost(msg) {
+  if (!APP.user) return;
+  APP.user = null;
+  saveSession('');
+  try { veil(false); closeModal(); } catch (e) { }
+  /* โหลดหน้าใหม่ทั้งหน้า แทนการบูตแอปซ้ำในหน้าเดิม — ร่างที่กรอกค้างเก็บในเครื่องไว้แล้ว */
+  Swal.fire({
+    icon: 'info', title: 'กรุณาเข้าสู่ระบบอีกครั้ง', text: msg,
+    confirmButtonText: 'ไปหน้าเข้าสู่ระบบ', confirmButtonColor: '#3b82f6', allowOutsideClick: false
+  }).then(function () { location.reload(); });
+}
+
+/** แก้ไขข้อมูลในคลังที่เปิดอยู่ได้ไหม — Admin ได้ทุกคลัง · Editor เฉพาะคลังที่รับผิดชอบ */
+function canEdit(store) {
+  var u = APP.user;
+  if (!u) return false;
+  if (u.role === 'Admin') return true;
+  if (u.role !== 'Editor') return false;
+  return (u.stores || ['คลังยา']).indexOf(store || APP.store) > -1;
+}
+
+function veil(on, text, sub) {
+  var el = document.getElementById('veil');
+  if (on) {
+    document.getElementById('veil-text').textContent = text || 'กำลังทำงาน...';
+    document.getElementById('veil-sub').textContent = sub || 'กรุณารอสักครู่';
+    el.classList.add('on');
+  } else {
+    el.classList.remove('on');
+  }
+}
+
+function toast(msg, icon) {
+  Swal.fire({
+    toast: true, position: 'top-end', timer: 3200, showConfirmButton: false,
+    icon: icon === 'warn' ? 'warning' : (icon || 'success'), title: msg,
+    customClass: { popup: 'shadow' }
+  });
+}
+
+function alertError(err) {
+  Swal.fire({
+    icon: 'error', title: 'ทำรายการไม่สำเร็จ',
+    html: '<div style="font-size:.95rem;line-height:1.6">' + esc(err && err.message ? err.message : String(err)) + '</div>',
+    confirmButtonText: 'เข้าใจแล้ว', confirmButtonColor: '#3b82f6'
+  });
+}
+
+function confirmBox(title, html, confirmText, color) {
+  return Swal.fire({
+    icon: 'question', title: title, html: html,
+    showCancelButton: true, confirmButtonText: confirmText || 'ยืนยัน',
+    cancelButtonText: 'ยกเลิก', confirmButtonColor: color || '#3b82f6'
+  }).then(function (r) { return r.isConfirmed; });
+}
+
+/* ===================== ตัวช่วยจัดรูปแบบ ===================== */
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function nf(n, d) {
+  var v = Number(n) || 0;
+  return v.toLocaleString('en-US', { minimumFractionDigits: d === undefined ? 0 : d, maximumFractionDigits: d === undefined ? 2 : d });
+}
+function baht(n) { return nf(n, 2); }
+
+/**
+ * แสดงจำนวนแบบอ่านง่าย — เลขลงตัวไม่ต้องมี .00 ให้รก
+ * ถ้ามีเศษจึงแสดงทศนิยมเท่าที่จำเป็น (สูงสุด 2 ตำแหน่ง)
+ * ใช้กับยอดนับของ ไม่ใช้กับจำนวนเงิน (เงินยังคงสองตำแหน่งเสมอ)
+ */
+function nfq(n) {
+  var v = Number(n) || 0;
+  var r = Math.round(v * 100) / 100;
+  if (Math.abs(r - Math.round(r)) < 0.005) return nf(Math.round(r), 0);
+  if (Math.abs(r * 10 - Math.round(r * 10)) < 0.005) return nf(r, 1);
+  return nf(r, 2);
+}
+function todayISO() {
+  var d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function thisMonthISO() { return todayISO().substring(0, 7); }
+function nowHHMM() {
+  var d = new Date();
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+/** ข้อความหน่วยคู่ เช่น 1,200 เม็ด (2.40 ขวด) */
+function dual(baseQty, item) {
+  if (!item) return nf(baseQty, 2);
+  var size = Number(item.packSize) || 1;
+  var head = nf(baseQty, 2) + ' ' + (item.baseUnit || 'หน่วย');
+  if (size <= 1 || item.baseUnit === item.packUnit) return head;
+  return head + ' <span class="hint">(' + nf(baseQty / size, 2) + ' ' + (item.packUnit || '') + ')</span>';
+}
+
+function itemById(id) {
+  for (var i = 0; i < APP.items.length; i++) if (APP.items[i].itemId === id) return APP.items[i];
+  return null;
+}
+
+/* ===================== ค้นหารายการยา — ใช้ร่วมกันทุกหน้า =====================
+ * ปัญหาที่แก้: ใบเบิกส่วนกลางใช้ชื่อการค้า (Augmantin, Lac-Oph)
+ * แต่บนกล่องยาและที่แพทย์สั่งเป็นชื่อสามัญ (amoxicillin+clavulanate, hypromellose)
+ * จึงต้องค้นได้จากทุกชื่อ ทุกตำแหน่งในข้อความ และพิมพ์สลับคำก็ยังเจอ
+ */
+
+/** ข้อความทั้งหมดของรายการหนึ่งที่ยอมให้ค้นเจอได้ */
+function itemHaystack(i) {
+  if (i._hay) return i._hay;
+  i._hay = [i.name, i.itemId, i.centralName, i.aliases, i.category, i.sizeText, i.packUnit, i.baseUnit]
+    .filter(Boolean).join(' ').toLowerCase();
+  return i._hay;
+}
+
+/**
+ * ตัดคำค้นเป็นคำย่อย ๆ แล้วต้องเจอ "ครบทุกคำ" จึงจะนับว่าตรง
+ * ไม่สนลำดับคำ — พิมพ์ "tear 10" หรือ "10 tear" ได้ผลเหมือนกัน
+ * และไม่สนตำแหน่ง — คำที่อยู่กลางหรือท้ายชื่อก็เจอ
+ */
+function searchTokens(q) {
+  return String(q || '').toLowerCase().split(/[\s,]+/).filter(Boolean);
+}
+
+function matchTokens(hay, tokens) {
+  for (var t = 0; t < tokens.length; t++) {
+    if (hay.indexOf(tokens[t]) === -1) return false;
+  }
+  return true;
+}
+
+/** ค้นรายการยาจากคำค้น — คืนรายการที่ตรง เรียงตัวที่ "ขึ้นต้นด้วยคำค้น" ไว้บน */
+function searchItems(list, q, limit) {
+  var tokens = searchTokens(q);
+  if (!tokens.length) return limit ? list.slice(0, limit) : list.slice();
+  var hits = list.filter(function (i) { return matchTokens(itemHaystack(i), tokens); });
+  var first = tokens[0];
+  hits.sort(function (a, b) {
+    var ap = a.name.toLowerCase().indexOf(first), bp = b.name.toLowerCase().indexOf(first);
+    if (ap < 0) ap = 9999;
+    if (bp < 0) bp = 9999;
+    if (ap !== bp) return ap - bp;
+    return a.name.localeCompare(b.name, 'th');
+  });
+  return limit ? hits.slice(0, limit) : hits;
+}
+
+/** ไฮไลต์คำค้นในชื่อ เพื่อให้เห็นว่าทำไมรายการนี้ถึงขึ้นมา */
+function markHits(text, tokens) {
+  var out = esc(text);
+  tokens.forEach(function (t) {
+    if (!t) return;
+    var re = new RegExp('(' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
+    out = out.replace(re, '\u0001$1\u0002');
+  });
+  return out.replace(/\u0001/g, '<mark>').replace(/\u0002/g, '</mark>');
+}
+
+function statusPill(status) {
+  var map = {
+    'ปกติ': 'p-ok', 'หมดสต็อก': 'p-mute', 'ใกล้หมดอายุ': 'p-warn',
+    'ใกล้หมดอายุมาก': 'p-bad', 'หมดอายุแล้ว': 'p-bad',
+    'ไม่ระบุวันหมดอายุ': 'p-mute', 'ผิดเกณฑ์': 'p-bad',
+    'ต่ำกว่าเกณฑ์': 'p-bad', 'สูงกว่าเกณฑ์': 'p-bad'
+  };
+  return '<span class="pill ' + (map[status] || 'p-mute') + '">' + esc(status) + '</span>';
+}
+
+/* ป้ายหมวดหมู่ — แต่ละหมวดมีสีและไอคอนของตัวเอง อ่านง่ายขึ้นเวลากวาดตาดูตาราง */
+var CAT_META = {
+  'ยาเม็ด': ['c-blue', 'fa-tablets'],
+  'ยาน้ำ': ['c-cyan', 'fa-bottle-droplet'],
+  'ยาฉีด': ['c-violet', 'fa-syringe'],
+  'น้ำเกลือ': ['c-sky', 'fa-droplet'],
+  'ยาภายนอก': ['c-teal', 'fa-hand-holding-droplet'],
+  'ยา EENT': ['c-indigo', 'fa-eye'],
+  'ยาและเวชภัณฑ์คุมกำเนิด': ['c-pink', 'fa-venus-mars'],
+  'วัสดุ': ['c-amber', 'fa-box-open'],
+  'สมุนไพร': ['c-green', 'fa-leaf'],
+  'วัคซีน': ['c-rose', 'fa-shield-virus']
+};
+
+function catPill(category) {
+  var m = CAT_META[category] || ['c-slate', 'fa-tag'];
+  return '<span class="cat ' + m[0] + '"><i class="fas ' + m[1] + '"></i>' + esc(category || '-') + '</span>';
+}
+
+/**
+ * ป้ายกลุ่มยา — แสดงเฉพาะยา NCDs
+ * ยาทั่วไปเป็นค่าเริ่มต้นและเป็นส่วนใหญ่ ถ้าติดป้ายทุกแถวจะรกจนป้ายไม่มีความหมาย
+ */
+function groupPill(group) {
+  return group === 'NCDs'
+    ? '<span class="grp-pill"><i class="fas fa-heart-pulse"></i>NCDs</span>' : '';
+}
+
+function catIcon(category) {
+  var m = CAT_META[category] || ['c-slate', 'fa-tag'];
+  return '<i class="fas ' + m[1] + '"></i>';
+}
+
+function emptyBox(text, icon) {
+  return '<div class="empty"><i class="fas ' + (icon || 'fa-inbox') + '"></i>' + esc(text) + '</div>';
+}
+
+/* ===================== Modal ===================== */
+var _modal = null;
+function modal(title, bodyHtml, footerHtml, size) {
+  document.getElementById('mainModalTitle').innerHTML = title;
+  document.getElementById('mainModalBody').innerHTML = bodyHtml;
+  document.getElementById('mainModalFooter').innerHTML = footerHtml || '';
+  var dlg = document.getElementById('mainModalDialog');
+  dlg.className = 'modal-dialog modal-dialog-centered modal-dialog-scrollable ' + (size || 'modal-lg');
+  /* focus:false สำคัญมาก — ค่าเริ่มต้นของ Bootstrap จะ "ล็อกโฟกัส" ไว้ในกล่องนี้
+     ถ้ามีกล่องยืนยัน (SweetAlert) เปิดซ้อนขึ้นมา ช่องกรอกของกล่องนั้นจะโดนดึงโฟกัสกลับ
+     ทำให้คลิกแล้วพิมพ์ไม่ได้เลย ปิดการล็อกโฟกัสจึงพิมพ์ในกล่องซ้อนได้ตามปกติ */
+  if (!_modal) _modal = new bootstrap.Modal(document.getElementById('mainModal'), { focus: false });
+  _modal.show();
+}
+function closeModal() { if (_modal) _modal.hide(); }
+
+/* ===================== เข้าสู่ระบบ ===================== */
+/* ข้อมูลหน้าล็อกอิน (ชื่อหน่วย · เวอร์ชัน · ติดตั้งแล้วหรือยัง) — R8.63 เรียกเฉพาะตอนต้องแสดงหน้าล็อกอินจริง
+   เครื่องที่จำการเข้าใช้ไว้ไม่ต้องเรียก จะได้ไม่แย่งเวลาเซิร์ฟเวอร์กับคำสั่งเข้าระบบ */
+var LOGIN_INFO_LOADED = false;
+function loadLoginInfo() {
+  if (LOGIN_INFO_LOADED) return;
+  LOGIN_INFO_LOADED = true;
+  call('getLoginInfo').then(function (cfg) {
+    document.getElementById('auth-org').textContent = cfg.orgName;
+    if (cfg.appName && document.getElementById('auth-app')) document.getElementById('auth-app').textContent = cfg.appName;
+    document.getElementById('auth-version').textContent = 'เวอร์ชัน ' + cfg.version;
+  }).catch(function () { /* ยังไม่ได้ติดตั้งชีต ก็ยังล็อกอินได้ */ });
+
+  call('isInstalled').then(function (ok) {
+    if (ok) return;
+    var note = document.createElement('div');
+    note.style.cssText = 'background:#eff6ff;border:1px solid #bfdbfe;border-radius:13px;' +
+      'padding:12px 14px;font-size:.84rem;color:#1e3a8a;margin-bottom:16px;line-height:1.7';
+    note.innerHTML = '<b>ยังไม่ได้ตั้งระบบครั้งแรก</b><br>เปิดไฟล์ "ติดตั้งระบบคลังยา" อีกครั้ง ' +
+      'ระบบจะเปิดหน้าสร้างบัญชีผู้ดูแลให้เอง';
+    var form = document.getElementById('login-form');
+    form.parentNode.insertBefore(note, form);
+  }).catch(function () { });
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+  document.getElementById('login-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    doLogin();
+  });
+
+  tryResume();
+
+  document.querySelectorAll('.nav-link[data-page]').forEach(function (btn) {
+    btn.addEventListener('click', function () { goPage(btn.getAttribute('data-page')); });
+  });
+
+  document.querySelectorAll('#set-tabs button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('#set-tabs button').forEach(function (b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      document.querySelectorAll('.set-tab').forEach(function (t) { t.style.display = 'none'; });
+      document.getElementById('tab-' + btn.getAttribute('data-tab')).style.display = 'block';
+      loadSettingsTab(btn.getAttribute('data-tab'));
+    });
+  });
+
+  /* แท็บในหน้าบันทึกอุณหภูมิ — แยกงานประจำวัน กราฟ และงานเอกสารออกจากกัน */
+  document.querySelectorAll('#temp-tabs button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('#temp-tabs button').forEach(function (b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      var key = btn.getAttribute('data-ttab');
+      if (key === 'month') setTimeout(loadTempMonthEditor, 0);
+      document.querySelectorAll('.temp-tab').forEach(function (t) { t.style.display = 'none'; });
+      document.getElementById('ttab-' + key).style.display = 'block';
+      /* กราฟวาดตอนที่ยังซ่อนอยู่จะได้ขนาดผิด จึงวาดใหม่ตอนเปิดแท็บ */
+      if (key === 'chart' && typeof loadTemperatureChart === 'function' &&
+          APP.points && APP.points.length) loadTemperatureChart();
+    });
+  });
+});
+
+/* ===== จำการเข้าสู่ระบบ — กดรีเฟรชแล้วไม่ต้องล็อกอินใหม่ ===== */
+var SESSION_STORE_KEY = 'kakoa_session_v1';
+
+function saveSession(token) {
+  try {
+    if (token) localStorage.setItem(SESSION_STORE_KEY, token);
+    else { localStorage.removeItem(SESSION_STORE_KEY); localStorage.removeItem(BOOT_CACHE_KEY); }
+  } catch (e) { /* เบราว์เซอร์ไม่ให้เก็บก็แค่ต้องล็อกอินใหม่ทุกครั้ง */ }
+}
+
+/* R8.63 จำชื่อผู้ใช้ สิทธิ์ และตั้งค่าคลังล่าสุดไว้ในเครื่อง (ไม่มีโทเคน/รหัสผ่าน)
+   รีเฟรชแล้วเปิดหน้าแรกได้ทันที ระหว่างที่เซิร์ฟเวอร์ตรวจการเข้าใช้และโหลดทะเบียนอยู่เบื้องหลัง */
+var BOOT_CACHE_KEY = 'kakoa_boot_v1';
+function readBootCache() {
+  try { return JSON.parse(localStorage.getItem(BOOT_CACHE_KEY) || 'null'); } catch (e) { return null; }
+}
+function saveBootCache() {
+  if (!APP.user || !readSession()) return;
+  try {
+    var c = readBootCache() || {};
+    if (!c.user || c.user.username !== APP.user.username) c = { cfg: {} };
+    var u = {};
+    ['username', 'name', 'position', 'role', 'stores', 'storeList', 'mustChangePassword', 'remember'].forEach(function (k) { u[k] = APP.user[k]; });
+    c.user = u;
+    c.cfg = c.cfg || {};
+    if (APP.cfg && APP.cfg.store && APP.cfg.store.name) c.cfg[APP.cfg.store.name] = APP.cfg;
+    localStorage.setItem(BOOT_CACHE_KEY, JSON.stringify(c));
+  } catch (e) { }
+}
+
+function readSession() {
+  try { return localStorage.getItem(SESSION_STORE_KEY) || ''; } catch (e) { return ''; }
+}
+
+/** ลองกลับเข้าระบบด้วยโทเคนที่จำไว้ ถ้าไม่ได้ค่อยขึ้นหน้าล็อกอิน */
+function tryResume() {
+  /* กันหน้าว่าง: ถ้าเซิร์ฟเวอร์ไม่ตอบใน 15 วินาที ให้ขึ้นหน้าล็อกอินไว้ก่อน */
+  setTimeout(function () {
+    var app = document.getElementById('app');
+    var auth = document.getElementById('page-auth');
+    if (app && app.style.display === 'none' && auth && auth.style.display === 'none') {
+      veil(false);
+      showLoginScreen('เชื่อมต่อช้ากว่าปกติ — เข้าสู่ระบบด้วยตนเองได้เลย');
+    }
+  }, 15000);
+
+  var token = readSession();
+  if (!token) { showLoginScreen(); return; }
+
+  /* R8.63 เปิดหน้าแรกทันทีจากข้อมูลที่จำไว้ในเครื่อง แล้วตรวจการเข้าใช้ + โหลดข้อมูลคลังในคำขอเดียวเบื้องหลัง
+     หน้าอื่นที่ต้องใช้ทะเบียนจะรอจนโหลดเสร็จ (ดู goPage) · บัญชีถูกปิด/การจำหมดอายุ → กลับหน้าล็อกอิน */
+  var cache = readBootCache();
+  var quick = !!(cache && cache.user && cache.user.username);
+  var guess = '';
+  if (quick) {
+    APP.user = cache.user;
+    APP.user.session = token;
+    APP.store = guess = initialStore();
+    APP.cfg = (cache.cfg || {})[APP.store] || null;
+  } else {
+    veil(true, 'กำลังเข้าสู่ระบบ', 'ใช้การเข้าใช้ที่จำไว้ในเครื่องนี้');
+  }
+
+  var done;
+  APP.booting = new Promise(function (res) { done = res; });
+  document.body.classList.add('booting');
+  if (quick) {
+    if (APP.cfg) applyStoreUi();
+    else document.body.setAttribute('data-store', APP.store === 'คลังเวชภัณฑ์' ? 'sup' : 'drug');
+    showAppShell();
+  }
+  var finish = function () { APP.booting = null; document.body.classList.remove('booting'); done(); };
+
+  call('resumeBoot', token, guess).then(function (r) {
+    if (!r || !r.ok) {
+      finish();
+      saveSession('');
+      APP.user = null;
+      veil(false);
+      if (quick) { location.reload(); return; }
+      showLoginScreen(r && r.expired ? 'ครบกำหนดเวลาที่จำไว้แล้ว กรุณาเข้าสู่ระบบอีกครั้ง' : '');
+      return;
+    }
+    APP.user = r.user;
+    saveSession(r.user.remember ? r.user.session : '');
+    var want = initialStore();
+    APP.store = r.store || want;
+    var load = (r.boot && APP.store === want) ? Promise.resolve(applyBootData(r.boot))
+      : (APP.store = want, loadStoreData());
+    return load.then(function () {
+      finish();
+      veil(false);
+      showAppShell();
+      afterBoot();
+    });
+  }).catch(function (e) {
+    APP.user = null;
+    finish();
+    veil(false);
+    /* เซิร์ฟเวอร์ขัดข้อง (ไม่ใช่โทเคนผิด) — เก็บการจำไว้ รีเฟรชใหม่ก็เข้าได้ */
+    document.getElementById('app').style.display = 'none';
+    showLoginScreen('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ — รีเฟรชหน้าเพื่อลองใหม่ หรือเข้าสู่ระบบด้วยตนเอง');
+  });
+}
+
+function showLoginScreen(notice) {
+  loadLoginInfo();
+  var auth = document.getElementById('page-auth');
+  var app = document.getElementById('app');
+  if (auth) auth.style.display = '';
+  if (app) app.style.display = 'none';
+  if (notice) toast(notice, 'info');
+  var u = document.getElementById('login-user');
+  if (u) u.focus();
+}
+
+/* ===================== ขอสิทธิ์เข้าใช้งาน (หน้าล็อกอิน) ===================== */
+function showAccessForm(on) {
+  document.getElementById('login-form').style.display = on ? 'none' : '';
+  document.getElementById('access-form').style.display = on ? '' : 'none';
+  var f = document.getElementById(on ? 'ar-name' : 'login-user');
+  if (f) f.focus();
+}
+
+function accessRoleChange() {
+  var ed = (document.querySelector('input[name="ar-role"]:checked') || {}).value === 'Editor';
+  document.getElementById('ar-stores').style.display = ed ? '' : 'none';
+}
+
+function submitAccessRequest(ev) {
+  if (ev) ev.preventDefault();
+  var v = function (id) { return (document.getElementById(id).value || '').trim(); };
+  var form = {
+    name: v('ar-name'), position: v('ar-pos'), phone: v('ar-phone'), username: v('ar-user'),
+    password: document.getElementById('ar-pass').value, reason: v('ar-reason'), website: v('ar-website'),
+    role: (document.querySelector('input[name="ar-role"]:checked') || {}).value || 'Viewer',
+    stores: Array.prototype.slice.call(document.querySelectorAll('.ar-store'))
+      .filter(function (el) { return el.checked; }).map(function (el) { return el.value; })
+  };
+  if (form.password !== document.getElementById('ar-pass2').value) { alertError(new Error('รหัสผ่านทั้งสองช่องไม่ตรงกัน')); return; }
+  if (!/^[A-Za-z0-9._-]{3,30}$/.test(form.username)) { alertError(new Error('ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 . _ - ยาว 3–30 ตัว')); return; }
+  if (form.role === 'Editor' && !form.stores.length) { alertError(new Error('กรุณาเลือกคลังที่ต้องบันทึกข้อมูล')); return; }
+  veil(true, 'กำลังส่งคำขอ');
+  call('requestAccess', form).then(function (r) {
+    veil(false);
+    document.getElementById('access-form').reset();
+    accessRoleChange();
+    showAccessForm(false);
+    document.getElementById('login-user').value = form.username;
+    Swal.fire({ icon: 'success', title: 'ส่งคำขอแล้ว', text: r.message, confirmButtonText: 'ตกลง' });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function doLogin() {
+  var u = document.getElementById('login-user').value.trim();
+  var p = document.getElementById('login-pass').value;
+  veil(true, 'กำลังตรวจสอบสิทธิ์', 'เชื่อมต่อกับฐานข้อมูล');
+  call('loginUser', u, p).then(function (user) {
+    APP.user = user;
+    var keep = document.getElementById('login-keep');
+    saveSession((keep && !keep.checked) || !user.remember ? '' : user.session);
+    return bootApp();
+  }).then(function () {
+    veil(false);
+    if (APP.user.mustChangePassword) {
+      Swal.fire({
+        icon: 'warning', title: 'กรุณาเปลี่ยนรหัสผ่าน',
+        text: 'บัญชีนี้ยังใช้รหัสผ่านตั้งต้นอยู่ เพื่อความปลอดภัยควรเปลี่ยนทันที',
+        confirmButtonText: 'เปลี่ยนเลย', confirmButtonColor: '#3b82f6'
+      }).then(openChangePassword);
+    }
+  }).catch(function (e) {
+    veil(false);
+    alertError(e);
+  });
+}
+
+/* ===================== สองคลัง =====================
+ * ทุกคนดูได้ทุกคลัง (แก้ได้เฉพาะคลังที่รับผิดชอบ) จึงมีปุ่มสลับให้ทุกคน
+ * คลังที่เลือกจำไว้ในเครื่อง เปิดครั้งหน้าอยู่คลังเดิม */
+var STORE_PICK_KEY = 'kakoa_store_v1';
+var STORE_LABEL = {
+  'คลังยา': { value: 'มูลค่ายา', items: 'ทะเบียนยา', short: 'คลังยา', tab: 'คลังยา', scope: 'ยาและวัคซีน', icon: 'fa-capsules' },
+  'คลังเวชภัณฑ์': { value: 'มูลค่าคลัง', items: 'ทะเบียนเวชภัณฑ์', short: 'คลังเวชภัณฑ์', tab: 'เวชภัณฑ์', scope: 'เวชภัณฑ์และวัสดุ', icon: 'fa-kit-medical' }
+};
+
+function storeKey() { return APP.store === 'คลังเวชภัณฑ์' ? 'sup' : 'drug'; }
+
+/* ===================== คำเรียกตามคลัง =====================
+ * ข้อความในระบบเขียนไว้สำหรับคลังยา ("กำลังโหลดทะเบียนยา" ฯลฯ) หลายสิบจุด
+ * เมื่อเปิดคลังเวชภัณฑ์ ตัวแปลงนี้เปลี่ยนคำให้ทั้งหน้า — หน้าโหลด กล่องข้อความ หัวตาราง ปุ่ม
+ * แปลงเฉพาะวลีที่ชัดเจนเท่านั้น ไม่แตะคำที่มี "ยา" อยู่ในตัว (น้ำยา ยาว ยาก พยาบาล กันยายน)
+ * และไม่แตะชื่อคลัง "คลังยา" เพราะหน้าภาพรวมสองคลังและปุ่มสลับคลังต้องแสดงทั้งสองคลัง
+ */
+var SUP_WORDS = [
+  /* ชื่อเอกสาร "…ยาและเวชภัณฑ์" ของคลังเวชภัณฑ์ = "…เวชภัณฑ์และวัสดุ" (ใบตัดจำหน่าย รายงานเบิกจ่าย แผนใกล้หมดอายุ) */
+  [/ยาและเวชภัณฑ์(?!คุมกำเนิด)/g, 'เวชภัณฑ์และวัสดุ'],
+  [/แยกยาทั่วไป \/ ยาโรคเรื้อรัง \(NCDs\)/g, 'แยกตามหมวด'],
+  [/(>)กลุ่มยา(<)/g, '$1หมวด$2'],
+  [/^กลุ่มยา$/g, 'หมวด'],
+  [/อยู่ในกลุ่มยาที่กรองไว้ด้านบน/g, 'ตามตัวกรองด้านบน'],
+  [/บรรทัด\/ยา/g, 'บรรทัด/รายการ'],
+  [/แผนเบิกยา/g, 'แผนเบิกเวชภัณฑ์'],
+  [/กล่องยา/g, 'กล่อง'],
+  [/คือยาตัวไหน/g, 'คือรายการไหน'],
+  [/ทะเบียนยาและวัสดุ/g, 'ทะเบียนเวชภัณฑ์และวัสดุ'],
+  [/รายการยาและวัสดุ/g, 'รายการเวชภัณฑ์และวัสดุ'],
+  [/ทะเบียนยา/g, 'ทะเบียนเวชภัณฑ์'],
+  [/รายการยา(?![วก])/g, 'รายการเวชภัณฑ์'],
+  [/มูลค่ายา(?!และเวช)/g, 'มูลค่าเวชภัณฑ์'],
+  [/ชื่อยา(?![วก])/g, 'ชื่อรายการ'],
+  [/เลือกยา(?![วก])/g, 'เลือกรายการ'],
+  [/ยาตัว(นี้|นั้น|เดียว|เดี่ยว)/g, 'รายการ$1'],
+  [/ยาใกล้หมดอายุ/g, 'เวชภัณฑ์ใกล้หมดอายุ'],
+  [/ยาหมดอายุ/g, 'เวชภัณฑ์หมดอายุ'],
+  [/ยาที่(?=ใกล้|หมด|มี|เลิก|จ่าย|รับ|ค้าง|เหลือ)/g, 'รายการที่', true],
+  [/(จ่าย|รับ|นับ|ของ)ยา(?![วกแ])/g, '$1เวชภัณฑ์'],
+  [/ยา\/วัสดุ/g, 'เวชภัณฑ์/วัสดุ']
+];
+
+function supText(s) {
+  if (!s || storeKey() !== 'sup' || String(s).indexOf('ยา') < 0) return s;
+  var out = String(s);
+  SUP_WORDS.forEach(function (w) {
+    if (!w[2]) { out = out.replace(w[0], w[1]); return; }
+    /* กฎที่ต้องระวัง "น้ำยา" — ไม่ใช้ lookbehind เพราะ Safari รุ่นเก่าบน iPad อ่านไม่ได้ทั้งไฟล์ */
+    out = out.replace(w[0], function (m, off, all) {
+      return all.substring(off - 3, off) === 'น้ำ' ? m : w[1];
+    });
+  });
+  return out;
+}
+
+/** แปลงทุกข้อความในส่วนที่กำหนด — เก็บข้อความเดิมไว้ สลับกลับคลังยาแล้วคืนค่าเดิม */
+function applyStoreWords(root) {
+  var sup = storeKey() === 'sup';
+  var walker = document.createTreeWalker(root || document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, null);
+  var n = walker.currentNode;
+  while (n) {
+    if (n.nodeType === 3) {
+      var p = n.parentNode && n.parentNode.nodeName;
+      if (p !== 'SCRIPT' && p !== 'STYLE' && p !== 'TEXTAREA') {
+        if (sup) {
+          var v = n.nodeValue, t = supText(v);
+          if (t !== v) { if (n.__orig === undefined) n.__orig = v; n.nodeValue = t; }
+        } else if (n.__orig !== undefined) { n.nodeValue = n.__orig; n.__orig = undefined; }
+      }
+    } else if (n.nodeType === 1) {
+      ['placeholder', 'title'].forEach(function (a) {
+        if (!n.hasAttribute || !n.hasAttribute(a)) return;
+        var key = '__orig_' + a;
+        if (sup) {
+          var v2 = n.getAttribute(a), t2 = supText(v2);
+          if (t2 !== v2) { if (n[key] === undefined) n[key] = v2; n.setAttribute(a, t2); }
+        } else if (n[key] !== undefined) { n.setAttribute(a, n[key]); n[key] = undefined; }
+      });
+    }
+    n = walker.nextNode();
+  }
+}
+
+/* เอกสารที่พิมพ์ในหน้าต่างใหม่ (window.open + document.write) อยู่นอกหน้าหลัก ตัวเฝ้าคำมองไม่เห็น
+ * จึงแปลงคำตอนเขียนลงหน้าต่างนั้นด้วย — เฉพาะตอนเปิดคลังเวชภัณฑ์ */
+(function () {
+  var openOrig = window.open;
+  window.open = function () {
+    var w = openOrig.apply(window, arguments);
+    try {
+      if (w && w.document && storeKey() === 'sup') {
+        var d = w.document, write = d.write.bind(d);
+        d.write = function (html) { return write(supText(String(html))); };
+      }
+    } catch (e) { /* หน้าต่างต่างโดเมน — ข้ามไป */ }
+    return w;
+  };
+})();
+
+function convertTextNode(n) {
+  var v = n.nodeValue, t = supText(v);
+  if (t !== v) { n.__orig = v; n.nodeValue = t; }   // เก็บคำเดิมไว้คืนตอนสลับกลับคลังยา
+}
+
+/* ข้อความที่สร้างขึ้นใหม่ทีหลัง (หน้าโหลด ตาราง กล่องแจ้งเตือน) แปลงทันทีที่ขึ้นจอ */
+var STORE_WORD_OBS = null;
+function watchStoreWords() {
+  if (STORE_WORD_OBS || typeof MutationObserver === 'undefined') return;
+  STORE_WORD_OBS = new MutationObserver(function (list) {
+    if (storeKey() !== 'sup') return;
+    list.forEach(function (m) {
+      if (m.type === 'characterData') { convertTextNode(m.target); return; }
+      for (var i = 0; i < m.addedNodes.length; i++) {
+        var a = m.addedNodes[i];
+        if (a.nodeType === 3) convertTextNode(a);
+        else if (a.nodeType === 1) applyStoreWords(a);
+      }
+    });
+  });
+  STORE_WORD_OBS.observe(document.body, { childList: true, subtree: true, characterData: true });
+}
+
+function initialStore() {
+  var list = (APP.user && APP.user.storeList) || ['คลังยา'];
+  var saved = '';
+  try { saved = localStorage.getItem(STORE_PICK_KEY + '_' + APP.user.username) || ''; } catch (e) { }
+  if (list.indexOf(saved) > -1) return saved;
+  /* ผู้รับผิดชอบคลังเดียว เริ่มที่คลังของตัวเอง */
+  var mine = (APP.user && APP.user.stores) || [];
+  if (APP.user && APP.user.role === 'Editor' && mine.length === 1) return mine[0];
+  return 'คลังยา';
+}
+
+/** ไอคอนเมนูแบบสีสัน / โทนเทา ตามตั้งค่าระบบ */
+function applyMenuIcons(v) {
+  var mode = v || (APP.cfg && APP.cfg.menuIcons) || 'สีสัน';
+  document.body.classList.toggle('nav-colorful', mode !== 'โทนเทา');
+}
+
+/** โหลดข้อมูลของคลังที่เลือก — เรียกตอนเข้าระบบและตอนสลับคลัง */
+/**
+ * โหลดทุกอย่างที่ต้องใช้ตอนเปิดคลังในคำขอเดียว (bootData) — ตั้งค่า · ทะเบียน · อุณหภูมิวันนี้ · สีปีหมดอายุ · แดชบอร์ด
+ * เดิมเรียกเซิร์ฟเวอร์ต่อกัน 3 ทอด (ตั้งค่า → ทะเบียน/อุณหภูมิ/สี → แดชบอร์ด) แต่ละทอดเสียเวลาเชื่อมต่อเกือบวินาที
+ * และฝั่งเซิร์ฟเวอร์อ่านชีตเดิมซ้ำในแต่ละทอด ตอนนี้อ่านครั้งเดียวใช้ร่วมกัน
+ */
+function loadStoreData() {
+  return call('bootData').then(applyBootData);
+}
+
+function applyBootData(b) {
+  {
+    APP.cfg = b.cfg;
+    applyMenuIcons();
+    APP.items = b.items || [];
+    APP.points = b.temp || [];
+    if (b.expColors) { EXPC = b.expColors; EXPC.loaded = true; }
+    /* แดชบอร์ดที่โหลดมาพร้อมกัน — ใช้ครั้งเดียวตอนเปิดหน้าแดชบอร์ดครั้งแรก */
+    APP.prefetchDash = b.dashboard || null;
+    APP.pendingAccess = b.pendingAccess || 0;
+    applyStoreUi();
+    showPendingBadge(APP.pendingAccess);
+    saveBootCache();
+  }
+}
+
+/** จำนวนคำขอใช้งานที่รออนุมัติ — ป้ายตัวเลขที่เมนูตั้งค่าระบบ (เห็นเฉพาะ Admin) */
+function showPendingBadge(n) {
+  var btn = document.querySelector('.nav-link[data-page="settings"]');
+  if (!btn) return;
+  var b = btn.querySelector('.nav-badge');
+  if (!n) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement('span'); b.className = 'nav-badge'; btn.appendChild(b); }
+  b.textContent = n;
+  b.title = 'คำขอใช้งานรออนุมัติ ' + n + ' รายการ';
+}
+
+function applyStoreUi() {
+  var st = APP.cfg.store || { name: 'คลังยา', title: 'คลังยาและวัคซีน', list: [] };
+  var lab = STORE_LABEL[st.name] || STORE_LABEL['คลังยา'];
+  document.body.setAttribute('data-store', st.key || 'drug');
+  /* ชื่อคลังบรรทัดบน ชื่อหน่วยบริการแบบย่อบรรทัดล่าง — เดิมยาวจนตัด 3 บรรทัด */
+  document.getElementById('side-org').textContent = st.title;
+  document.getElementById('side-sub').textContent = APP.cfg.orgShort || APP.cfg.orgName;
+  var eb = document.getElementById('dash-eyebrow');
+  if (eb) eb.textContent = 'แดชบอร์ด · ' + st.title;
+  var bm = document.querySelector('.brand-mark i');
+  if (bm) bm.className = 'fas ' + lab.icon;
+  document.querySelectorAll('[data-sl]').forEach(function (el) {
+    var k = el.getAttribute('data-sl');
+    if (lab[k]) el.textContent = lab[k];
+  });
+  PAGE_TITLE.value = lab.value; PAGE_TITLE.items = lab.items;
+  /* สรุปท้ายรายงานเบิกจ่ายประจำเดือน: คลังยาแยกยาทั่วไป/NCDs · คลังเวชภัณฑ์แยกตามหมวด */
+  if (typeof MR_GROUPS !== 'undefined') {
+    MR_GROUPS = st.groups !== false ? [['ทั่วไป', 'ยาทั่วไป'], ['NCDs', 'ยาโรคเรื้อรัง (NCDs)']]
+      : (APP.cfg.categories || []).map(function (c) { return [c, c]; });
+  }
+  if (typeof VAL_GROUP !== 'undefined' && st.groups === false) VAL_GROUP = 'ALL';
+  /* ตัวกรองกลุ่มยา (ซ่อนในคลังเวชภัณฑ์ด้วย drug-only) ต้องกลับเป็น "ทุกกลุ่ม" ไม่งั้นกรองค้างจากคลังยา */
+  ['mr-group', 'sc-dgroup', 'sr-group', 'item-group'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el && st.groups === false) el.value = 'ALL';
+  });
+  /* ชนิดทะเบียนคุมการเบิกจ่าย — ตัวเลือกตามคลัง */
+  var sk = document.getElementById('sr-kind');
+  if (sk) {
+    var kinds = st.groups === false ? ['เวชภัณฑ์', 'วัสดุ', 'เวชภัณฑ์และวัสดุ'] : ['ยา', 'เวชภัณฑ์', 'ยาและเวชภัณฑ์'];
+    sk.innerHTML = kinds.map(function (k) { return '<option value="' + k + '">' + k + '</option>'; }).join('');
+  }
+
+  var badge = document.getElementById('top-store');
+  if (badge) {
+    badge.textContent = st.title + ' ';
+    badge.classList.toggle('ro', !canEdit());
+  }
+
+  var sw = document.getElementById('store-switch');
+  if (sw) {
+    var list = st.list || [];
+    /* ปุ่มแบ่งครึ่ง: ชื่อคลังสั้นบรรทัดบน ("คลังยา") · บรรทัดล่างเป็นส่วนท้ายชื่อ ("และวัคซีน")
+       หรือ "ดูอย่างเดียว" ถ้าไม่ได้รับผิดชอบคลังนั้น · มีคลังเดียวก็แสดงปุ่มเดียวเต็มแถว */
+    sw.setAttribute("data-k", st.key || "drug");
+    var seg = document.getElementById("ss-seg");
+    if (seg) {
+      if (!list.length) list = [st];
+      seg.style.gridTemplateColumns = "repeat(" + list.length + ",1fr)";
+      seg.innerHTML = list.map(function (s) {
+        var lb = STORE_LABEL[s.name] || {};
+        var on = s.name === st.name;
+        var head = lb.short || s.name;
+        var tail = s.title && s.title.indexOf(head) === 0 ? s.title.slice(head.length) : "";
+        var sub = canEdit(s.name) ? esc(tail) : "<i class=\"fas fa-lock\"></i> ดูอย่างเดียว";
+        return "<button type=\"button\" role=\"tab\" aria-selected=\"" + on + "\" class=\"ss-opt" + (on ? " on" : "") +
+          "\" data-store=\"" + esc(s.name) + "\" data-k=\"" + esc(s.key || "") + "\" title=\"" + esc(s.title || s.name) + "\">" +
+          "<i class=\"fas " + (lb.icon || "fa-box") + "\"></i><b>" + esc(head) + "</b><small>" + sub + "</small></button>";
+      }).join("");
+      seg.querySelectorAll(".ss-opt").forEach(function (btn) {
+        btn.addEventListener("click", function () { switchStore(btn.getAttribute("data-store")); });
+      });
+    }
+  }
+
+  /* ปุ่มบันทึกรับ-จ่ายแสดงเฉพาะคลังที่แก้ไขได้ */
+  document.querySelectorAll('[data-page="batch"]').forEach(function (el) { el.style.display = canEdit() ? '' : 'none'; });
+  document.title = st.title + ' — ' + (APP.cfg.orgShort || APP.cfg.orgName || '');
+  var ih = document.querySelector('#pg-items .hero h4'), isub = document.querySelector('#pg-items .hero .sub');
+  if (ih) ih.textContent = st.groups === false ? 'ทะเบียนเวชภัณฑ์และวัสดุ' : 'ทะเบียนยาและวัสดุ';
+  if (isub) isub.textContent = st.groups === false
+    ? 'เลือกรายการจากบัญชีพัสดุของโรงพยาบาลได้ทีละหลายรายการ · ตั้งได้ทีละรายการว่าต้องติดตาม Lot หรือไม่'
+    : 'นำเข้าจากไฟล์ใบเบิกส่วนกลางได้ แล้วแก้หน่วยนับทุกช่องก่อนบันทึก';
+  var ds = document.getElementById('dash-sub');
+  if (ds) ds.textContent = st.temperature ? 'สรุปสถานะคลังยา วัคซีน และอุณหภูมิ ณ วันนี้' : 'สรุปสถานะ' + st.title + ' ณ วันนี้';
+  fillCategorySelects();
+  /* คำเรียกทั้งหน้าตามคลัง — คลังเวชภัณฑ์ไม่มีคำว่า "ทะเบียนยา" หลงเหลือ */
+  watchStoreWords();
+  applyStoreWords(document.body);
+}
+
+function switchStore(name) {
+  if (!name || name === APP.store) return;
+  if (APP.booting) { toast('กำลังโหลดข้อมูลคลังอยู่ — รอสักครู่แล้วค่อยสลับคลัง', 'info'); return; }
+  var prev = APP.store;
+  APP.store = name;
+  /* ล้างของที่ค้างในหน้าจอของคลังเดิม — ร่างของคลังเดิมเก็บในเครื่องแล้ว กลับมาก็กู้คืนได้ */
+  APP.lots = {};
+  if (typeof BATCH !== 'undefined') { BATCH.rows = []; BATCH.mode = 'IN'; BATCH.header = {}; BATCH.reqId = ''; }
+  try { localStorage.setItem(STORE_PICK_KEY + '_' + APP.user.username, name); } catch (e) { }
+  veil(true, 'กำลังเปิด' + name, 'โหลดทะเบียนและยอดคงคลัง');
+  loadStoreData().then(function () {
+    veil(false);
+    goPage('home');
+  }).catch(function (e) {
+    veil(false);
+    APP.store = prev;
+    alertError(e);
+  });
+}
+
+/** คลังที่ยังไม่มีไฟล์ — แสดงแทนแดชบอร์ด */
+function renderStoreNotReady() {
+  var st = APP.cfg.store || {};
+  var host = document.getElementById('dash-fy');
+  var isAdmin = APP.user && APP.user.role === 'Admin';
+  document.querySelectorAll('#pg-dashboard > *:not(.hero):not(#dash-fy)').forEach(function (el) { el.style.display = 'none'; });
+  host.innerHTML = '<div class="card2 store-empty"><div class="ic"><i class="fas fa-box-open"></i></div>' +
+    '<h5>ยังไม่ได้เปิดใช้' + esc(st.name || '') + '</h5>' +
+    '<p class="hint">ข้อมูลของ' + esc(st.name || '') + 'เก็บในไฟล์ Google Sheet แยกจากคลังยา ' +
+    (isAdmin ? 'กดปุ่มด้านล่างเพื่อสร้างไฟล์ (สร้างครั้งเดียว อยู่ในโฟลเดอร์เดียวกับไฟล์หลัก)'
+      : 'กรุณาแจ้งผู้ดูแลระบบให้สร้างไฟล์ของคลังนี้ที่ ตั้งค่าระบบ → คลัง') + '</p>' +
+    (isAdmin ? '<button class="btn btn-teal" onclick="createStoreFile(\'' + esc(st.name) + '\')"><i class="fas fa-plus me-1"></i> สร้างไฟล์' + esc(st.name) + '</button>' : '') +
+    '</div>';
+}
+
+function createStoreFile(name) {
+  confirmBox('สร้างไฟล์' + name + '?', 'ระบบจะสร้าง Google Sheet ใหม่ในโฟลเดอร์เดียวกับไฟล์หลัก พร้อมชีตทั้งหมดของคลัง<br>' +
+    '<b>ห้ามลบ ย้ายเจ้าของ หรือเปลี่ยนชื่อชีตในไฟล์นั้น</b>', 'สร้างไฟล์').then(function (ok) {
+    if (!ok) return;
+    veil(true, 'กำลังสร้างไฟล์' + name, 'ใช้เวลาประมาณ 10–20 วินาที');
+    call('setupStoreFile', name, APP.user.username).then(function (r) {
+      veil(false);
+      Swal.fire({ icon: 'success', title: 'สร้างแล้ว', html: esc(r.message) +
+        '<div class="mt-2"><a href="' + esc(r.url) + '" target="_blank">เปิดไฟล์</a></div>', confirmButtonColor: '#0d9488' });
+      return loadStoreData().then(function () {
+        if (APP.store === name) {
+          document.querySelectorAll('#pg-dashboard > *').forEach(function (el) { el.style.display = ''; });
+          goPage('dashboard');
+        } else if (typeof loadSettingsTab === 'function') loadSettingsTab('stores');
+      });
+    }).catch(function (e) { veil(false); alertError(e); });
+  });
+}
+
+/** ชื่อสิทธิ์ที่แสดงบนหน้าจอ */
+function roleLabel(r) { return r === 'Executive' ? 'ผู้บริหาร (ดูอย่างเดียว)' : r; }
+
+function bootApp() {
+  APP.store = initialStore();
+  return loadStoreData().then(function () {
+    showAppShell();
+    afterBoot();
+  });
+}
+
+/** แสดงหน้าแอป (ชื่อผู้ใช้ สิทธิ์ เมนูตามสิทธิ์) แล้วเปิดหน้าแรก — เรียกซ้ำได้ */
+function showAppShell() {
+  {
+    document.getElementById('page-auth').style.display = 'none';
+    document.getElementById('app').style.display = 'flex';
+    document.getElementById('top-user').textContent = APP.user.name;
+    document.getElementById('uc-av').textContent = userInitial(APP.user.name);
+    document.getElementById('top-role').textContent = roleLabel(APP.user.role) +
+      (APP.user.role === 'Editor' ? ' · ' + (APP.user.stores || []).join(', ') : '');
+    /* ผู้บริหาร: ซ่อนเมนูบันทึก/เอกสาร/ข้อมูลหลัก เปิดมาที่ภาพรวมสองคลัง */
+    var exec = APP.user.role === 'Executive';
+    document.body.classList.toggle('role-exec', exec);
+
+    /* ซ่อน/แสดงตามสิทธิ์จริง — หน้าที่เปิดจากข้อมูลที่จำไว้ อาจเป็นสิทธิ์เดิมก่อนผู้ดูแลเปลี่ยน */
+    var isAdmin = APP.user.role === 'Admin';
+    document.querySelectorAll('.admin-only').forEach(function (el) { el.style.display = isAdmin ? '' : 'none'; });
+    /* เปิดที่หน้าแรกทุกคน — ไม่ต้องรอดึงข้อมูลแดชบอร์ด (R8.60) · อยู่หน้าอื่นแล้ว (เปิดค้างระหว่างโหลด) ไม่ดึงกลับ */
+    var cur = document.querySelector('.page.on');
+    if (!cur || cur.id === 'pg-home') goPage('home');
+  }
+}
+
+/** งานหลังเข้าระบบเสร็จ — ตัวช่วยตั้งระบบ (Admin) · QR 3D · แจ้งเตือนใกล้หมดอายุ · คำขอรออนุมัติ */
+function afterBoot() {
+  {
+    if (APP.user.role === 'Admin') setTimeout(function () { openOnboard(false); }, 600);
+    /* แจ้งเตือนยา/เวชภัณฑ์ใกล้หมดอายุ — ทุกครั้งที่เข้าระบบ เว้นแต่กด "ไม่แสดงอีกในวันนี้" · สแกน QR มาดู 3D ไม่ต้องเตือน */
+    openDeepLink(function (is3d) { if (!is3d) maybeShowExpiryAlert(); });
+    /* Admin: มีคนขอสิทธิ์เข้าใช้งานรออยู่ — บอกทันทีที่เข้าระบบ */
+    if (APP.user.role === 'Admin' && APP.pendingAccess) {
+      setTimeout(function () {
+        toast('มีคำขอใช้งานระบบรออนุมัติ ' + APP.pendingAccess + ' รายการ — ดูที่ ตั้งค่าระบบ → ผู้ใช้งาน', 'info');
+      }, 1200);
+    }
+  }
+}
+
+/* ===================== แจ้งเตือนของใกล้หมดอายุตอนเข้าระบบ =====================
+ * ดึงทุกคลังในคำขอเดียวหลังเปิดแดชบอร์ดแล้ว (ไม่ถ่วงการเข้าระบบ)
+ * "ไม่แสดงอีกในวันนี้" จำในเครื่องแยกตามผู้ใช้และวันที่ — พรุ่งนี้เด้งใหม่เอง
+ * รอให้หน้าต่างอื่น (ตัวช่วยตั้งระบบ/ข้อความ) ปิดก่อน ไม่เด้งซ้อนกัน */
+function expAlertKey() { return 'kakoa_expalert_' + ((APP.user && APP.user.username) || '') + '_' + todayISO(); }
+
+function maybeShowExpiryAlert() {
+  try { if (localStorage.getItem(expAlertKey())) return; } catch (e) { }
+  call('getExpiryAlert').then(function (d) {
+    var stores = (d && d.stores || []).filter(function (s) { return s.total > 0; });
+    if (!stores.length) return;
+    var tries = 0;
+    (function wait() {
+      var busy = document.querySelector('.modal.show') || (window.Swal && Swal.isVisible && Swal.isVisible()) ||
+        (document.getElementById('veil') && document.getElementById('veil').classList.contains('on'));
+      if (busy && tries++ < 30) { setTimeout(wait, 1000); return; }
+      if (!busy) showExpiryAlert(d, stores);
+    })();
+  }).catch(function () { });
+}
+
+function showExpiryAlert(d, stores) {
+  var blocks = stores.map(function (s) {
+    var rows = s.lots.slice(0, 12).map(function (l) {
+      var dl = Number(l.daysLeft);
+      var pill = l.status === 'หมดอายุแล้ว' ? '<span class="pill p-bad">หมดอายุแล้ว</span>'
+        : '<span class="pill ' + (l.status === 'ใกล้หมดอายุมาก' ? 'p-bad' : 'p-warn') + '">อีก ' + nf(dl) + ' วัน</span>';
+      return '<tr><td><b>' + esc(l.name) + '</b></td>' +
+        '<td>' + expBand(l.expDate) + esc(l.lotNo || '-') + '</td>' +
+        '<td style="white-space:nowrap">' + esc(l.expDate || '-') + '</td>' +
+        '<td>' + pill + '</td>' +
+        '<td class="num">' + nfq(l.remainPack) + ' ' + esc(l.packUnit || '') + '</td></tr>';
+    }).join('');
+    return '<div class="xa-store xa-' + esc(s.key) + '">' +
+      '<div class="xa-head"><b>' + esc(s.title) + '</b>' +
+        (s.expired ? '<span class="pill p-bad">หมดอายุแล้ว ' + nf(s.expired) + ' Lot</span>' : '') +
+        (s.critical ? '<span class="pill p-bad">ภายใน ' + nf(d.criticalDays) + ' วัน ' + nf(s.critical) + ' Lot</span>' : '') +
+        (s.near ? '<span class="pill p-warn">ภายใน ' + nf(d.alertDays) + ' วัน ' + nf(s.near) + ' Lot</span>' : '') +
+        (s.value ? '<span class="hint ms-auto">มูลค่ารวม ' + baht(s.value) + ' บาท</span>' : '') + '</div>' +
+      '<div class="tbl-wrap"><table class="tbl tbl-compact"><thead><tr><th>รายการ</th><th>Lot</th><th>หมดอายุ</th><th>สถานะ</th><th class="num">คงเหลือ</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table></div>' +
+      (s.total > 12 ? '<div class="hint mt-1">และอีก ' + nf(s.total - 12) + ' Lot — ดูทั้งหมดที่หน้าแดชบอร์ดหรือ Stock Card</div>' : '') +
+      '</div>';
+  }).join('');
+  modal('<i class="fas fa-triangle-exclamation text-warning me-1"></i> แจ้งเตือนยาและเวชภัณฑ์ใกล้หมดอายุ',
+    '<div class="hint mb-2">Lot ที่ยังมีของในคลัง และหมดอายุแล้วหรือจะหมดอายุภายใน ' + nf(d.alertDays) + ' วัน — ' +
+      'ควรเร่งใช้ก่อน (จ่ายก่อนหมดก่อน) แลกเปลี่ยนกับหน่วยอื่น หรือทำใบตัดจำหน่ายสำหรับ Lot ที่หมดอายุแล้ว</div>' + blocks,
+    '<button class="btn btn-soft me-auto" onclick="expAlertSnooze()"><i class="fas fa-bell-slash me-1"></i> ไม่แสดงอีกในวันนี้</button>' +
+    '<button class="btn btn-soft" onclick="closeModal();goPage(\'value\')"><i class="fas fa-clipboard-list me-1"></i> ดูแผนจัดการ</button>' +
+    '<button class="btn btn-teal" data-bs-dismiss="modal">รับทราบ</button>', 'modal-lg');
+}
+
+function expAlertSnooze() {
+  try { localStorage.setItem(expAlertKey(), '1'); } catch (e) { }
+  closeModal();
+  toast('วันนี้จะไม่แสดงแจ้งเตือนนี้อีก — พรุ่งนี้จะเด้งขึ้นใหม่');
+}
+
+function doLogout() {
+  confirmBox('ออกจากระบบ?', 'ข้อมูลที่กรอกค้างไว้ในหน้าบันทึกจะยังถูกเก็บไว้ในเครื่อง', 'ออกจากระบบ', '#e11d48')
+    .then(function (ok) {
+      if (!ok) return;
+      var token = (APP.user && APP.user.session) || readSession();
+      saveSession('');
+      if (token) {
+        call('endSession', token).then(function () { location.reload(); })
+          .catch(function () { location.reload(); });
+      } else {
+        location.reload();
+      }
+    });
+}
+
+/** เปลี่ยนรหัสผ่านแล้ว อุปกรณ์อื่นถูกออกจากระบบ — เครื่องนี้ใช้โทเคนเดิมต่อได้ */
+function afterPasswordChanged() { }
+
+function openChangePassword() {
+  modal('<i class="fas fa-key text-warning me-1"></i> เปลี่ยนรหัสผ่าน',
+    '<div class="mb-3"><label class="form-label" for="cp-old">รหัสผ่านเดิม</label>' +
+    '<input type="password" class="form-control" id="cp-old"></div>' +
+    '<div class="mb-3"><label class="form-label" for="cp-new">รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)</label>' +
+    '<input type="password" class="form-control" id="cp-new"></div>' +
+    '<div><label class="form-label" for="cp-new2">ยืนยันรหัสผ่านใหม่</label>' +
+    '<input type="password" class="form-control" id="cp-new2"></div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+    '<button class="btn btn-teal" onclick="submitChangePassword()">บันทึก</button>', 'modal-md');
+}
+
+function submitChangePassword() {
+  var o = document.getElementById('cp-old').value;
+  var n = document.getElementById('cp-new').value;
+  var n2 = document.getElementById('cp-new2').value;
+  if (n !== n2) { alertError(new Error('รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน')); return; }
+  veil(true, 'กำลังเปลี่ยนรหัสผ่าน');
+  call('changeOwnPassword', APP.user.username, o, n).then(function (msg) {
+    veil(false); closeModal();
+    APP.user.mustChangePassword = false;
+    afterPasswordChanged();
+    Swal.fire({
+      icon: 'success', title: 'เปลี่ยนรหัสผ่านแล้ว',
+      html: esc(msg) + '<div class="hint mt-2">อุปกรณ์เครื่องอื่นที่เคยเข้าด้วยบัญชีนี้ถูกออกจากระบบแล้ว ' +
+        'ต้องเข้าสู่ระบบด้วยรหัสใหม่ · เครื่องนี้ใช้งานต่อได้เลย</div>',
+      confirmButtonColor: '#3b82f6'
+    });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/* ===================== นำทาง ===================== */
+var PAGE_TITLE = {
+  home: 'หน้าแรก', dashboard: 'แดชบอร์ด', overview: 'ภาพรวมสองคลัง', batch: 'บันทึกรับ-จ่าย', temperature: 'บันทึกอุณหภูมิ',
+  stockcard: 'Stock Card', requisition: 'ใบเบิกส่วนกลาง', subreg: 'ใบเบิกย่อย',
+  monthrep: 'รายงานเบิกจ่ายประจำเดือน', value: 'มูลค่ายา',
+  movrep: 'รายงานรับ-จ่าย', usage: 'รายงานอัตราการใช้', stockout: 'รายการหมดสต็อก',
+  disposal: 'ใบตัดจำหน่าย', blankdocs: 'เอกสารเปล่า & ดาวน์โหลด', items: 'ทะเบียนยา', points: 'จุดวัด & QR',
+  fiscal: 'ปีงบประมาณ', settings: 'ตั้งค่าระบบ'
+};
+
+/* ===================== เมนูลอยในแถบซ้าย (บัญชีผู้ใช้) ===================== */
+function toggleUserMenu(ev) {
+  if (ev) ev.stopPropagation();
+  var uc = document.querySelector('.uc');
+  if (!uc) return;
+  var open = !uc.classList.contains('open');
+  closeSideMenus();
+  uc.classList.toggle('open', open);
+}
+
+/* ===================== เมนูแนวนอน (จอแคบ ≤ 991px) =====================
+ * เมนูเรียงเป็นแถวเลื่อนซ้าย-ขวา — เพิ่มปุ่มลูกศร · ล้อเมาส์เลื่อนแนวนอนได้ · เลื่อนให้เห็นเมนูที่เลือกอยู่
+ * จอกว้างเมนูเป็นแนวตั้ง ปุ่มลูกศรซ่อนด้วย CSS และไม่มีผลอะไร */
+function navIsRow() { return window.matchMedia && window.matchMedia('(max-width: 991px)').matches; }
+
+function navUpdateArrows() {
+  var list = document.querySelector('.sidebar .nav-list'), side = document.querySelector('.sidebar');
+  if (!list || !side) return;
+  var row = navIsRow();
+  side.classList.toggle('can-l', row && list.scrollLeft > 4);
+  side.classList.toggle('can-r', row && list.scrollLeft + list.clientWidth < list.scrollWidth - 4);
+}
+
+function navRevealActive(btn) {
+  var list = document.querySelector('.sidebar .nav-list');
+  if (!list || !btn || !navIsRow()) return;
+  var x = btn.offsetLeft - list.offsetLeft - (list.clientWidth - btn.offsetWidth) / 2;
+  list.scrollTo({ left: Math.max(x, 0), behavior: 'smooth' });
+}
+
+function initNavScroll() {
+  var list = document.querySelector('.sidebar .nav-list'), side = document.querySelector('.sidebar');
+  if (!list || !side || side.querySelector('.nav-arrow')) return;
+  [['l', 'left', 'เลื่อนเมนูไปทางซ้าย', -1], ['r', 'right', 'เลื่อนเมนูไปทางขวา', 1]].forEach(function (a) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'nav-arrow nav-arrow-' + a[0];
+    b.title = a[2];
+    b.setAttribute('aria-label', a[2]);
+    b.innerHTML = '<i class="fas fa-chevron-' + a[1] + '"></i>';
+    b.addEventListener('click', function () { list.scrollBy({ left: a[3] * list.clientWidth * 0.7, behavior: 'smooth' }); });
+    side.appendChild(b);
+  });
+  /* ล้อเมาส์ขึ้น-ลงบนแถบเมนู = เลื่อนซ้าย-ขวา */
+  list.addEventListener('wheel', function (e) {
+    if (!navIsRow() || list.scrollWidth <= list.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    list.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
+  list.addEventListener('scroll', navUpdateArrows, { passive: true });
+  window.addEventListener('resize', navUpdateArrows);
+  /* ความกว้างเมนูเปลี่ยนหลังโหลดฟอนต์/สลับคลัง (เมนูบางอันซ่อน) — คอยคิดใหม่ */
+  if (window.ResizeObserver) {
+    var ro = new ResizeObserver(navUpdateArrows);
+    ro.observe(list);
+    Array.prototype.forEach.call(list.children, function (c) { ro.observe(c); });
+  }
+  window.addEventListener('load', navUpdateArrows);
+  navUpdateArrows();
+}
+document.addEventListener('DOMContentLoaded', initNavScroll);
+if (document.readyState !== 'loading') initNavScroll();
+
+function closeSideMenus() {
+  document.querySelectorAll('.uc.open').forEach(function (el) { el.classList.remove('open'); });
+}
+document.addEventListener('click', function (e) {
+  if (!e.target.closest || !e.target.closest('.uc-menu')) closeSideMenus();
+});
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSideMenus(); });
+
+/** ตัวอักษรแรกของชื่อ (ข้ามคำนำหน้า) สำหรับวงกลมรูปผู้ใช้ */
+function userInitial(name) {
+  var n = String(name || '').trim()
+    .replace(/^(นาย|นางสาว|นาง|น\.ส\.|ภญ\.|ภก\.|นพ\.|พญ\.|ทพ\.|ทพญ\.|ดร\.|จพ\.|พว\.)\s*/, '');
+  var ch = n.charAt(0);
+  /* สระหน้า (เ แ โ ใ ไ) ใช้พยัญชนะถัดไปแทน */
+  if (/[เแโใไ]/.test(ch)) ch = n.charAt(1) || ch;
+  return ch ? ch.toUpperCase() : '?';
+}
+
+/* เมนูเอกสารแยกเป็นเมนูละใบ แต่ยังใช้หน้าเดียวกัน (pg-requisition) — เลือกส่วนที่แสดงด้วย reqTab */
+var PAGE_ALIAS = { subreg: 'requisition', monthrep: 'stockcard',
+  /* รายงานรับ-จ่าย (รายวัน / รายเดือน / ตามรอบบันทึก) ใช้หน้า Stock Card ร่วมกัน — ดู scSetView */
+  movrep: 'stockcard',
+  /* รายงานอัตราการใช้ / รายการหมดสต็อก ใช้หน้าเดียวกัน แยกแท็บ (CF-0.2.6) */
+  usage: 'usage', stockout: 'usage' };
+
+function goPage(page) {
+  if (APP.booting && page !== 'home') {
+    var wait = APP.booting;
+    veil(true, 'กำลังโหลดข้อมูลคลัง', 'อีกสักครู่');
+    wait.then(function () { veil(false); if (APP.user) goPage(page); });
+    return;
+  }
+  closeSideMenus();
+  document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('on'); });
+  var el = document.getElementById('pg-' + (PAGE_ALIAS[page] || page));
+  if (el) el.classList.add('on');
+
+  document.querySelectorAll('.nav-link[data-page]').forEach(function (b) {
+    b.classList.remove('active');
+    b.style.background = '';
+  });
+  var btn = document.querySelector('.nav-link[data-page="' + page + '"]');
+  if (btn) {
+    btn.classList.add('active');
+    navRevealActive(btn);
+  }
+  document.getElementById('top-title').textContent = PAGE_TITLE[page] || '';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+
+  var loader = {
+    home: renderHome, dashboard: loadDashboard, overview: loadOverview, items: loadItems, batch: initBatchPage,
+    temperature: loadTemperaturePage,
+    stockcard: function () { scSetView(''); initStockCardPage(); },
+    movrep: function () { scSetView(scLastView()); initStockCardPage(); },
+    requisition: function () { reqTab('central'); initRequisitionPage(); },
+    /* ใบเบิกย่อยเลิกใช้ (R8.53) — ลิงก์/บุ๊กมาร์กเดิมพาไปใบเบิกส่วนกลาง */
+    subreg: function () { goPage('requisition'); },
+    /* รายงานเบิกจ่ายประจำเดือนย้ายเป็นแท็บในรายงานรับ-จ่าย (CF-0.2.4) — ลิงก์/ปุ่มหน้าแรกเดิมพาไปแท็บนั้น */
+    monthrep: function () { try { localStorage.setItem('sc_repview', 'disp'); } catch (e) { } goPage('movrep'); },
+    usage: function () { usPage('usage'); }, stockout: function () { usPage('stockout'); },
+    value: loadValuePage,
+    disposal: loadDisposalPage, blankdocs: loadBlankDocsPage, points: loadPointsPage,
+    fiscal: initFiscalPage, settings: initSettingsPage
+  }[page];
+  if (loader) loader();
+}
+
+var NAV_GRAD = {
+  home: 'linear-gradient(135deg,#059669,#0d9488)',
+  dashboard: 'linear-gradient(135deg,#6366f1,#3b82f6)',
+  overview: 'linear-gradient(135deg,#3b82f6,#0d9488)',
+  batch: 'linear-gradient(135deg,#3b82f6,#6366f1)',
+  temperature: 'linear-gradient(135deg,#0891b2,#3b82f6)',
+  stockcard: 'linear-gradient(135deg,#0284c7,#0ea5e9)',
+  fiscal: 'linear-gradient(135deg,#4f46e5,#7c3aed)',
+  requisition: 'linear-gradient(135deg,#7c3aed,#6366f1)',
+  value: 'linear-gradient(135deg,#4f46e5,#3b82f6)',
+  disposal: 'linear-gradient(135deg,#e11d48,#f43f5e)',
+  blankdocs: 'linear-gradient(135deg,#0d9488,#0284c7)',
+  usage: 'linear-gradient(135deg,#0284c7,#6366f1)',
+  stockout: 'linear-gradient(135deg,#e11d48,#f59e0b)',
+  items: 'linear-gradient(135deg,#0ea5e9,#3b82f6)',
+  points: 'linear-gradient(135deg,#0891b2,#3b82f6)',
+  settings: 'linear-gradient(135deg,#475569,#334155)'
+};
+
+function fillCategorySelects() {
+  var opts = '<option value="ALL">ทุกหมวดหมู่</option>' +
+    APP.cfg.categories.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('');
+  var el = document.getElementById('item-cat');
+  if (el) el.innerHTML = opts;
+  catPkMount('sc-cat');
+}
+
+/* ===================== เลือกหมวดแบบติ๊กหลายหมวด =====================
+ * ค่าเก็บใน input ซ่อน id เดิม: ALL = ทุกหมวด · หลายหมวดคั่นด้วย || (เซิร์ฟเวอร์อ่านด้วย catIn_)
+ * onchange ทำงานตอนปิดเมนู และเฉพาะเมื่อค่าเปลี่ยน — ติ๊กหลายช่องจะไม่โหลดซ้ำทุกครั้ง */
+function catPkInner(id, onchange, allLabel) {
+  var items = [['ALL', allLabel || 'ทุกหมวดหมู่']].concat((APP.cfg.categories || []).map(function (c) { return [c, c]; }));
+  return '<input type="hidden" id="' + id + '" value="ALL">' +
+    '<button type="button" class="form-select catpk-btn" onclick="catPkToggle(\'' + id + '\')" id="' + id + '-btn">' + esc(items[0][1]) + '</button>' +
+    '<div class="catpk-menu d-none" id="' + id + '-menu" data-all="' + esc(items[0][1]) + '" data-on="' + esc(onchange || '') + '">' +
+    items.map(function (x, i) {
+      return '<label class="catpk-row' + (i ? '' : ' catpk-all') + '"><input type="checkbox" value="' + esc(x[0]) + '"' + (i ? '' : ' checked') +
+        ' onchange="catPkTick(\'' + id + '\',this)"> ' + esc(x[1]) + '</label>';
+    }).join('') + '</div>';
+}
+function catPkHtml(id, onchange, allLabel) { return '<div class="catpk">' + catPkInner(id, onchange, allLabel) + '</div>'; }
+function catPkMount(id, onchange) {
+  var host = document.querySelector('[data-catpk="' + id + '"]');
+  if (host) host.innerHTML = catPkInner(id, onchange);
+}
+function catPkTick(id, cb) {
+  var menu = document.getElementById(id + '-menu');
+  var boxes = Array.prototype.slice.call(menu.querySelectorAll('input'));
+  if (cb.value === 'ALL') boxes.forEach(function (b) { b.checked = b === boxes[0]; });
+  else boxes[0].checked = false;
+  var picked = boxes.slice(1).filter(function (b) { return b.checked; }).map(function (b) { return b.value; });
+  /* ไม่ติ๊กเลย หรือติ๊กครบทุกหมวด = ทุกหมวด */
+  if (!picked.length || picked.length === boxes.length - 1) {
+    boxes.forEach(function (b) { b.checked = b === boxes[0]; });
+    picked = [];
+  }
+  document.getElementById(id).value = picked.length ? picked.join('||') : 'ALL';
+  var btn = document.getElementById(id + '-btn');
+  btn.textContent = !picked.length ? menu.getAttribute('data-all') : picked.length === 1 ? picked[0] : 'เลือก ' + picked.length + ' หมวด';
+  btn.title = picked.join(', ');
+}
+var CATPK_OPEN = null;
+function catPkToggle(id) {
+  var was = CATPK_OPEN;
+  catPkClose();
+  if (was === id) return;
+  var menu = document.getElementById(id + '-menu');
+  menu.classList.remove('d-none');
+  CATPK_OPEN = id;
+  menu.setAttribute('data-was', document.getElementById(id).value);
+}
+function catPkClose() {
+  if (!CATPK_OPEN) return;
+  var id = CATPK_OPEN, menu = document.getElementById(id + '-menu');
+  CATPK_OPEN = null;
+  if (!menu) return;
+  menu.classList.add('d-none');
+  var on = menu.getAttribute('data-on');
+  if (on && window[on] && menu.getAttribute('data-was') !== document.getElementById(id).value) window[on]();
+}
+document.addEventListener('click', function (e) {
+  if (CATPK_OPEN && !(e.target.closest && e.target.closest('.catpk'))) catPkClose();
+});
+/** ตรงหมวดที่เลือกไหม */
+function catPkHas(v, c) { return !v || v === 'ALL' || String(v).split('||').indexOf(c) > -1; }
+/** ข้อความหมวดที่เลือกสำหรับหัวรายงาน */
+function catPkText(v) { return String(v || '').split('||').join(', '); }
+
+/* ===================== QR เปิดชั้นวาง 3D ===================== */
+var QR3D_SRC = null;
+function qr3dSrc() {
+  var url = APP.cfg && APP.cfg.webAppUrl;
+  if (!url || !window.QRCode) return '';
+  if (QR3D_SRC && QR3D_SRC.url === url) return QR3D_SRC.src;
+  var tmp = document.createElement('div');
+  tmp.style.cssText = 'position:fixed;left:-9999px;top:0';
+  document.body.appendChild(tmp);
+  new QRCode(tmp, { text: url + (url.indexOf('?') > -1 ? '&' : '?') + 'p=3d', width: 240, height: 240, correctLevel: QRCode.CorrectLevel.L });
+  var cv = tmp.querySelector('canvas'), img = tmp.querySelector('img');
+  var src = cv ? cv.toDataURL('image/png') : (img ? img.src : '');
+  tmp.remove();
+  QR3D_SRC = { url: url, src: src };
+  return src;
+}
+function qr3dHtml() {
+  var src = qr3dSrc();
+  return src ? '<div class="qr3d"><img src="' + src + '" alt="QR ชั้นวาง 3D"><div>สแกนดู<br>ชั้นวาง 3D</div></div>' : '';
+}
+/** เปิดจาก QR (?p=3d) — เข้าระบบแล้วเปิดชั้นวาง 3D ทันที */
+function openDeepLink(cb) {
+  if (!(window.google && google.script && google.script.url)) { cb(false); return; }
+  google.script.url.getLocation(function (l) {
+    var is3d = l && l.parameter && l.parameter.p === '3d';
+    if (is3d) openShelf3D();
+    cb(is3d);
+  });
+}
+
+/* ===================== แดชบอร์ด ===================== */
+function loadDashboard() {
+  if (APP.cfg && APP.cfg.store && !APP.cfg.store.ready) { renderStoreNotReady(); return; }
+  document.querySelectorAll('#pg-dashboard > *').forEach(function (el) { el.style.display = ''; });
+  if (APP.prefetchDash) {
+    var pre = APP.prefetchDash;
+    APP.prefetchDash = null;
+    renderDashboard(pre);
+    loadDashXSummary();
+    return;
+  }
+  veil(true, 'กำลังโหลดแดชบอร์ด', 'รวมยอดคงคลังและอุณหภูมิ');
+  call('getDashboard').then(function (d) {
+    veil(false);
+    renderDashboard(d);
+    loadDashXSummary();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/* ===================== หน้าแรก (R8.60) =====================
+ * ปุ่มเข้าเมนูหลัก — ใช้ข้อมูลที่โหลดมาตอนเข้าระบบอยู่แล้ว (ชื่อผู้ใช้ · คลัง · อุณหภูมิวันนี้ · ร่างค้าง)
+ * ไม่เรียกเซิร์ฟเวอร์เพิ่ม จึงขึ้นทันที */
+var HOME_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+var HOME_DAYS = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+
+function renderHome() {
+  var d = new Date(), h = d.getHours();
+  var set = function (id, t) { var el = document.getElementById(id); if (el) el.textContent = t; };
+  set('hm-date', 'วัน' + HOME_DAYS[d.getDay()] + 'ที่ ' + d.getDate() + ' ' + HOME_MONTHS[d.getMonth()] + ' ' + (d.getFullYear() + 543));
+  var part = h < 12 ? 'สวัสดีตอนเช้า' : h < 17 ? 'สวัสดีตอนบ่าย' : 'สวัสดีตอนเย็น';
+  var name = APP.user && APP.user.name ? String(APP.user.name).split(/\s+/)[0] : '';
+  set('hm-hello', part + (name ? ' คุณ' + name.replace(/^(นาย|นางสาว|นาง|ภญ\.|ภก\.|จพ\.|พว\.|นส\.)/, '') : ''));
+  set('hm-store', (APP.cfg && APP.cfg.store && APP.cfg.store.title) || APP.store || '');
+
+  var chips = [];
+  /* อุณหภูมิวันนี้ — ข้อมูลมากับตอนเข้าระบบ (เฉพาะคลังยา) */
+  var pts = (APP.cfg && APP.cfg.store && APP.cfg.store.temperature && APP.points) || [];
+  var tempSub = 'ลงบันทึกตู้เย็นวันนี้';
+  if (pts.length) {
+    var need = 0, done = 0;
+    pts.forEach(function (p) { need += (p.sessions || []).length; done += (p.doneSessions || []).length; });
+    var full = need > 0 && done >= need;
+    tempSub = full ? 'วันนี้บันทึกครบแล้ว ' + done + '/' + need + ' รอบ' : 'วันนี้บันทึกแล้ว ' + done + '/' + need + ' รอบ';
+    chips.push('<button type="button" class="hm-chip drug-only ' + (full ? 'ok' : 'warn') + '" onclick="goPage(\'temperature\')">' +
+      '<i class="fas ' + (full ? 'fa-circle-check' : 'fa-temperature-half') + '"></i> อุณหภูมิ ' + done + '/' + need + '</button>');
+  }
+  set('hm-temp-sub', tempSub);
+  /* ร่างบันทึกรับ-จ่ายที่กรอกค้างในเครื่องนี้ */
+  try {
+    var dr = typeof draftKey === 'function' ? JSON.parse(localStorage.getItem(draftKey()) || 'null') : null;
+    if (dr && dr.rows && dr.rows.length && (Date.now() - dr.at) < 7 * 86400000 && canEdit()) {
+      chips.push('<button type="button" class="hm-chip info" onclick="homeBatch(\'\')"><i class="fas fa-pen-to-square"></i> มีร่าง' +
+        (dr.mode === 'OUT' ? 'เบิกจ่าย' : dr.mode === 'IN' ? 'รับเข้า' : '') + 'ค้าง ' + dr.rows.length + ' แถว</button>');
+    }
+  } catch (e) { }
+  if (APP.booting) chips.push('<span class="hm-chip mute"><i class="fas fa-spinner fa-spin"></i> กำลังโหลดข้อมูลคลัง</span>');
+  if (!canEdit() && APP.user && APP.user.role !== 'Executive') chips.push('<span class="hm-chip mute"><i class="fas fa-lock"></i> คลังนี้ดูอย่างเดียว</span>');
+  var host = document.getElementById('hm-chips');
+  if (host) host.innerHTML = chips.join('');
+}
+
+/** ปุ่มรับเข้า/เบิกจ่ายจากหน้าแรก — เปิดหน้าบันทึกรับ-จ่ายในโหมดนั้น (มีร่างค้างโหมดอื่น ระบบถามก่อนล้าง) */
+function homeBatch(mode) {
+  APP.batchWant = mode || '';
+  goPage('batch');
+}
+
+/* ===================== ภาพรวมสองคลัง ===================== */
+function loadOverview() {
+  veil(true, 'กำลังรวมข้อมูลสองคลัง', 'อ่านทั้งคลังยาและคลังเวชภัณฑ์');
+  call('getOverview').then(function (d) { veil(false); renderOverview(d); })
+    .catch(function (e) { veil(false); alertError(e); });
+}
+
+function renderOverview(d) {
+  var t = d.totals || {};
+  var sub = document.getElementById('ov-sub');
+  if (sub) sub.textContent = (d.org ? d.org + ' · ' : '') + 'ข้อมูล ณ ' + fmtNowTh() + ' · ปีงบ ' + d.fiscalYear;
+  var tone = { drug: '#059669', sup: '#2563eb' };   // สีประจำคลัง: คลังยาเขียว · คลังเวชภัณฑ์น้ำเงิน
+  var cards = d.stores.map(function (s) {
+    var head = '<div class="ov-head" style="border-color:' + (tone[s.key] || '#64748b') + '">' +
+      '<i class="fas ' + (s.key === 'sup' ? 'fa-kit-medical' : 'fa-capsules') + '" style="color:' + (tone[s.key] || '#64748b') + '"></i> ' +
+      '<b>' + esc(s.title) + '</b></div>';
+    if (!s.ready) return '<div class="card2 card2-pad ov-card">' + head + emptyBox('ยังไม่เปิดใช้คลังนี้', 'fa-box-open') + '</div>';
+    if (s.error) return '<div class="card2 card2-pad ov-card">' + head + '<div class="danger-box">' + esc(s.error) + '</div></div>';
+    var cats = Object.keys(s.byCategory || {}).sort(function (a, b) { return s.byCategory[b] - s.byCategory[a]; });
+    return '<div class="card2 card2-pad ov-card">' + head +
+      '<div class="ov-big">' + baht(s.stockValue) + ' <span>บาท</span></div>' +
+      '<div class="hint">มูลค่าคงคลัง · ' + nf(s.itemCount) + ' รายการ · ' + nf(s.lotCount) + ' Lot มีของ</div>' +
+      '<div class="ov-grid">' +
+      ovStat('หมดอายุคาบคลัง', nf(s.expiredLots) + ' Lot', baht(s.expiredValue) + ' บาท', s.expiredLots ? 'bad' : 'ok') +
+      ovStat('ใกล้หมดอายุ (' + d.alertDays + ' วัน)', nf(s.expiringLots) + ' Lot', baht(s.expiringValue) + ' บาท', s.expiringLots ? 'warn' : 'ok') +
+      ovStat('รับเข้าเดือนนี้', baht(s.month.inValue), d.monthLabel, 'in') +
+      ovStat('เบิกใช้เดือนนี้', baht(s.month.useValue), d.monthLabel, 'out') +
+      ovStat('เบิกใช้ปีงบ ' + s.fiscal.year, baht(s.fiscal.useValue), 'รับเข้า ' + baht(s.fiscal.inValue), 'out') +
+      ovStat('สูญเสียปีงบ ' + s.fiscal.year, baht(s.fiscal.lossValue), s.fiscal.useValue > 0 ? nf(s.fiscal.lossValue / s.fiscal.useValue * 100, 1) + '% ของที่ใช้' : '—', s.fiscal.lossValue ? 'warn' : 'ok') +
+      '</div>' +
+      (s.noCostLots ? '<div class="note-box mt-2" style="font-size:.84rem"><i class="fas fa-tag me-1"></i> มี ' + nf(s.noCostLots) + ' Lot ยังไม่มีราคาทุน — มูลค่ารวมยังต่ำกว่าจริง</div>' : '') +
+      '<div class="ov-sec">มูลค่าตามหมวด</div>' +
+      (cats.length ? cats.slice(0, 6).map(function (c) {
+        var pct = s.stockValue > 0 ? s.byCategory[c] / s.stockValue * 100 : 0;
+        return '<div class="ov-bar"><span class="ov-bl">' + esc(c) + '</span><span class="ov-bt"><i style="width:' + Math.max(pct, 1).toFixed(1) +
+          '%;background:' + (tone[s.key] || '#64748b') + '"></i></span><span class="ov-bv">' + baht(s.byCategory[c]) + '</span></div>';
+      }).join('') : '<div class="hint">ยังไม่มีของในคลัง</div>') +
+      '<div class="ov-sec">มูลค่าสูงสุด 5 รายการ</div>' +
+      (s.top.length ? '<ol class="ov-top">' + s.top.map(function (x) {
+        return '<li><span>' + esc(x.name) + '</span><b>' + baht(x.value) + '</b></li>';
+      }).join('') + '</ol>' : '<div class="hint">—</div>') +
+      '<div class="hint mt-2"><i class="fas fa-clock me-1"></i> บันทึกล่าสุด ' +
+      (s.lastBatch ? esc(s.lastBatch.date) + ' · ' + esc(s.lastBatch.type) + ' · ' + esc(s.lastBatch.by) : '—') + '</div>' +
+      '</div>';
+  });
+  document.getElementById('ov-body').innerHTML =
+    '<div class="kpi-grid mb-3">' +
+    kpiCard({ tone: 'k-teal', icon: 'fa-vault', label: 'มูลค่าคงคลังรวมสองคลัง', value: baht(t.stockValue), unit: 'บาท' }) +
+    kpiCard({ tone: 'k-blue', icon: 'fa-right-left', label: 'รับเข้า-เบิกใช้เดือนนี้', value: baht(t.monthIn), unit: 'บาท รับเข้า',
+      sub: 'เบิกใช้ ' + baht(t.monthUse) + ' บาท' }) +
+    kpiCard({ tone: 'k-amber', icon: 'fa-hourglass-half', label: 'มูลค่าใกล้หมดอายุรวม', value: baht(t.expiringValue), unit: 'บาท',
+      sub: t.expiredValue ? '<span class="t-bad">หมดอายุแล้ว ' + baht(t.expiredValue) + ' บาท</span>' : 'ไม่มีของหมดอายุค้าง' }) +
+    kpiCard({ tone: 'k-rose', icon: 'fa-triangle-exclamation', label: 'สูญเสียปีงบ ' + d.fiscalYear, value: baht(t.fyLoss), unit: 'บาท',
+      sub: 'เบิกใช้ทั้งปีงบ ' + baht(t.fyUse) + ' บาท' }) +
+    '</div>' +
+    '<div class="ov-cols">' + cards.join('') + '</div>';
+}
+
+function ovStat(label, value, sub, tone) {
+  return '<div class="ov-st ov-' + tone + '"><div class="ov-sl">' + esc(label) + '</div><div class="ov-sv">' + value + '</div><div class="ov-ss">' + sub + '</div></div>';
+}
+
+function fmtNowTh() {
+  var d = new Date();
+  return d.getDate() + ' ' + ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'][d.getMonth()] + ' ' +
+    (d.getFullYear() + 543) + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ' น.';
+}
+
+/* ===================== การ์ดตัวเลขหลักของแดชบอร์ด =====================
+ * หลักที่ใช้: ตัวเลขเดี่ยว ๆ บอกไม่ได้ว่าดีหรือแย่ ต้องมีฐานเทียบเสมอ
+ * ทุกใบจึงมี 3 ชั้น — ป้ายบอกว่านี่คืออะไร · ตัวเลขใหญ่ · บรรทัดขยายความหรือชิปเทียบเดือนก่อน
+ */
+
+/** ชิปแสดงการเปลี่ยนแปลง — good บอกว่า "เพิ่มขึ้นแล้วดี" หรือ "ลดลงแล้วดี" */
+function deltaChip(percent, goodWhenUp, noneText) {
+  if (percent === null || percent === undefined || !isFinite(percent)) {
+    return '<span class="chg chg-flat"><i class="fas fa-minus"></i>' + esc(noneText || 'ไม่มีฐานเทียบ') + '</span>';
+  }
+  var p = Number(percent);
+  if (Math.abs(p) < 0.5) {
+    return '<span class="chg chg-flat"><i class="fas fa-equals"></i>เท่าเดิม</span>';
+  }
+  var up = p > 0;
+  var good = goodWhenUp ? up : !up;
+  return '<span class="chg ' + (good ? 'chg-good' : 'chg-bad') + '">' +
+    '<i class="fas fa-arrow-trend-' + (up ? 'up' : 'down') + '"></i>' +
+    (up ? '+' : '') + nf(p, 1) + '%</span>';
+}
+
+function kpiCard(o) {
+  return '<div class="kpi ' + o.tone + '">' +
+    '<div class="kpi-top">' +
+      '<span class="kpi-ic"><i class="fas ' + o.icon + '"></i></span>' +
+      '<span class="kpi-lab">' + esc(o.label) + '</span>' +
+    '</div>' +
+    '<div class="kpi-num">' + o.value + (o.unit ? '<span class="kpi-unit">' + esc(o.unit) + '</span>' : '') + '</div>' +
+    '<div class="kpi-foot">' + (o.chip || '') + (o.sub ? '<span class="kpi-sub">' + o.sub + '</span>' : '') + '</div>' +
+    '</div>';
+}
+
+/** คลังเวชภัณฑ์ไม่มีกลุ่ม NCDs — ใช้การ์ด "หมวดที่มูลค่าสูงสุด" แทน */
+function topCatKpi(d) {
+  var bc = d.byCategory || {};
+  var keys = Object.keys(bc).sort(function (a, b) { return bc[b] - bc[a]; });
+  var top = keys[0];
+  var pct = top && d.stockValue > 0 ? Math.round(bc[top] / d.stockValue * 100) : 0;
+  return kpiCard({
+    tone: 'k-violet', icon: 'fa-layer-group', label: 'หมวดที่มูลค่าสูงสุด',
+    value: top ? baht(bc[top]) : '-', unit: top ? 'บาท' : '',
+    chip: top ? '<span class="chg chg-info"><i class="fas fa-percent"></i>' + pct + '% ของคลัง</span>' : '',
+    sub: top ? esc(top) + (keys[1] ? ' · รองลงมา ' + esc(keys[1]) : '') : 'ยังไม่มีของในคลัง'
+  });
+}
+
+/**
+ * การ์ดรับเข้า-เบิกใช้ — ตัวเลขใหญ่คือมูลค่าเบิกใช้เดือนนี้ (ภาระการใช้จริง)
+ * ใต้ลงมาเป็นตารางเล็กเทียบเดือนนี้กับเดือนก่อนทั้งเบิกใช้และรับเข้า พร้อมชิปเปลี่ยนแปลง
+ * เบิกใช้มากขึ้นไม่ได้ดีหรือแย่ในตัว จึงใช้สีกลาง ส่วนรับเข้าใช้ชิปปกติ
+ */
+function flowCompareCard(d) {
+  var cmp = d.compare || {};
+  var use = cmp.useValue || {}, inn = cmp.inValue || {};
+  var prevLab = cmp.hasPrev ? cmp.prevLabel : 'เดือนก่อน';
+  function chip(x) {
+    if (!cmp.hasPrev) return '<span class="chg chg-flat">—</span>';
+    if (x.percent === null || x.percent === undefined) {
+      return x.prev ? '<span class="chg chg-flat">—</span>' : '<span class="chg chg-info"><i class="fas fa-plus"></i>ใหม่</span>';
+    }
+    var p = Number(x.percent);
+    if (Math.abs(p) < 0.5) return '<span class="chg chg-flat">เท่าเดิม</span>';
+    return '<span class="chg chg-info">' + (p > 0 ? '▲ +' : '▼ ') + nf(p, 0) + '%</span>';
+  }
+  /* ในตารางใช้จำนวนเต็ม — การ์ดแคบ ตัวเลขเต็มอยู่ที่ตัวใหญ่ด้านบนแล้ว */
+  function row(label, cls, now, x) {
+    return '<tr><th class="' + cls + '">' + label + '</th>' +
+      '<td class="num"><b>' + nf(now, 0) + '</b></td>' +
+      '<td class="num fc-prev">' + (cmp.hasPrev ? nf(x.prev || 0, 0) : '—') + '</td>' +
+      '<td class="num">' + chip(x) + '</td></tr>';
+  }
+  return '<div class="kpi k-blue kpi-flow">' +
+    '<div class="kpi-top"><span class="kpi-ic"><i class="fas fa-right-left"></i></span>' +
+    '<span class="kpi-lab">มูลค่าเบิกใช้เดือนนี้ <span class="fc-vs">เทียบ ' + esc(prevLab) + '</span></span></div>' +
+    '<div class="kpi-num">' + baht(d.monthUse) + '<span class="kpi-unit">บาท</span></div>' +
+    '<table class="fc-tbl"><thead><tr><th>บาท</th><th class="num">เดือนนี้</th><th class="num">' + esc(prevLab) + '</th><th></th></tr></thead><tbody>' +
+    row('<i class="fas fa-arrow-up"></i> เบิกใช้', 'fc-out', d.monthUse, use) +
+    row('<i class="fas fa-arrow-down"></i> รับเข้า', 'fc-in', d.monthIn, inn) +
+    '</tbody></table></div>';
+}
+
+function renderKpi(d) {
+  var sv = d.stockValueChange || {};
+  var cmp = d.compare || {};
+  var g = d.byGroup || {};
+  var prevNote = cmp.hasPrev ? 'เทียบ ' + esc(cmp.prevLabel) : 'ยังไม่มีเดือนก่อนให้เทียบ';
+
+  var cards = [
+    kpiCard({
+      tone: 'k-teal', icon: 'fa-vault', label: 'มูลค่าคงคลังตอนนี้',
+      value: baht(d.stockValue), unit: 'บาท',
+      /* คลังโตขึ้นไม่ได้แปลว่าดีเสมอ แต่ลดลงแรงมักแปลว่าของขาด จึงถือว่าขึ้นคือดี */
+      chip: deltaChip(sv.percent, true, 'ยังไม่มีข้อมูลเดือนก่อน'),
+      sub: 'จากสิ้นเดือนก่อน ' + baht(sv.prev || 0) + ' บาท'
+    }),
+    (APP.cfg.store && APP.cfg.store.groups === false) ? topCatKpi(d) : kpiCard({
+      tone: 'k-violet', icon: 'fa-heart-pulse', label: 'มูลค่ายา NCDs',
+      value: baht(g['NCDs'] || 0), unit: 'บาท',
+      chip: '<span class="chg chg-info"><i class="fas fa-percent"></i>' + (d.chronicPercent || 0) + '% ของคลัง</span>',
+      sub: 'ยาทั่วไป ' + baht(g['ทั่วไป'] || 0) + ' บาท'
+    }),
+    kpiCard({
+      tone: 'k-green', icon: 'fa-pills', label: 'รายการที่ใช้งาน',
+      value: nf(d.itemCount), unit: 'รายการ',
+      chip: '<span class="chg chg-info"><i class="fas fa-boxes-stacked"></i>' + nf(d.lotCount) + ' Lot มีของ</span>',
+      sub: d.costCoverage < 100
+        ? '<span class="t-warn">มีราคาทุนครบ ' + d.costCoverage + '% ของ Lot</span>'
+        : 'มีราคาทุนครบทุก Lot'
+    }),
+    kpiCard({
+      tone: d.expiredCount ? 'k-rose' : 'k-amber',
+      icon: d.expiredCount ? 'fa-circle-exclamation' : 'fa-hourglass-half',
+      label: d.expiredCount ? 'หมดอายุคาบคลัง' : 'ใกล้หมดอายุ',
+      value: nf(d.expiredCount ? d.expiredCount : d.expiringCount), unit: 'Lot',
+      chip: d.expiredCount
+        ? '<span class="chg chg-bad"><i class="fas fa-triangle-exclamation"></i>ต้องตัดจำหน่าย</span>'
+        : (d.expiringCount
+          ? '<span class="chg chg-warn"><i class="fas fa-clock"></i>ควรเร่งใช้</span>'
+          : '<span class="chg chg-good"><i class="fas fa-check"></i>ไม่มีที่ต้องจัดการ</span>'),
+      sub: d.expiredCount
+        ? 'มูลค่า ' + baht(d.expiredValue) + ' บาท · ใกล้หมดอีก ' + nf(d.expiringCount) + ' Lot'
+        : 'มูลค่า ' + baht(d.expiringValue) + ' บาท'
+    }),
+    flowCompareCard(d),
+    kpiCard({
+      tone: 'k-rose', icon: 'fa-triangle-exclamation', label: 'สูญเสียเดือนนี้',
+      value: baht(d.monthLoss), unit: 'บาท',
+      /* สูญเสียลดลง = ดี จึงกลับด้านการให้สี */
+      chip: deltaChip(cmp.lossTotal ? cmp.lossTotal.percent : null, false, 'ไม่มีฐานเทียบ'),
+      sub: prevNote + ' ' + baht(cmp.lossTotal ? (cmp.lossTotal.prev || 0) : 0) + ' บาท'
+    })
+  ];
+  document.getElementById('dash-tiles').innerHTML = cards.join('');
+}
+
+/* ===== เตือนปิดปีงบ — ต้องปิดภายใน 30 ก.ย. เพื่อใช้ตัวเลขสิ้นปีเขียนแผน ===== */
+function renderFyBanner(f) {
+  var host = document.getElementById('dash-fy');
+  if (!host) return;
+  if (!f) { host.innerHTML = ''; return; }
+  var html = '';
+  if (f.fy) {
+    var c = f.checks || {};
+    var todo = [];
+    if (c.negativeLots) todo.push('Lot ยอดติดลบ <b>' + c.negativeLots + '</b> Lot');
+    if (c.noCostLots) todo.push('Lot ที่ยังไม่มีราคาทุน <b>' + c.noCostLots + '</b> Lot');
+    if (c.expiredLots) todo.push('Lot หมดอายุที่ยังไม่ตัดจำหน่าย <b>' + c.expiredLots + '</b> Lot');
+    var cls = f.stage === 'overdue' ? 'danger-box' : (f.stage === 'open' ? 'note-box' : 'info-box');
+    var head = f.stage === 'overdue'
+      ? '<b>เลยกำหนดปิดปีงบ ' + f.fy + ' แล้ว</b> (กำหนด ' + esc(f.deadline) + ') — ตัวเลขสิ้นปีที่ใช้เขียนแผนยังไม่ถูกเก็บ'
+      : (f.stage === 'open'
+        ? '<b>อีก ' + Math.max(f.daysLeft, 0) + ' วัน ต้องปิดปีงบ ' + f.fy + '</b> (ภายใน ' + esc(f.deadline) + ') — กดปิดยอดได้แล้ว'
+        : '<b>อีก ' + f.daysLeft + ' วัน สิ้นปีงบ ' + f.fy + '</b> — เริ่มเคลียร์ข้อมูล กดปิดยอดได้ตั้งแต่ ' + esc(f.closeFrom));
+    html += '<div class="' + cls + '"><i class="fas fa-calendar-check me-1"></i> ' + head +
+      '<div class="mt-1" style="font-size:.86rem">' +
+      (todo.length ? 'ต้องเคลียร์ก่อนปิด: ' + todo.join(' · ') : 'ข้อมูลพร้อมปิดยอด ✓ ลงรับ-จ่ายของเดือน ก.ย. และตรวจนับปลายปีให้ครบ') +
+      (APP.user && APP.user.role === 'Admin' && f.stage !== 'soon'
+        ? ' · <a href="#" onclick="goPage(\'fiscal\');return false">ไปหน้าปิดปีงบ</a>' : '') +
+      '</div></div>';
+  }
+  (f.reopened || []).forEach(function (r) {
+    html += '<div class="note-box mt-2"><i class="fas fa-lock-open me-1"></i> <b>ปีงบ ' + r.fy + ' ถูกเปิดชั่วคราว</b> โดย ' +
+      esc(r.by) + ' เมื่อ ' + esc(r.at) + (r.reason ? ' — ' + esc(r.reason) : '') +
+      ' · ลงเสร็จแล้วให้ Admin กดปิดยอดใหม่ ตัวเลขสรุปของปีนั้นจะได้ตรง</div>';
+  });
+  host.innerHTML = html;
+}
+
+function renderDashboard(d) {
+  document.getElementById('dash-title').textContent = d.config.orgName;
+  document.getElementById('dash-sub').innerHTML =
+    '<i class="fas fa-clock me-1"></i>ข้อมูล ณ ' + esc(fmtNowTh()) +
+    ' <span class="hero-dot">·</span> แก้ไขข้อมูลล่าสุด ' + esc((d.statusStrip && d.statusStrip.lastEdit) || d.config.lastUpdate || '-') +
+    ' <span class="hero-dot">·</span> เตือนก่อนหมดอายุ ' + d.config.expireAlertDays + ' วัน';
+
+  renderKpi(d);
+  renderFyBanner(d.fyClose);
+
+  var rows = (d.expiredTop || []).concat(d.expiringTop || []);
+  document.getElementById('dash-expiring').innerHTML = rows.length ? (
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+    '<th>รายการ</th><th>Lot</th><th>หมดอายุ</th><th class="num">คงเหลือ</th><th class="num">มูลค่า</th><th>สถานะ</th>' +
+    '</tr></thead><tbody>' + rows.map(function (l) {
+      return '<tr class="row-link" onclick="openStockCardFor(\'' + esc(l.itemId) + '\')" title="เปิด Stock Card ของรายการนี้">' +
+        '<td><b>' + esc(l.name) + '</b><div class="mt-1">' + catPill(l.category) + '</div></td>' +
+        '<td>' + expBand(l.expDate) + esc(l.lotNo) + '</td>' +
+        '<td>' + esc(l.expDate) + ' ' + expYearPill(l.expDate) + '<div class="hint">' + (l.daysLeft === null ? '-' : (l.daysLeft < 0 ? 'เลยมา ' + Math.abs(l.daysLeft) + ' วัน' : 'อีก ' + l.daysLeft + ' วัน')) + '</div></td>' +
+        '<td class="num"><b>' + nf(l.remainPack, 2) + '</b> ' + esc(l.packUnit) + '<div class="hint">' + nf(l.remain, 2) + ' ' + esc(l.baseUnit) + '</div></td>' +
+        '<td class="num">' + baht(l.value) + '</td>' +
+        '<td>' + statusPill(l.status) + '</td></tr>';
+    }).join('') + '</tbody></table></div>'
+  ) : emptyBox('ไม่มี Lot ที่ใกล้หมดอายุ', 'fa-circle-check');
+
+  renderActivityBar(d.lastActivity || {}, d.statusStrip || {});
+
+  /* สรุปสั้น ๆ ใต้กราฟอุณหภูมิ ว่าจุดไหนยังค้างวันนี้ */
+  var pts = d.temperatureToday || [];
+  var late = pts.filter(function (p) { return p.missingSessions.length; });
+  document.getElementById('dash-temp').innerHTML = !pts.length
+    ? emptyBox('ยังไม่มีจุดวัด', 'fa-temperature-half')
+    : (late.length
+      ? '<div class="note-box mt-2"><i class="fas fa-triangle-exclamation me-1"></i> ' +
+        'วันนี้ยังค้าง — ' + late.map(function (p) {
+          return esc(p.name) + ' (' + p.missingSessions.join('/') + ')';
+        }).join(' · ') + '</div>'
+      : '<div class="info-box mt-2"><i class="fas fa-circle-check me-1"></i> ' +
+        'บันทึกครบทุกจุดทุกรอบของวันนี้แล้ว</div>');
+
+
+  drawCategoryChart('dash-cat-chart', d.byCategory);
+  drawDashboardCharts(d);
+
+  var b = d.recentBatches || [];
+  document.getElementById('dash-batches').innerHTML = b.length ? (
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+    '<th>เลขที่ชุด</th><th>ประเภท</th><th>วันที่</th><th class="num">แถว</th><th class="num">มูลค่า</th><th>ผู้บันทึก</th><th>สถานะ</th>' +
+    '</tr></thead><tbody>' + b.map(function (x) {
+      return '<tr><td class="fw-semibold">' + esc(x.batchId) + '</td><td>' + movePill(x.type) + '</td>' +
+        '<td>' + esc(x.date) + '</td><td class="num">' + nf(x.count) + '</td>' +
+        '<td class="num">' + (x.value ? baht(x.value) : '-') + '</td><td>' + esc(x.operator) + '</td>' +
+        '<td><span class="pill ' + (x.status === 'ปกติ' ? 'p-ok' : 'p-bad') + '">' + esc(x.status) + '</span></td></tr>';
+    }).join('') + '</tbody></table></div>'
+  ) : emptyBox('ยังไม่มีการบันทึก', 'fa-layer-group');
+}
+
+/**
+ * ป้ายประเภทชุดบันทึก ใช้สีทิศทางชุดเดียวกับทั้งระบบ
+ * รับเข้า = น้ำเงิน · เบิกจ่าย/ตัดจำหน่าย = แดง · ตรวจนับ = เหลือง
+ */
+function movePill(type) {
+  var t = String(type || '');
+  if (/รับ/.test(t)) return '<span class="pill p-in"><i class="fas fa-arrow-down"></i> ' + esc(t) + '</span>';
+  if (/ตรวจนับ|ลงยอด/.test(t)) return '<span class="pill p-warn"><i class="fas fa-clipboard-check"></i> ' + esc(t) + '</span>';
+  if (/จ่าย|ตัดจำหน่าย|เบิก/.test(t)) return '<span class="pill p-out"><i class="fas fa-arrow-up"></i> ' + esc(t) + '</span>';
+  return '<span class="pill p-mute">' + esc(t) + '</span>';
+}
+
+var CHART_COLORS = ['#3b82f6', '#6366f1', '#0ea5e9', '#8b5cf6', '#14b8a6', '#f59e0b',
+  '#f43f5e', '#10b981', '#a855f7', '#0891b2'];
+
+function drawCategoryChart(canvasId, byCategory) {
+  withChart(canvasId, function () { drawCategoryChart_(canvasId, byCategory); });
+}
+
+function drawCategoryChart_(canvasId, byCategory) {
+  var labels = Object.keys(byCategory || {}).filter(function (k) { return byCategory[k] > 0; });
+  var data = labels.map(function (k) { return byCategory[k]; });
+  var ctx = document.getElementById(canvasId);
+  if (!ctx) return;
+  if (APP.charts[canvasId]) { APP.charts[canvasId].destroy(); APP.charts[canvasId] = null; }
+
+  var msg = chartMsgBox(canvasId);
+  if (!labels.length) {
+    chartAnchor(ctx).style.display = 'none';
+    if (msg) msg.innerHTML = emptyBox('ยังไม่มีมูลค่าคงคลัง', 'fa-chart-pie');
+    return;
+  }
+  chartAnchor(ctx).style.display = '';
+  if (msg) msg.innerHTML = '';
+  APP.charts[canvasId] = new Chart(ctx, {
+    type: 'doughnut',
+    data: { labels: labels, datasets: [{ data: data, backgroundColor: CHART_COLORS, borderWidth: 0 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, cutout: '58%',
+      plugins: {
+        legend: { position: 'bottom', labels: { boxWidth: 11, font: { size: 11, family: 'Noto Sans Thai' } } },
+        tooltip: {
+          callbacks: {
+            label: function (c) { return c.label + ': ' + nf(c.parsed, 2) + ' บาท'; }
+          }
+        }
+      }
+    }
+  });
+}
+
+/* ===================== ผู้ลงนามในเอกสาร (แก้ไขได้รายจุด) ===================== */
+var SIGN_KEY = 'kakoa_signs_v1';
+var SIGN_STORE = {};
+try { SIGN_STORE = JSON.parse(localStorage.getItem(SIGN_KEY) || '{}') || {}; } catch (e) { SIGN_STORE = {}; }
+
+/** ค่าตั้งต้นของแต่ละจุดเอกสาร — ถ้าเว้นว่างในตั้งค่า ก็จะออกเป็นเส้นประให้เซ็นมือ */
+function signDefaults(key) {
+  var c = APP.cfg || {};
+  if (key === 'disposal') {
+    return { leftName: c.keeperName || '', leftPos: c.keeperPosition || '',
+             rightName: c.directorName || '', rightPos: c.directorPosition || '' };
+  }
+  if (key === 'requisition') {
+    return { leftName: c.preparerName || c.keeperName || '', leftPos: c.preparerPosition || c.keeperPosition || '',
+             rightName: c.directorName || '', rightPos: c.directorPosition || '' };
+  }
+  return { leftName: c.keeperName || '', leftPos: c.keeperPosition || '',
+           rightName: c.directorName || '', rightPos: c.directorPosition || '' };
+}
+
+/* ผู้ลงนามแยกตามคลัง — คลังยาใช้คีย์เดิม */
+function signKey(key) { return APP.store && APP.store !== 'คลังยา' ? storeKey() + ':' + key : key; }
+
+function signGet(key) {
+  var d = signDefaults(key);
+  var o = SIGN_STORE[signKey(key)] || {};
+  ['leftName', 'leftPos', 'rightName', 'rightPos', 'midName', 'midPos'].forEach(function (f) {
+    if (o[f] !== undefined && o[f] !== null) d[f] = o[f];
+  });
+  return d;
+}
+
+function signSet(key, field, value, renderFn) {
+  key = signKey(key);
+  if (!SIGN_STORE[key]) SIGN_STORE[key] = {};
+  SIGN_STORE[key][field] = value;
+  try { localStorage.setItem(SIGN_KEY, JSON.stringify(SIGN_STORE)); } catch (e) { }
+  if (renderFn && window[renderFn]) window[renderFn]();
+}
+
+function signReset(key, renderFn) {
+  delete SIGN_STORE[signKey(key)];
+  try { localStorage.setItem(SIGN_KEY, JSON.stringify(SIGN_STORE)); } catch (e) { }
+  if (renderFn && window[renderFn]) window[renderFn]();
+  toast('คืนค่าผู้ลงนามเป็นค่าตั้งต้นในหน้าตั้งค่าแล้ว', 'info');
+}
+
+/** เก็บค่าที่แก้ไว้กลับไปเป็นค่าตั้งต้นของทั้งระบบ (เฉพาะผู้ดูแล) */
+function signSaveDefault(key) {
+  var v = signGet(key);
+  var pairs = [
+    { key: 'ชื่อผู้รับผิดชอบคลังยา', value: v.leftName },
+    { key: 'ตำแหน่งผู้รับผิดชอบคลังยา', value: v.leftPos },
+    { key: 'ชื่อผู้บริหาร', value: v.rightName },
+    { key: 'ตำแหน่งผู้บริหาร', value: v.rightPos }
+  ];
+  veil(true, 'กำลังบันทึกค่าตั้งต้น');
+  call('saveSettings', pairs, APP.user.username).then(function () {
+    var c = APP.cfg;
+    c.keeperName = v.leftName; c.keeperPosition = v.leftPos;
+    c.directorName = v.rightName; c.directorPosition = v.rightPos;
+    veil(false);
+    toast('ตั้งเป็นค่าตั้งต้นของทุกเอกสารแล้ว', 'success');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/** แผงแก้ไขผู้ลงนาม (ไม่ออกตอนพิมพ์) */
+function signEditorHtml(key, leftRole, rightRole, renderFn) {
+  var v = signGet(key);
+  function f(field, label, val, ph) {
+    return '<div><label>' + esc(label) + '</label><input value="' + esc(val || '') +
+      '" placeholder="' + esc(ph || 'เว้นว่างได้') + '" onchange="signSet(\'' + key + '\',\'' + field +
+      '\',this.value,\'' + (renderFn || '') + '\')"></div>';
+  }
+  return '<div class="sign-edit">' +
+    '<div class="se-act"><span class="sec-sub mb-0"><i class="fas fa-pen-nib me-1 text-indigo"></i>' +
+    'ผู้ลงนามในเอกสารนี้ — แก้ได้ทุกช่อง เว้นว่างไว้จะพิมพ์เป็นเส้นประให้เซ็นมือ</span></div>' +
+    f('leftName', (leftRole || 'ผู้ลงนามซ้าย') + ' — ชื่อ', v.leftName) +
+    f('leftPos', 'ตำแหน่ง', v.leftPos) +
+    f('rightName', (rightRole || 'ผู้ลงนามขวา') + ' — ชื่อ', v.rightName) +
+    f('rightPos', 'ตำแหน่ง', v.rightPos) +
+    '<div class="se-act">' +
+    '<button class="btn btn-sm btn-soft" onclick="signReset(\'' + key + '\',\'' + (renderFn || '') + '\')">' +
+    '<i class="fas fa-rotate-left me-1"></i> คืนค่าตั้งต้น</button>' +
+    (APP.user && APP.user.role === 'Admin'
+      ? '<button class="btn btn-sm btn-teal" onclick="signSaveDefault(\'' + key + '\')">' +
+        '<i class="fas fa-floppy-disk me-1"></i> ตั้งเป็นค่าตั้งต้นทุกเอกสาร</button>' : '') +
+    '</div></div>';
+}
+
+/** บล็อกลงนามที่ใช้พิมพ์ — เว้นว่างได้ */
+function signPrintHtml(key, leftRole, rightRole) {
+  var v = signGet(key);
+  function box(role, name, position) {
+    return '<div>' +
+      '<div class="role">' + esc(role) + '</div>' +
+      '<div>ลงชื่อ <span class="sign-line"></span></div>' +
+      '<div>( ' + (txtOr(name) ? esc(name) : '&nbsp;.....................................................&nbsp;') + ' )</div>' +
+      '<div>' + (txtOr(position) ? esc(position) : '&nbsp;.....................................................&nbsp;') + '</div>' +
+      '<div>วันที่ ......... / ......... / .........</div>' +
+      '</div>';
+  }
+  return '<div class="sign-grid">' +
+    box(leftRole || 'ผู้จัดทำ / ผู้รับผิดชอบคลังยา', v.leftName, v.leftPos) +
+    box(rightRole || 'ผู้ตรวจสอบ / ผู้บริหาร', v.rightName, v.rightPos) +
+    '</div>';
+}
+function txtOr(v) { return String(v === null || v === undefined ? '' : v).trim(); }
+
+
+/* ===================== ฟอนต์เอกสารพิมพ์ — TH SarabunPSK =====================
+ * เอกสารที่พิมพ์เก็บเป็นทางการใช้ TH SarabunPSK ตามแบบหนังสือราชการ
+ *
+ * ลำดับการหาฟอนต์:
+ *   1. TH SarabunPSK ที่ติดตั้งในเครื่อง (เครื่องหน่วยงานราชการส่วนใหญ่มีอยู่แล้ว)
+ *   2. TH Sarabun New ที่ติดตั้งในเครื่อง (รุ่นใหม่ของตัวเดียวกัน สัดส่วนเท่ากัน)
+ *   3. ดาวน์โหลด TH Sarabun New ฉบับต้นฉบับจาก CDN — เครื่องที่ไม่มีฟอนต์ก็พิมพ์ออกมาหน้าตาเดียวกัน
+ *      ต้องเป็นไฟล์ต้นฉบับ (ตัวอักษรสูง 0.40 em) ห้ามใช้ไฟล์ "webfont" ที่ถูกขยายสัดส่วนแล้ว
+ *      ไม่งั้นเครื่องที่มีฟอนต์กับไม่มีฟอนต์จะพิมพ์ตัวโตไม่เท่ากัน
+ *
+ * ขนาด: TH SarabunPSK ตัวเล็กกว่าฟอนต์ทั่วไปมาก (ตัว ก สูง 0.40 em เทียบกับ Sarabun 0.59 em)
+ * เอกสารราชการจึงใช้ 16 pt เป็นเนื้อความ — ขนาดในระบบนี้ตั้งตามนั้น:
+ *   หัวเรื่อง 17–20 pt · ชื่อหน่วยงาน 16 pt · ตาราง 13–15 pt · หมายเหตุ ≥ 11 pt · ช่องลงชื่อ 15–16 pt
+ */
+var PRINT_FONT_CDN = 'https://cdn.jsdelivr.net/npm/pdfmake-thaifont-2@0.2.0/fonts/ThaiFonts/';
+var PRINT_FAMILY = '"PrintSarabun","TH SarabunPSK","TH Sarabun New",sans-serif';
+
+function printFontFace() {
+  return '@font-face{font-family:"PrintSarabun";font-weight:400;font-style:normal;' +
+    'src:local("TH SarabunPSK"),local("THSarabunPSK"),local("TH Sarabun New"),local("THSarabunNew"),' +
+    'url("' + PRINT_FONT_CDN + 'THSarabunNew.ttf") format("truetype")}' +
+    '@font-face{font-family:"PrintSarabun";font-weight:700;font-style:normal;' +
+    'src:local("TH SarabunPSK Bold"),local("THSarabunPSK-Bold"),local("TH Sarabun New Bold"),local("THSarabunNew-Bold"),' +
+    'url("' + PRINT_FONT_CDN + 'THSarabunNew%20Bold.ttf") format("truetype")}';
+}
+
+/**
+ * แปลง CSS ของเอกสารพิมพ์ให้เป็น TH SarabunPSK ทั้งชุดในขั้นเดียว
+ * CSS ของเอกสารแต่ละใบเขียนขนาดไว้สำหรับฟอนต์ทั่วไป (px) จึงแปลงตามกติกาเดียวกันทุกใบ:
+ *   - font-family ทุกจุด → TH SarabunPSK
+ *   - ขนาดตัวอักษร N px → N pt (โตขึ้น 1.33 เท่า ชดเชยที่ตัว PSK เล็กกว่า)  · rem คิดเป็น 16 px ต่อ 1 rem
+ *   - ระยะบรรทัดแบบไม่มีหน่วย × 0.75 (PSK มีช่องว่างบน-ล่างในตัวมาก ถ้าไม่ลดหน้าจะยาวขึ้นโดยเปล่าประโยชน์)
+ *     แต่ไม่ต่ำกว่า 1.15 ไม่งั้นสระบน-วรรณยุกต์จะชนบรรทัดบน
+ *   - ตัวอักษรเล็กสุดไม่ต่ำกว่า opt.min pt (ค่าเริ่มต้น 11) — ต่ำกว่านี้ PSK อ่านไม่ออกบนกระดาษ
+ * ไม่แตะขนาดใน SVG ที่กำหนดด้วยแอตทริบิวต์ และไม่แตะ font-family:inherit
+ */
+function pskCss(css, opt) {
+  var o = opt || {};
+  var k = o.scale || 1.333;          // px → pt
+  var minPt = o.min === undefined ? 11 : o.min;
+  var lhMul = o.lh || 0.75;
+  var lhMin = o.lhMin || 1.15;
+  function pt(n) { return Math.round(n * 2) / 2; }   // ปัดทีละครึ่ง pt ให้ตัวเลขอ่านง่าย
+  function body(decl, floor) {
+    return decl
+      .replace(/font-family\s*:\s*(?!inherit)[^;}]+/g, 'font-family:' + PRINT_FAMILY)
+      .replace(/font-size\s*:\s*([\d.]+)(px|rem|pt)/g, function (m, n, u) {
+        var v = Number(n);
+        var px = u === 'rem' ? v * 16 : (u === 'pt' ? v / 0.75 : v);
+        return 'font-size:' + Math.max(floor, pt(px * k * 0.75)) + 'pt';
+      })
+      .replace(/line-height\s*:\s*([\d.]+)(?=\s*(;|$|!))/g, function (m, n) {
+        return 'line-height:' + Math.max(lhMin, Math.round(Number(n) * lhMul * 100) / 100);
+      });
+  }
+  /* แปลงทีละกฎ — ข้อความในกราฟ SVG ไม่ใช้ขนาดขั้นต่ำ เพราะย่อ/ขยายตามขนาดภาพอยู่แล้ว */
+  return String(css).replace(/([^{}]*)\{([^{}]*)\}/g, function (m, sel, decl) {
+    if (/@font-face|@page/.test(sel)) return m;
+    return sel + '{' + body(decl, /svg/i.test(sel) ? 0 : minPt) + '}';
+  });
+}
+
+/** CSS ส่วนหัวของหน้าต่างพิมพ์ทุกใบ: ประกาศฟอนต์ + ตั้งฟอนต์ทั้งหน้า */
+function printBaseCss() {
+  /* ระยะบรรทัดตั้งต้น 1.2 — ค่า normal ของ PSK สูงถึง 1.3 เท่าของตัวอักษร ตารางจะสูงเกินจำเป็น
+     กฎของเอกสารแต่ละใบที่ตั้งระยะบรรทัดเองยังมีผลเหนือค่านี้ */
+  return printFontFace() + 'html,body{font-family:' + PRINT_FAMILY + ';line-height:1.2}' +
+    'td,th{line-height:1.15}';
+}
+
+/**
+ * สั่งพิมพ์เมื่อโหลดฟอนต์เสร็จ
+ * ถ้าสั่งพิมพ์ทันที เครื่องที่ต้องโหลดฟอนต์จาก CDN ครั้งแรกจะได้ฟอนต์สำรองแทน
+ * รอไม่เกิน 4 วินาที — เน็ตช้าหรือโหลดไม่ได้ก็ยังพิมพ์ได้ด้วยฟอนต์ที่มี
+ */
+function printWhenReady(w, extraDelay) {
+  var done = false;
+  function go() {
+    if (done) return;
+    done = true;
+    try { w.focus(); w.print(); } catch (e) { }
+  }
+  try {
+    var f = w.document.fonts;
+    Promise.all([
+      f.load('16px "PrintSarabun"'),
+      f.load('bold 16px "PrintSarabun"')
+    ]).then(function () { return f.ready; })
+      .then(function () { setTimeout(go, extraDelay || 150); }, function () { setTimeout(go, 150); });
+  } catch (e) {
+    setTimeout(go, 400);
+  }
+  setTimeout(go, 4000);
+}
+
+/** พิมพ์ในหน้า (ไม่เปิดหน้าต่างใหม่) — รอฟอนต์ก่อนเหมือนกัน */
+function printPage(after) {
+  var done = false;
+  /* window.print() รอจนผู้ใช้ปิดกล่องพิมพ์ จึงเรียก after ต่อท้ายได้เลย (เช่น ถอด class แนวนอนออก) */
+  function go() { if (done) return; done = true; window.print(); if (after) after(); }
+  try {
+    Promise.all([
+      document.fonts.load('16px "PrintSarabun"'),
+      document.fonts.load('bold 16px "PrintSarabun"')
+    ]).then(function () { setTimeout(go, 80); }, go);
+  } catch (e) { go(); }
+  setTimeout(go, 4000);
+}
+
+/* ===================== AI Insight — วิเคราะห์ในตัวระบบ ===================== */
+var INSIGHT = null;
+
+var LEVEL_META = {
+  'วิกฤต':      { cls: 'lv-crit', icon: 'fa-circle-exclamation', label: 'วิกฤต' },
+  'ต้องระวัง':  { cls: 'lv-warn', icon: 'fa-triangle-exclamation', label: 'ต้องระวัง' },
+  'ข้อสังเกต':  { cls: 'lv-info', icon: 'fa-circle-info', label: 'ข้อสังเกต' },
+  'ทำได้ดี':    { cls: 'lv-good', icon: 'fa-circle-check', label: 'ทำได้ดี' }
+};
+
+function runInsight() {
+  var host = document.getElementById('insight-body');
+  host.innerHTML = '<div class="insight-loading"><span class="spin-sm"></span> ' +
+    'กำลังอ่านทะเบียนยา ยอดคงเหลือ ประวัติการจ่าย และการบันทึกอุณหภูมิ...</div>';
+  call('getDashboardInsights', APP.user.username).then(function (d) {
+    INSIGHT = d;
+    renderInsight();
+    document.getElementById('insight-print').classList.remove('d-none');
+  }).catch(function (e) {
+    host.innerHTML = '<div class="danger-box"><i class="fas fa-circle-exclamation me-1"></i> ' +
+      esc(e.message) + '</div>';
+  });
+}
+
+function insightHeadline(d) {
+  var c = d.counts;
+  if (c.crit) return { cls: 'hl-crit', icon: 'fa-circle-exclamation',
+    text: 'พบเรื่องที่ต้องจัดการด่วน ' + c.crit + ' เรื่อง' };
+  if (c.warn) return { cls: 'hl-warn', icon: 'fa-triangle-exclamation',
+    text: 'ยังไม่มีเรื่องด่วน แต่มี ' + c.warn + ' เรื่องที่ควรจัดการในสัปดาห์นี้' };
+  return { cls: 'hl-good', icon: 'fa-circle-check', text: 'ภาพรวมคลังอยู่ในเกณฑ์ดี ไม่มีเรื่องเร่งด่วน' };
+}
+
+function renderInsight() {
+  var d = INSIGHT;
+  if (!d) return;
+  var hl = insightHeadline(d);
+
+  var html = '<div class="insight-hl ' + hl.cls + '">' +
+    '<i class="fas ' + hl.icon + '"></i><div><b>' + esc(hl.text) + '</b>' +
+    '<div class="hint">มูลค่าคลัง ' + baht(d.stockValue) + ' บาท · ' + nf(d.lotCount) + ' Lot · ' +
+    nf(d.itemCount) + ' รายการ · มีข้อมูลการใช้ ' + nf(d.dataMonths) + ' เดือน</div></div></div>';
+
+  html += '<div class="insight-list">' + (d.insights || []).map(function (it) {
+    var m = LEVEL_META[it.level] || LEVEL_META['ข้อสังเกต'];
+    return '<div class="insight-item ' + m.cls + '">' +
+      '<div class="ii-icon"><i class="fas ' + esc(it.icon || m.icon) + '"></i></div>' +
+      '<div class="ii-body">' +
+      '<div class="ii-top"><span class="pill ' + m.cls + '-pill">' + esc(m.label) + '</span>' +
+      '<b>' + esc(it.title) + '</b></div>' +
+      '<div class="ii-detail">' + esc(it.detail) + '</div>' +
+      (it.action ? '<div class="ii-action"><i class="fas fa-arrow-right"></i> ' + esc(it.action) + '</div>' : '') +
+      '</div></div>';
+  }).join('') + '</div>';
+
+  html += '<div class="insight-foot">วิเคราะห์เมื่อ ' + esc(d.generatedAt) +
+    ' · ประมวลผลในสเปรดชีตของหน่วยงานเอง ไม่ส่งข้อมูลออกภายนอก' +
+    '<br>ข้อค้นพบคำนวณจากตัวเลขที่บันทึกไว้จริง ใช้ประกอบการตัดสินใจ ไม่ใช่คำสั่งทางการ</div>';
+
+  document.getElementById('insight-body').innerHTML = html;
+}
+
+function printInsight() {
+  if (!INSIGHT) return;
+  var d = INSIGHT;
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">' +
+    '<title>สรุปวิเคราะห์คลังยา</title><style>' +
+    '@page{size:A4 portrait;margin:14mm 15mm}' + printBaseCss() + pskCss(
+    'body{font-family:"Sarabun","Tahoma",sans-serif;padding:0;line-height:1.65;color:#0f172a}' +
+    'h1{font-size:19px;margin:0 0 4px}h2{font-size:14px;margin:18px 0 6px}' +
+    '.meta{color:#64748b;font-size:12px;margin-bottom:16px}' +
+    '.it{border:1px solid #e2e8f0;border-left-width:5px;border-radius:9px;padding:11px 13px;margin-bottom:9px;page-break-inside:avoid}' +
+    '.crit{border-left-color:#e11d48}.warn{border-left-color:#f59e0b}.info{border-left-color:#0ea5e9}.good{border-left-color:#10b981}' +
+    '.lv{font-size:11px;font-weight:700;color:#64748b}.t{font-weight:700;margin:2px 0 4px}' +
+    '.d{font-size:13px}.a{font-size:13px;color:#1d4ed8;margin-top:5px}' +
+    '.sign{margin-top:40px;display:flex;justify-content:space-around;text-align:center;font-size:13px}') +
+    '</style></head><body>');
+  w.document.write('<h1>' + esc(d.orgName || '') + '</h1>' +
+    '<h1>สรุปวิเคราะห์สถานะคลังยาและเวชภัณฑ์</h1>' +
+    '<div class="meta">ประจำ ' + esc(d.monthLabel) + ' · จัดทำเมื่อ ' + esc(d.generatedAt) +
+    ' · มูลค่าคลัง ' + baht(d.stockValue) + ' บาท · ' + nf(d.lotCount) + ' Lot</div>');
+  var clsMap = { 'วิกฤต': 'crit', 'ต้องระวัง': 'warn', 'ข้อสังเกต': 'info', 'ทำได้ดี': 'good' };
+  (d.insights || []).forEach(function (it) {
+    w.document.write('<div class="it ' + (clsMap[it.level] || 'info') + '">' +
+      '<div class="lv">' + esc(it.level) + '</div>' +
+      '<div class="t">' + esc(it.title) + '</div>' +
+      '<div class="d">' + esc(it.detail) + '</div>' +
+      (it.action ? '<div class="a">แนวทาง: ' + esc(it.action) + '</div>' : '') + '</div>');
+  });
+  var sg = (typeof signGet === 'function') ? signGet('stockcard') : { leftName: '', leftPos: '', rightName: '', rightPos: '' };
+  function box(role, name, pos) {
+    return '<div><div>ลงชื่อ .....................................</div>' +
+      '<div>( ' + esc(name || '.............................') + ' )</div>' +
+      '<div>' + esc(pos || '.............................') + '</div>' +
+      '<div style="color:#64748b">' + esc(role) + '</div></div>';
+  }
+  w.document.write('<div class="sign">' + box('ผู้จัดทำ', sg.leftName, sg.leftPos) +
+    box('ผู้ตรวจสอบ', sg.rightName, sg.rightPos) + '</div>');
+  w.document.write('</body></html>');
+  w.document.close();
+  printWhenReady(w);
+}
+
+
+/* ===================== โหลดไลบรารีภายนอกแบบมีตัวสำรอง =====================
+ * สคริปต์จาก CDN อาจโหลดไม่สำเร็จได้หลายสาเหตุ — เน็ตหน่วยงานบล็อก CDN,
+ * โหลดช้าจนหมดเวลา, หรือ CDN นั้นล่ม ผลคือขึ้น "Chart is not defined"
+ * ตัวโหลดนี้จะไล่ลอง CDN ทีละเจ้าจนได้ และถ้าไม่ได้จริง ๆ จะบอกผู้ใช้ตรง ๆ
+ * แทนที่จะขึ้นข้อความ error ที่อ่านไม่รู้เรื่อง
+ */
+var LIBS = {
+  chart: {
+    test: function () { return typeof Chart !== 'undefined'; },
+    name: 'กราฟ (Chart.js)',
+    urls: [
+      'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.2/chart.umd.min.js',
+      'https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js',
+      'https://unpkg.com/chart.js@4.4.2/dist/chart.umd.min.js'
+    ]
+  },
+  html2canvas: {
+    test: function () { return typeof html2canvas !== 'undefined'; },
+    name: 'บันทึกภาพ (html2canvas)',
+    urls: [
+      'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
+      'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
+      'https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js'
+    ]
+  },
+  jspdf: {
+    test: function () { return !!(window.jspdf && window.jspdf.jsPDF); },
+    name: 'สร้าง PDF (jsPDF)',
+    urls: [
+      'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
+      'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
+      'https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js'
+    ]
+  }
+};
+
+var LIB_PROMISE = {};
+
+function needLib(key) {
+  var cfg = LIBS[key];
+  if (!cfg) return Promise.reject(new Error('ไม่รู้จักไลบรารี ' + key));
+  if (cfg.test()) return Promise.resolve(true);
+  if (LIB_PROMISE[key]) return LIB_PROMISE[key];
+
+  LIB_PROMISE[key] = new Promise(function (resolve, reject) {
+    var i = 0;
+    function tryNext() {
+      if (cfg.test()) { resolve(true); return; }
+      if (i >= cfg.urls.length) {
+        LIB_PROMISE[key] = null;
+        reject(new Error('โหลดไลบรารี' + cfg.name + 'ไม่สำเร็จ — ' +
+          'เครือข่ายของหน่วยงานอาจบล็อกเว็บภายนอก ลองเชื่อมเน็ตอื่นหรือแจ้งผู้ดูแลเครือข่าย ' +
+          'ส่วนอื่นของระบบยังใช้งานได้ตามปกติ'));
+        return;
+      }
+      var url = cfg.urls[i++];
+      var el = document.createElement('script');
+      el.src = url;
+      el.async = true;
+      el.onload = function () { cfg.test() ? resolve(true) : tryNext(); };
+      el.onerror = function () { el.remove(); tryNext(); };
+      document.head.appendChild(el);
+    }
+    tryNext();
+  });
+  return LIB_PROMISE[key];
+}
+
+/** กราฟอยู่ในกล่องความสูงคงที่ ข้อความจึงต้องวางนอกกล่อง ไม่งั้นจะถูกบัง */
+function chartAnchor(ctx) {
+  var box = ctx.parentNode;
+  return (box && box.classList && box.classList.contains('chart-box')) ? box : ctx;
+}
+
+function chartMsgBox(canvasId) {
+  var ctx = document.getElementById(canvasId);
+  if (!ctx) return null;
+  var id = canvasId + '-msg';
+  var msg = document.getElementById(id);
+  if (!msg) {
+    var anchor = chartAnchor(ctx);
+    msg = document.createElement('div');
+    msg.id = id;
+    anchor.parentNode.insertBefore(msg, anchor.nextSibling);
+  }
+  return msg;
+}
+
+/** แทนที่พื้นที่กราฟด้วยข้อความอธิบาย เมื่อโหลดไลบรารีไม่ได้ */
+function chartFallback(canvasId, message) {
+  var ctx = document.getElementById(canvasId);
+  if (!ctx) return;
+  chartAnchor(ctx).style.display = 'none';
+  var box = chartMsgBox(canvasId);
+  if (box) box.innerHTML = '<div class="note-box"><i class="fas fa-chart-simple me-1"></i> ' + esc(message) + '</div>';
+}
+
+/** เรียกฟังก์ชันวาดกราฟหลังจากไลบรารีพร้อมแล้วเท่านั้น */
+function withChart(canvasId, draw) {
+  return needLib('chart').then(function () {
+    var box = document.getElementById(canvasId + '-msg');
+    if (box) box.innerHTML = '';
+    var ctx = document.getElementById(canvasId);
+    if (ctx) chartAnchor(ctx).style.display = '';
+    draw();
+  }).catch(function (e) {
+    chartFallback(canvasId, e.message);
+  });
+}
+
+
+/* ===================== กราฟภาพรวมบนแดชบอร์ด =====================
+ * ชุดสีผ่านการตรวจการมองเห็นสีผิดปกติแล้ว และทุกกราฟใช้แกนเดียว
+ * ไม่มีกราฟไหนซ้อนสองแกน เพราะทำให้อ่านเปรียบเทียบผิด
+ */
+var DV = {
+  ink: '#334155', muted: '#64748b', grid: '#eef2f7', surface: '#ffffff',
+  blue: '#3b82f6', amber: '#f59e0b', teal: '#14b8a6',
+  violet: '#a855f7', sky: '#0ea5e9', rose: '#f43f5e',
+  /* ต้องตรงกับตัวแปร --in / --out ใน Css.html */
+  cIn: '#3b82f6', cOut: '#e11d48',
+  font: 'Noto Sans Thai'
+};
+
+/**
+ * ปลั๊กอินเขียนตัวเลขกำกับแท่ง/จุด
+ * จำเป็นเมื่อซีรีส์หนึ่งมีค่าน้อยกว่าอีกซีรีส์มาก จนแท่งเตี้ยจนอ่านแนวโน้มไม่ออก
+ * (ห้ามแก้ด้วยการเพิ่มแกนที่สอง เพราะทำให้เปรียบเทียบผิด)
+ */
+function valueLabels(opt) {
+  var o = opt || {};
+  return {
+    id: 'valueLabels' + (o.key || ''),
+    afterDatasetsDraw: function (chart) {
+      var ctx = chart.ctx;
+      ctx.save();
+      ctx.font = '700 10.5px ' + DV.font + ', sans-serif';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = DV.surface;
+      ctx.lineJoin = 'round';
+      ctx.fillStyle = o.color || DV.muted;
+      chart.data.datasets.forEach(function (ds, di) {
+        if (o.only !== undefined && o.only !== di) return;
+        var meta = chart.getDatasetMeta(di);
+        if (meta.hidden) return;
+        meta.data.forEach(function (el, i) {
+          var raw = ds.data[i];
+          if (raw === null || raw === undefined) return;
+          var text = o.format ? o.format(raw, i) : nf(raw);
+          if (text === '') return;
+          if (o.horizontal) {
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.strokeText(text, el.x + 8, el.y);
+            ctx.fillText(text, el.x + 8, el.y);
+          } else {
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+            ctx.strokeText(text, el.x, el.y - 9);
+            ctx.fillText(text, el.x, el.y - 9);
+          }
+        });
+      });
+      ctx.restore();
+    }
+  };
+}
+
+function dvFont(size, weight) {
+  return { family: DV.font, size: size || 11, weight: weight || 500 };
+}
+
+/** ตั้งค่าพื้นฐานที่ใช้ร่วมกันทุกกราฟ — เส้นตารางจาง ตัวอักษรไม่แย่งสายตากับข้อมูล */
+function dvBase(extra) {
+  var o = {
+    responsive: true, maintainAspectRatio: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: {
+      legend: {
+        position: 'bottom',
+        labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, pointStyle: 'rectRounded',
+          padding: 14, color: DV.ink, font: dvFont(11, 600) }
+      },
+      tooltip: {
+        backgroundColor: '#0f172a', padding: 11, cornerRadius: 9, displayColors: true,
+        boxWidth: 9, boxHeight: 9, usePointStyle: true,
+        titleFont: dvFont(12, 700), bodyFont: dvFont(12)
+      }
+    },
+    scales: {
+      x: { grid: { display: false }, border: { color: DV.grid },
+        ticks: { color: DV.muted, font: dvFont(10.5) } },
+      y: { grid: { color: DV.grid, drawTicks: false }, border: { display: false },
+        ticks: { color: DV.muted, font: dvFont(10.5), padding: 6 } }
+    }
+  };
+  return Object.assign(o, extra || {});
+}
+
+/** ย่อจำนวนเงินให้สั้นแต่ยังแยกค่าที่ต่างกันได้ */
+function bahtTick(v) {
+  var n = Number(v) || 0;
+  var a = Math.abs(n);
+  if (a >= 1000000) return (n / 1000000).toFixed(a >= 10000000 ? 0 : 1) + ' ล.';
+  if (a >= 10000) return Math.round(n / 1000) + ' พัน';
+  if (a >= 1000) return (n / 1000).toFixed(1) + ' พัน';
+  return nf(n);
+}
+
+var DASH = null;
+
+function drawDashboardCharts(d) {
+  DASH = d;
+  drawFlowChart(d.monthlySeries || []);
+  drawExpiryChart(d.expiryBuckets || []);
+  fillTopCatOptions(d);
+  drawTopByCat();
+  drawDashTempChart(d.temperatureWeek || null);
+}
+
+/* ---------- 5 อันดับมูลค่าสูงสุด เลือกดูรายหมวดได้ ---------- */
+function fillTopCatOptions(d) {
+  var sel = document.getElementById('dash-top-cat');
+  if (!sel) return;
+  var cats = Object.keys(d.topByCategory || {});
+  /* เรียงตามลำดับหมวดของระบบ ไม่ใช่ตามตัวอักษร จะได้ตรงกับที่อื่น */
+  var order = APP.cfg.categories || [];
+  cats.sort(function (a, b) {
+    var ia = order.indexOf(a), ib = order.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  var cur = sel.value || 'ALL';
+  sel.innerHTML = '<option value="ALL">ภาพรวมทุกหมวด</option>' +
+    cats.map(function (c) {
+      var sum = (d.topByCategory[c] || []).reduce(function (a, x) { return a + x.value; }, 0);
+      return '<option value="' + esc(c) + '">' + esc(c) + ' · ' + bahtTick(sum) + '</option>';
+    }).join('');
+  sel.value = cur;
+  if (sel.selectedIndex < 0) sel.value = 'ALL';
+}
+
+function drawTopByCat() {
+  if (!DASH) return;
+  var sel = document.getElementById('dash-top-cat');
+  var cat = sel ? sel.value : 'ALL';
+  var rows = cat === 'ALL' ? (DASH.topItems || []) : ((DASH.topByCategory || {})[cat] || []);
+  drawTopItemsChart(rows.slice(0, 5));
+}
+
+/* ---------- อุณหภูมิ 7 วันย้อนหลัง ---------- */
+function drawDashTempChart(week) {
+  withChart('dash-temp-chart', function () {
+    if (!week || !week.points || !week.points.length) {
+      dvEmpty('dash-temp-chart', 'ยังไม่มีจุดวัดอุณหภูมิ', 'fa-temperature-half');
+      return;
+    }
+    var any = week.points.some(function (p) {
+      return p.values.some(function (v) { return v !== null; });
+    });
+    if (!any) {
+      dvEmpty('dash-temp-chart', 'ยังไม่มีการบันทึกใน 7 วันที่ผ่านมา', 'fa-temperature-half');
+      return;
+    }
+    dvEmpty('dash-temp-chart', '');
+    var ctx = document.getElementById('dash-temp-chart');
+    if (APP.charts.dashTemp) APP.charts.dashTemp.destroy();
+
+    var palette = [DV.teal, DV.violet, DV.blue, DV.amber, DV.rose, DV.sky];
+    var ds = [];
+
+    /* แถบช่วงที่ยอมรับได้ของจุดแรก ใช้เป็นฉากหลังให้ดูง่าย
+     * ถ้าวาดทุกจุดจะทับกันจนมองไม่ออก */
+    var p0 = week.points[0];
+    if (p0 && isFinite(p0.min) && isFinite(p0.max)) {
+      ds.push({
+        label: 'ขอบล่าง', data: week.labels.map(function () { return p0.min; }),
+        borderWidth: 0, pointRadius: 0, fill: false
+      });
+      ds.push({
+        label: 'ขอบบน', data: week.labels.map(function () { return p0.max; }),
+        borderWidth: 0, pointRadius: 0, fill: '-1',
+        backgroundColor: 'rgba(13,148,136,.10)'
+      });
+    }
+
+    week.points.forEach(function (p, i) {
+      ds.push({
+        label: p.name,
+        data: p.values,
+        borderColor: palette[i % palette.length],
+        backgroundColor: palette[i % palette.length],
+        borderWidth: 2, tension: .3,
+        pointRadius: 3, pointHoverRadius: 6,
+        pointBackgroundColor: palette[i % palette.length],
+        pointBorderColor: DV.surface, pointBorderWidth: 1.5,
+        spanGaps: false, fill: false
+      });
+    });
+
+    APP.charts.dashTemp = new Chart(ctx, {
+      type: 'line',
+      data: { labels: week.labels, datasets: ds },
+      options: dvBase({
+        plugins: {
+          legend: {
+            labels: {
+              boxWidth: 10, usePointStyle: true, pointStyle: 'line',
+              font: { family: 'Noto Sans Thai', size: 10 },
+              filter: function (it) { return it.text.indexOf('ขอบ') !== 0; }
+            }
+          },
+          tooltip: { filter: function (it) { return it.dataset.label.indexOf('ขอบ') !== 0; } }
+        },
+        scales: {
+          y: { ticks: { font: { family: 'Noto Sans Thai', size: 10 } } },
+          x: { ticks: { font: { family: 'Noto Sans Thai', size: 10 } } }
+        }
+      })
+    });
+  });
+}
+
+/* ---------- แถบ "ลงข้อมูลถึงไหนแล้ว" บนหัวแดชบอร์ด ----------
+ * รวมแถบสถานะเดิม (รับ/จ่ายล่าสุด · สำรองข้อมูล) ไว้ที่เดียว เดิมแสดงซ้ำสองที่ */
+function renderActivityBar(a, st) {
+  var host = document.getElementById('dash-activity');
+  if (!host) return;
+  var defs = [
+    ['inMove', 'รับเข้าล่าสุด', 'fa-arrow-down', 'act-in'],
+    ['outMove', 'เบิกจ่ายล่าสุด', 'fa-arrow-up', 'act-out'],
+    ['count', 'ตรวจนับล่าสุด', 'fa-clipboard-check', 'act-count']
+  ];
+  if (APP.cfg && APP.cfg.store && APP.cfg.store.temperature) {
+    defs.push(['temperature', 'อุณหภูมิล่าสุด', 'fa-temperature-half', 'act-temp']);
+  }
+  /* สำรองข้อมูล — ตั้งให้สำรองอัตโนมัติทุกคืน ถ้าไม่มีเลยถือว่าต้องรีบดู */
+  var bk = (st || {}).backup;
+  var bkTile = '<div class="act-item ' + (bk ? 'act-ok' : 'act-bad') + '">' +
+    '<span class="act-ic"><i class="fas fa-cloud-arrow-up"></i></span>' +
+    '<div class="act-body"><div class="act-lab">สำรองข้อมูลล่าสุด</div>' +
+    '<div class="act-when">' + (bk ? esc(String(bk.at).split(' ')[0]) : 'ยังไม่เคยสำรอง') + '</div>' +
+    '<div class="act-sub">' + (bk ? esc((String(bk.at).split(' ')[1] || '') + (bk.label ? ' · ' + bk.label : '')) : 'ไปที่ ตั้งค่าระบบ → สำรองข้อมูล') + '</div></div>' +
+    '</div>';
+  host.innerHTML = '<div class="act-bar">' + defs.map(function (dd) {
+    var x = a[dd[0]];
+    /* ทิ้งช่วงนานคือสัญญาณว่าลืมลงข้อมูล ไม่ใช่ว่าไม่มีงาน จึงเน้นสีให้เห็น */
+    var tone = !x ? 'act-none' : (x.days <= 3 ? 'act-ok' : (x.days <= 14 ? 'act-warn' : 'act-bad'));
+    var when = !x ? 'ยังไม่เคยบันทึก'
+      : (x.days === 0 ? 'วันนี้' : (x.days === 1 ? 'เมื่อวาน' : x.days + ' วันก่อน'));
+    return '<div class="act-item ' + tone + '">' +
+      '<span class="act-ic"><i class="fas ' + dd[2] + '"></i></span>' +
+      '<div class="act-body"><div class="act-lab">' + dd[1] + '</div>' +
+      '<div class="act-when">' + esc(when) + '</div>' +
+      '<div class="act-sub">' + (x ? esc(x.date) + (x.by ? ' · ' + esc(x.by) : '') : '—') + '</div></div>' +
+      '</div>';
+  }).join('') + bkTile + '</div>';
+}
+
+/** จากแดชบอร์ด กดรายการที่ใกล้หมดอายุ → เปิด Stock Card ของรายการนั้น */
+function openStockCardFor(itemId) {
+  var el = document.getElementById('sc-item');
+  if (el) el.value = itemId || '';
+  goPage('stockcard');
+}
+
+function dvEmpty(canvasId, message, icon) {
+  var ctx = document.getElementById(canvasId);
+  if (!ctx) return true;
+  var msg = chartMsgBox(canvasId);
+  if (message) {
+    if (APP.charts[canvasId]) { APP.charts[canvasId].destroy(); APP.charts[canvasId] = null; }
+    chartAnchor(ctx).style.display = 'none';
+    if (msg) msg.innerHTML = emptyBox(message, icon || 'fa-chart-simple');
+    return true;
+  }
+  chartAnchor(ctx).style.display = '';
+  if (msg) msg.innerHTML = '';
+  return false;
+}
+
+/* ---- มูลค่ารับเข้า / จ่ายใช้ / สูญเสีย รายเดือน ---- */
+function drawFlowChart(series) {
+  withChart('dash-flow-chart', function () {
+    if (!series.length) {
+      dvEmpty('dash-flow-chart', 'ยังไม่มีการเคลื่อนไหวให้สรุป — บันทึกรับเข้าหรือเบิกจ่ายก่อน', 'fa-chart-column');
+      return;
+    }
+    dvEmpty('dash-flow-chart', '');
+    var ctx = document.getElementById('dash-flow-chart');
+    if (APP.charts.flow) APP.charts.flow.destroy();
+
+    APP.charts.flow = new Chart(ctx, {
+      plugins: [valueLabels({
+        key: 'Loss', only: 2, color: DV.amber,
+        format: function (v) { return Number(v) > 0 ? bahtTick(v) : ''; }
+      })],
+      data: {
+        labels: series.map(function (s) { return s.label; }),
+        datasets: [
+          /* ทั้งสามเป็นเส้น เพราะสิ่งที่อยากเห็นคือ "ทิศทาง" ของแต่ละตัวตามเวลา
+           * แท่งเหมาะกับการเทียบขนาดในเดือนเดียว แต่ตรงนี้ดูแนวโน้มข้ามเดือน */
+          { type: 'line', label: 'รับเข้า', data: series.map(function (s) { return s.inValue; }),
+            borderColor: DV.blue, backgroundColor: DV.blue, borderWidth: 2.4,
+            pointRadius: 4, pointHoverRadius: 7, pointBackgroundColor: DV.blue,
+            pointBorderColor: DV.surface, pointBorderWidth: 2, tension: .3, fill: false },
+          /* จ่ายใช้เป็นสีแดงให้ตรงกับที่กรอกในเอกสาร ส่วนสูญเสียย้ายไปสีเหลืองอำพัน
+             และทำเป็นเส้นประ เพื่อให้แยกจาก "จ่ายใช้" ได้แม้พิมพ์ขาวดำหรือตาแยกสีแดงยาก */
+          { type: 'line', label: 'จ่ายใช้', data: series.map(function (s) { return s.useValue; }),
+            borderColor: DV.cOut, backgroundColor: DV.cOut, borderWidth: 2.4,
+            pointRadius: 4, pointHoverRadius: 7, pointBackgroundColor: DV.cOut,
+            pointBorderColor: DV.surface, pointBorderWidth: 2, tension: .3, fill: false },
+          { type: 'line', label: 'สูญเสีย', data: series.map(function (s) { return s.lossTotal; }),
+            borderColor: DV.amber, backgroundColor: DV.amber, borderWidth: 2, borderDash: [6, 4],
+            pointRadius: 4, pointHoverRadius: 6, pointBackgroundColor: DV.amber,
+            pointBorderColor: DV.surface, pointBorderWidth: 2, tension: .3, fill: false }
+        ]
+      },
+      options: dvBase({
+        scales: {
+          x: { grid: { display: false }, border: { color: DV.grid },
+            ticks: { color: DV.muted, font: dvFont(10.5) } },
+          y: { beginAtZero: true, grace: '8%', grid: { color: DV.grid, drawTicks: false },
+            border: { display: false },
+            ticks: { color: DV.muted, font: dvFont(10.5), padding: 6, callback: bahtTick } }
+        },
+        plugins: {
+          legend: { position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true,
+            pointStyle: 'rectRounded', padding: 14, color: DV.ink, font: dvFont(11, 600) } },
+          tooltip: {
+            backgroundColor: '#0f172a', padding: 11, cornerRadius: 9, boxWidth: 9, boxHeight: 9,
+            usePointStyle: true, titleFont: dvFont(12, 700), bodyFont: dvFont(12),
+            callbacks: { label: function (c) { return c.dataset.label + ': ' + baht(c.parsed.y) + ' บาท'; } }
+          }
+        }
+      })
+    });
+  });
+}
+
+/* ---- จำนวน Lot แยกตามอายุคงเหลือ ---- */
+function drawExpiryChart(buckets) {
+  withChart('dash-exp-chart', function () {
+    var total = buckets.reduce(function (s, b) { return s + b.count; }, 0);
+    if (!total) {
+      dvEmpty('dash-exp-chart', 'ยังไม่มี Lot ในคลัง', 'fa-hourglass-half');
+      return;
+    }
+    dvEmpty('dash-exp-chart', '');
+    var ctx = document.getElementById('dash-exp-chart');
+    if (APP.charts.exp) APP.charts.exp.destroy();
+
+    /* สีสถานะ ไม่ใช่สีประเภท — แดงคือหมดอายุ ไล่ไปเขียวคือปลอดภัย */
+    var colors = ['#e11d48', '#f59e0b', '#0ea5e9', '#10b981'];
+
+    APP.charts.exp = new Chart(ctx, {
+      type: 'bar',
+      plugins: [valueLabels({
+        key: 'Exp', horizontal: true, color: DV.ink,
+        format: function (v) { return Number(v) > 0 ? nf(v) + ' Lot' : ''; }
+      })],
+      data: {
+        labels: buckets.map(function (b) { return b.label; }),
+        datasets: [{
+          label: 'จำนวน Lot',
+          data: buckets.map(function (b) { return b.count; }),
+          backgroundColor: colors,
+          borderRadius: 4, borderSkipped: 'start',
+          maxBarThickness: 24, borderWidth: 2, borderColor: DV.surface
+        }]
+      },
+      options: dvBase({
+        indexAxis: 'y',
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#0f172a', padding: 11, cornerRadius: 9,
+            titleFont: dvFont(12, 700), bodyFont: dvFont(12),
+            callbacks: {
+              label: function (c) {
+                var b = buckets[c.dataIndex];
+                return [nf(b.count) + ' Lot', 'มูลค่า ' + baht(b.value) + ' บาท'];
+              }
+            }
+          }
+        },
+        scales: {
+          x: { beginAtZero: true, grace: '26%', grid: { color: DV.grid, drawTicks: false },
+            border: { display: false },
+            ticks: { color: DV.muted, font: dvFont(10.5), precision: 0 } },
+          y: { grid: { display: false }, border: { color: DV.grid },
+            ticks: { color: DV.ink, font: dvFont(11, 600) } }
+        }
+      })
+    });
+  });
+}
+
+/* ---- รายการมูลค่าสูงสุด ---- */
+function drawTopItemsChart(items) {
+  withChart('dash-top-chart', function () {
+    if (!items.length) {
+      dvEmpty('dash-top-chart', 'ยังไม่มีมูลค่าคงคลัง — กรอกราคาทุนตอนรับเข้าก่อน', 'fa-ranking-star');
+      return;
+    }
+    dvEmpty('dash-top-chart', '');
+    var ctx = document.getElementById('dash-top-chart');
+    if (APP.charts.top) APP.charts.top.destroy();
+
+    /* ซีรีส์เดียว จึงใช้สีเดียวไล่เข้ม-อ่อนตามอันดับ ไม่ต้องมีคำอธิบายสี */
+    var shades = ['#1d4ed8', '#2563eb', '#3b82f6', '#60a5fa',
+                  '#7dabfb', '#93c5fd', '#b3d5fe', '#cfe3ff'];
+
+    APP.charts.top = new Chart(ctx, {
+      type: 'bar',
+      plugins: [valueLabels({
+        key: 'Top', horizontal: true, color: DV.ink,
+        format: function (v) { return bahtTick(v); }
+      })],
+      data: {
+        labels: items.map(function (i) {
+          return i.name.length > 26 ? i.name.substring(0, 25) + '…' : i.name;
+        }),
+        datasets: [{
+          label: 'มูลค่าคงคลัง',
+          data: items.map(function (i) { return i.value; }),
+          backgroundColor: items.map(function (x, k) { return shades[k] || shades[shades.length - 1]; }),
+          borderRadius: 4, borderSkipped: 'start',
+          maxBarThickness: 18, borderWidth: 2, borderColor: DV.surface
+        }]
+      },
+      options: dvBase({
+        indexAxis: 'y',
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#0f172a', padding: 11, cornerRadius: 9,
+            titleFont: dvFont(12, 700), bodyFont: dvFont(12),
+            callbacks: {
+              title: function (c) { return items[c[0].dataIndex].name; },
+              label: function (c) {
+                var i = items[c.dataIndex];
+                return [baht(i.value) + ' บาท', 'คงเหลือ ' + nf(i.remain, 2) + ' ' + i.baseUnit, i.category];
+              }
+            }
+          }
+        },
+        scales: {
+          x: { beginAtZero: true, grace: '24%', grid: { color: DV.grid, drawTicks: false },
+            border: { display: false },
+            ticks: { color: DV.muted, font: dvFont(10.5), callback: bahtTick } },
+          y: { grid: { display: false }, border: { color: DV.grid },
+            ticks: { color: DV.ink, font: dvFont(10.5, 600) } }
+        }
+      })
+    });
+  });
+}
+
+/* ===================== บันทึกแดชบอร์ดเป็นรูปภาพ / PDF ===================== */
+function exportDashboard(kind) {
+  var page = document.getElementById('pg-dashboard');
+  if (!page) return;
+
+  veil(true, kind === 'pdf' ? 'กำลังสร้าง PDF' : 'กำลังสร้างรูปภาพ', 'กำลังเตรียมหน้าแดชบอร์ด');
+
+  var libs = kind === 'pdf' ? ['html2canvas', 'jspdf'] : ['html2canvas'];
+  Promise.all(libs.map(needLib)).then(function () {
+    var stamp = document.createElement('div');
+    stamp.className = 'cap-stamp';
+    stamp.textContent = ((APP.cfg && APP.cfg.orgName) || '') + ' · แดชบอร์ดคลังยาและวัคซีน · ' +
+      'ณ วันที่ ' + new Date().toLocaleString('th-TH');
+    page.insertBefore(stamp, page.firstChild);
+    page.classList.add('capturing');
+
+    return html2canvas(page, {
+      backgroundColor: '#f8fafc',
+      scale: Math.min(2, window.devicePixelRatio || 1) * 1.5,
+      useCORS: true, logging: false,
+      windowWidth: Math.max(page.scrollWidth, 1180)
+    }).then(function (canvas) {
+      page.classList.remove('capturing');
+      stamp.remove();
+      var name = 'แดชบอร์ดคลังยา_' + todayISO();
+      if (kind === 'png') {
+        downloadDataUrl(canvas.toDataURL('image/png'), name + '.png');
+      } else {
+        buildPdfFromCanvas(canvas, name + '.pdf');
+      }
+      veil(false);
+      toast(kind === 'pdf' ? 'บันทึก PDF เรียบร้อย' : 'บันทึกรูปภาพเรียบร้อย', 'success');
+    });
+  }).catch(function (e) {
+    page.classList.remove('capturing');
+    var st = page.querySelector('.cap-stamp');
+    if (st) st.remove();
+    veil(false);
+    alertError(e);
+  });
+}
+
+/** ตัดภาพยาว ๆ ให้พอดีหน้ากระดาษ A4 แนวนอน ไม่ให้เนื้อหาหาย */
+function buildPdfFromCanvas(canvas, fileName) {
+  var jsPDF = window.jspdf.jsPDF;
+  var pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  var pw = pdf.internal.pageSize.getWidth();
+  var ph = pdf.internal.pageSize.getHeight();
+  var margin = 8;
+  var usableW = pw - margin * 2;
+  var usableH = ph - margin * 2;
+
+  var pxPerMm = canvas.width / usableW;
+  var sliceH = Math.floor(usableH * pxPerMm);
+  var y = 0, page = 0;
+
+  while (y < canvas.height) {
+    var h = Math.min(sliceH, canvas.height - y);
+    var part = document.createElement('canvas');
+    part.width = canvas.width;
+    part.height = h;
+    part.getContext('2d').drawImage(canvas, 0, y, canvas.width, h, 0, 0, canvas.width, h);
+    if (page > 0) pdf.addPage();
+    pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG',
+      margin, margin, usableW, h / pxPerMm);
+    y += h;
+    page++;
+  }
+  pdf.save(fileName);
+}
+
+function downloadDataUrl(url, fileName) {
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+
+/* ===================== ตัวช่วยตั้งระบบครั้งแรก ===================== */
+var OB = null;
+
+var OB_DONE_KEY = 'kakoa_onboard_done_v1';
+function openOnboard(force) {
+  /* R8.63 ตอนเข้าระบบ: ตั้งระบบครบแล้วไม่ต้องถามเซิร์ฟเวอร์ซ้ำ · ตรวจเบื้องหลังไม่บังหน้าจอ */
+  if (!force) { try { if (localStorage.getItem(OB_DONE_KEY)) return; } catch (e) { } }
+  if (force) veil(true, 'กำลังตรวจสถานะระบบ');
+  call('getOnboardState', APP.user.username).then(function (d) {
+    OB = d;
+    veil(false);
+    if (d.done) { try { localStorage.setItem(OB_DONE_KEY, '1'); } catch (e) { } }
+    if (d.done && !force) return;
+    renderOnboard();
+  }).catch(function (e) {
+    veil(false);
+    if (!force) return;   // ยังไม่ได้ติดตั้ง Onboard.gs ก็ไม่ต้องกวนตอนเข้าระบบ
+    Swal.fire({
+      icon: 'info', title: 'ยังไม่ได้ติดตั้งตัวช่วย',
+      html: 'ตัวช่วยตั้งระบบอยู่ในไฟล์ <b>Onboard.gs</b> ซึ่งยังไม่ได้เพิ่มใน Apps Script<br>' +
+        '<span class="hint">ระบบที่ใช้งานอยู่ไม่กระทบ — เพิ่มไฟล์นี้เมื่อต้องการส่งต่อให้หน่วยงานอื่นก็ได้</span>',
+      confirmButtonColor: '#3b82f6'
+    });
+  });
+}
+
+function renderOnboard() {
+  var d = OB;
+  var done = d.checklist.filter(function (c) { return c.done; }).length;
+  var must = d.checklist.filter(function (c) { return !c.optional; });
+  var mustDone = must.filter(function (c) { return c.done; }).length;
+
+  var body = (d.inUse
+    ? '<div class="info-box mb-3"><i class="fas fa-circle-check me-1"></i> ' +
+      '<b>ระบบนี้ใช้งานอยู่แล้ว</b> — ตัวช่วยนี้จะไม่เด้งขึ้นมาเอง และไม่แตะข้อมูลเดิมเลย ' +
+      'เปิดไว้เพื่อแก้ข้อมูลหน่วยงานหรือดูรายการที่ยังทำไม่ครบเท่านั้น ' +
+      'จะปิดทิ้งไปเลยก็ได้</div>'
+    : '') +
+    '<div class="ob-hl"><i class="fas fa-rocket"></i><div>' +
+    '<b>ตั้งระบบให้เป็นของหน่วยงานคุณ</b>' +
+    '<div class="hint">ทำตามทีละขั้น ข้ามไปทำทีหลังได้ทุกขั้น — ' +
+    'ทำครบแล้ว <b>' + nf(mustDone) + ' จาก ' + nf(must.length) + '</b> ขั้นที่จำเป็น</div></div></div>' +
+
+    '<div class="ob-steps">' +
+    '<div class="ob-step"><div class="ob-n">1</div><div class="ob-c">' +
+    '<div class="ob-t">ข้อมูลหน่วยบริการ</div>' +
+    '<div class="row g-2 mt-1">' +
+    '<div class="col-md-8"><label class="form-label req" for="ob-org">ชื่อหน่วยบริการ</label>' +
+    '<input class="form-control" id="ob-org" value="' + esc(d.orgName || '') + '" placeholder="โรงพยาบาลส่งเสริมสุขภาพตำบล..."></div>' +
+    '<div class="col-md-4"><label class="form-label" for="ob-short">ชื่อย่อ</label>' +
+    '<input class="form-control" id="ob-short" value="' + esc(d.orgShort || '') + '" placeholder="รพ.สต...."></div>' +
+    '<div class="col-md-8"><label class="form-label" for="ob-parent">สังกัด</label>' +
+    '<input class="form-control" id="ob-parent" value="' + esc(d.orgParent || '') + '" placeholder="สำนักงานสาธารณสุขอำเภอ... จังหวัด..."></div>' +
+    '<div class="col-md-4"><label class="form-label" for="ob-year">ปีงบประมาณ</label>' +
+    '<input class="form-control" id="ob-year" value="' + esc(d.fiscalYear || '') + '"></div>' +
+    '<div class="col-md-6"><label class="form-label" for="ob-supplier">เบิกยาจากหน่วยงานใด</label>' +
+    '<input class="form-control" id="ob-supplier" value="' + esc(d.supplier || '') + '" placeholder="โรงพยาบาล..."></div>' +
+    '<div class="col-md-3"><label class="form-label" for="ob-round">เบิกทุกกี่เดือน</label>' +
+    '<input type="number" min="1" max="12" class="form-control" id="ob-round" value="2"></div>' +
+    '<div class="col-md-3"><label class="form-label" for="ob-alert">เตือนหมดอายุ (วัน)</label>' +
+    '<input type="number" min="7" max="365" class="form-control" id="ob-alert" value="90"></div>' +
+    '<div class="col-md-6"><label class="form-label" for="ob-keeper">ผู้รับผิดชอบคลังยา</label>' +
+    '<input class="form-control" id="ob-keeper" placeholder="เว้นว่างได้"></div>' +
+    '<div class="col-md-6"><label class="form-label" for="ob-keeperpos">ตำแหน่ง</label>' +
+    '<input class="form-control" id="ob-keeperpos" placeholder="เช่น เจ้าพนักงานเภสัชกรรม"></div>' +
+    '<div class="col-md-6"><label class="form-label" for="ob-dir">ผู้อำนวยการ</label>' +
+    '<input class="form-control" id="ob-dir" placeholder="เว้นว่างได้"></div>' +
+    '<div class="col-md-6"><label class="form-label" for="ob-dirpos">ตำแหน่ง</label>' +
+    '<input class="form-control" id="ob-dirpos" value="ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล"></div>' +
+    '</div>' +
+    '<button class="btn btn-sm btn-teal mt-2" onclick="obSaveOrg()"><i class="fas fa-floppy-disk me-1"></i> บันทึกข้อมูลหน่วยงาน</button>' +
+    '</div></div>' +
+
+    '<div class="ob-step"><div class="ob-n">2</div><div class="ob-c">' +
+    '<div class="ob-t">บัญชีผู้ดูแลระบบ' +
+    (d.stillDefaultAdmin ? ' <span class="pill p-bad">ยังใช้รหัสตั้งต้น</span>' : ' <span class="pill p-ok">ตั้งแล้ว</span>') + '</div>' +
+    '<div class="hint">' + (d.stillDefaultAdmin ? 'ยังใช้รหัสผ่านตั้งต้น ต้องเปลี่ยนก่อนใช้จริง'
+      : 'สร้างบัญชีไว้แล้ว ข้ามขั้นนี้ได้ กรอกเฉพาะเมื่อต้องการเปลี่ยนชื่อหรือรหัสผ่าน') + '</div>' +
+    '<div class="row g-2 mt-1">' +
+    '<div class="col-md-4"><label class="form-label" for="ob-user">ชื่อผู้ใช้</label>' +
+    '<input class="form-control" id="ob-user" value="' + esc(APP.user.username) + '"></div>' +
+    '<div class="col-md-4"><label class="form-label req" for="ob-name">ชื่อ-สกุล</label>' +
+    '<input class="form-control" id="ob-name" value="' + esc(APP.user.name) + '"></div>' +
+    '<div class="col-md-4"><label class="form-label" for="ob-pos">ตำแหน่ง</label>' +
+    '<input class="form-control" id="ob-pos" value="' + esc(APP.user.position || '') + '"></div>' +
+    '<div class="col-md-6"><label class="form-label req" for="ob-pass">รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)</label>' +
+    '<input type="password" class="form-control" id="ob-pass" autocomplete="new-password"></div>' +
+    '<div class="col-md-6"><label class="form-label req" for="ob-pass2">ยืนยันรหัสผ่านใหม่</label>' +
+    '<input type="password" class="form-control" id="ob-pass2" autocomplete="new-password"></div>' +
+    '</div>' +
+    '<button class="btn btn-sm btn-teal mt-2" onclick="obSaveAdmin()"><i class="fas fa-user-shield me-1"></i> ตั้งบัญชีผู้ดูแล</button>' +
+    '</div></div>' +
+
+    '<div class="ob-step"><div class="ob-n">3</div><div class="ob-c">' +
+    '<div class="ob-t">ทะเบียนยาและเวชภัณฑ์ ' +
+    (d.itemCount ? '<span class="pill p-ok">' + nf(d.itemCount) + ' รายการ</span>'
+                 : '<span class="pill p-warn">ยังว่าง</span>') + '</div>' +
+    '<div class="hint mb-2">เลือกทางไหนก็ได้ ผสมกันก็ได้ — ทำเพิ่มทีหลังได้ตลอด</div>' +
+    '<div class="ob-ways">' +
+    '<div class="ob-way"><div class="ow-h"><i class="fas fa-file-import"></i> นำเข้าไฟล์ใบเบิกส่วนกลาง</div>' +
+    '<div class="ow-d">เร็วที่สุด ได้ทั้งชื่อยา ขนาดบรรจุ และหมวดหมู่ครบในครั้งเดียว ' +
+    'ถ้าไฟล์กรอกราคาไว้แล้วจะได้ราคามาด้วย</div>' +
+    '<button class="btn btn-sm btn-soft" onclick="closeModal();goPage(\'items\');setTimeout(openImportCentral,400)">' +
+    'เปิดหน้านำเข้า</button></div>' +
+    '<div class="ob-way"><div class="ow-h"><i class="fas fa-file-excel"></i> กรอกในแบบฟอร์ม Excel</div>' +
+    '<div class="ow-d">ดาวน์โหลดแบบฟอร์มไปกรอกออฟไลน์ กรอกเสร็จอัปโหลดกลับ ' +
+    'เหมาะกับหน่วยที่ไม่มีไฟล์ส่วนกลาง</div>' +
+    '<button class="btn btn-sm btn-soft" onclick="closeModal();goPage(\'items\');setTimeout(openItemTemplate,400)">' +
+    'ดาวน์โหลดแบบฟอร์ม</button></div>' +
+    '<div class="ob-way"><div class="ow-h"><i class="fas fa-pen"></i> กรอกเองทีละรายการ</div>' +
+    '<div class="ow-d">เหมาะกับคลังเล็กที่มีไม่กี่สิบรายการ หรือเพิ่มรายการพิเศษทีหลัง</div>' +
+    '<button class="btn btn-sm btn-soft" onclick="closeModal();goPage(\'items\');setTimeout(function(){openItemForm()},400)">' +
+    'เพิ่มรายการแรก</button></div>' +
+    '<div class="ob-way"><div class="ow-h"><i class="fas fa-syringe"></i> รายการวัคซีนมาตรฐาน</div>' +
+    '<div class="ow-d">วัคซีนงาน EPI 19 รายการพร้อมโดสต่อขวด ติ๊กเลือกแล้วบันทึกได้เลย</div>' +
+    '<button class="btn btn-sm btn-soft" onclick="closeModal();goPage(\'items\');setTimeout(openEpiVaccines,400)">' +
+    'เปิดรายการวัคซีน</button></div>' +
+    '</div></div></div>' +
+
+    '<div class="ob-step"><div class="ob-n">4</div><div class="ob-c">' +
+    '<div class="ob-t">จุดวัดอุณหภูมิ ' +
+    (d.pointCount ? '<span class="pill p-ok">' + nf(d.pointCount) + ' จุด</span>'
+                  : '<span class="pill p-warn">ยังไม่มี</span>') + '</div>' +
+    '<div class="hint mb-2">สร้างตู้เย็นวัคซีนและห้องเก็บยาให้ทันทีตามเกณฑ์มาตรฐาน ' +
+    '(2–8 °C · −25 ถึง −15 °C · ห้อง 20–35 °C) แก้ชื่อและเกณฑ์ทีหลังได้</div>' +
+    '<div class="d-flex gap-2 flex-wrap">' +
+    '<button class="btn btn-sm btn-teal" onclick="obMakePoints()"><i class="fas fa-plus me-1"></i> สร้างจุดวัดมาตรฐานให้เลย</button>' +
+    '<button class="btn btn-sm btn-soft" onclick="closeModal();goPage(\'points\')">ไปตั้งเอง</button>' +
+    '</div></div></div>' +
+
+    '<div class="ob-check"><div class="ob-t mb-2"><i class="fas fa-list-check me-1"></i> ' +
+    'รายการที่ต้องทำทั้งหมด (' + nf(done) + '/' + nf(d.checklist.length) + ')</div>' +
+    d.checklist.map(function (c) {
+      return '<div class="ob-ci ' + (c.done ? 'on' : '') + '">' +
+        '<i class="fas ' + (c.done ? 'fa-circle-check' : 'fa-circle') + '"></i>' +
+        '<div><b>' + esc(c.title) + (c.optional ? ' <span class="hint">(ไม่บังคับ)</span>' : '') + '</b>' +
+        '<div class="hint">' + esc(c.detail) + ' · อยู่ที่ <b>' + esc(c.where) + '</b></div></div></div>';
+    }).join('') + '</div>';
+
+  modal('<i class="fas fa-wand-magic-sparkles me-1"></i> ตัวช่วยตั้งระบบครั้งแรก', body,
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ไว้ทำต่อทีหลัง</button>' +
+    '<button class="btn btn-teal" onclick="obFinish()"><i class="fas fa-check me-1"></i> ตั้งค่าเสร็จแล้ว</button>',
+    'modal-xl');
+}
+
+function obSaveOrg() {
+  var p = {
+    orgName: document.getElementById('ob-org').value,
+    orgShort: document.getElementById('ob-short').value,
+    orgParent: document.getElementById('ob-parent').value,
+    supplier: document.getElementById('ob-supplier').value,
+    fiscalYear: document.getElementById('ob-year').value,
+    roundMonths: document.getElementById('ob-round').value,
+    expireAlertDays: document.getElementById('ob-alert').value,
+    keeperName: document.getElementById('ob-keeper').value,
+    keeperPosition: document.getElementById('ob-keeperpos').value,
+    directorName: document.getElementById('ob-dir').value,
+    directorPosition: document.getElementById('ob-dirpos').value
+  };
+  veil(true, 'กำลังบันทึก');
+  call('saveOnboardOrg', p, APP.user.username).then(function (msg) {
+    return call('getAppConfig').then(function (cfg) {
+      APP.cfg = cfg;
+      document.getElementById('side-org').textContent = cfg.orgShort || 'คลังยาและวัคซีน';
+      document.getElementById('side-sub').textContent = cfg.orgName;
+      veil(false);
+      toast(msg, 'success');
+      openOnboard(true);
+    });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function obSaveAdmin() {
+  var p = {
+    username: document.getElementById('ob-user').value.trim(),
+    name: document.getElementById('ob-name').value,
+    position: document.getElementById('ob-pos').value,
+    password: document.getElementById('ob-pass').value,
+    password2: document.getElementById('ob-pass2').value
+  };
+  veil(true, 'กำลังตั้งบัญชีผู้ดูแล');
+  call('saveOnboardAdmin', p, APP.user.username).then(function (r) {
+    veil(false);
+    saveSession('');
+    Swal.fire({
+      icon: 'success', title: 'ตั้งบัญชีเรียบร้อย',
+      html: esc(r.message) + '<div class="hint mt-2">ชื่อผู้ใช้: <b>' + esc(r.username) + '</b></div>',
+      confirmButtonText: 'เข้าสู่ระบบใหม่', confirmButtonColor: '#3b82f6'
+    }).then(function () { location.reload(); });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function obMakePoints() {
+  veil(true, 'กำลังสร้างจุดวัด');
+  call('createDefaultPoints', APP.user.username).then(function (msg) {
+    veil(false);
+    toast(msg, 'success');
+    openOnboard(true);
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function obFinish() {
+  veil(true, 'กำลังบันทึก');
+  call('finishOnboard', APP.user.username).then(function (msg) {
+    veil(false);
+    closeModal();
+    toast(msg, 'success');
+    goPage('dashboard');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+
+/* ===================== แถบสีจำแนกปีที่หมดอายุ =====================
+ * ปีเดียวกัน = สีเดียวกันทั้งระบบ กวาดตาแล้วจับกลุ่มได้ทันที
+ * เป็นสีประจำกลุ่ม ไม่ใช่สีบอกสถานะ — สถานะยังใช้ป้ายข้อความเหมือนเดิม
+ */
+var EXPC = { map: {}, years: [], palette: [], thisYear: 0, loaded: false };
+
+function loadExpColors() {
+  return call('getExpiryYearColors').then(function (d) {
+    EXPC = d || EXPC;
+    EXPC.loaded = true;
+    return EXPC;
+  }).catch(function () { EXPC.loaded = true; return EXPC; });
+}
+
+/**
+ * ปี พ.ศ. จากข้อความวันที่
+ * รองรับทั้ง dd/MM/yyyy · yyyy-MM-dd · มีเวลาต่อท้าย · ปี 2 หลัก
+ * เพราะค่าที่อ่านจากชีตมีได้หลายหน้าตา แล้วแต่รูปแบบเซลล์
+ */
+function expYearOf(text) {
+  var t = String(text || '').trim();
+  if (!t) return 0;
+
+  /* yyyy-MM-dd ขึ้นต้นด้วยปี */
+  var iso = t.match(/^(\d{4})-\d{1,2}-\d{1,2}/);
+  if (iso) return normYear(Number(iso[1]));
+
+  /* dd/MM/yyyy — เอากลุ่มตัวเลขก้อนสุดท้ายที่เป็นปี */
+  var parts = t.match(/\d+/g);
+  if (!parts || !parts.length) return 0;
+  for (var i = parts.length - 1; i >= 0; i--) {
+    var n = Number(parts[i]);
+    var y = normYear(n);
+    if (y) return y;
+  }
+  return 0;
+}
+
+function normYear(n) {
+  if (n >= 2400 && n <= 2700) return n;          // พ.ศ. เต็ม
+  if (n >= 1900 && n <= 2200) return n + 543;    // ค.ศ. เต็ม
+  if (n >= 60 && n <= 99) return 2500 + n;       // พ.ศ. สองหลัก เช่น 70 = 2570
+  return 0;
+}
+
+/** สีสำรองสำหรับปีที่ยังไม่มีในตารางสี — จะได้มีแถบสีเสมอ ไม่หายเป็นช่อง ๆ */
+var EXP_FALLBACK = ['#e11d48', '#f59e0b', '#0ea5e9', '#10b981',
+  '#8b5cf6', '#14b8a6', '#f97316', '#6366f1'];
+
+function expColorOf(text) {
+  var y = expYearOf(text);
+  if (!y) return '';
+  if (EXPC.map[y]) return EXPC.map[y];
+  /* ปีที่เพิ่งโผล่มาหลังเปิดหน้าไว้ ให้สีคงที่ตามเลขปี จะได้ไม่เปลี่ยนไปมา */
+  return EXP_FALLBACK[y % EXP_FALLBACK.length];
+}
+
+/** แถบสีเล็ก ๆ หน้าหมายเลข Lot */
+function expBand(text) {
+  var c = expColorOf(text);
+  if (!c) return '';
+  var y = expYearOf(text);
+  return '<span class="exp-band" style="background:' + c + '" title="หมดอายุปี ' + y + '"></span>';
+}
+
+/** ป้ายปีพร้อมสี ใช้ในตารางที่มีที่ว่างพอ */
+function expYearPill(text) {
+  var y = expYearOf(text);
+  if (!y) return '';
+  var c = expColorOf(text) || '#94a3b8';
+  return '<span class="exp-pill" style="background:' + c + '1f;color:' + c + ';border-color:' + c + '55">' +
+    y + '</span>';
+}
+
+/** คำอธิบายสีเหนือตาราง */
+function expYearLegend() {
+  if (!EXPC.years || !EXPC.years.length) return '';
+  return '<div class="exp-legend no-print">' +
+    '<span class="el-t"><i class="fas fa-palette me-1"></i> ปีที่หมดอายุ</span>' +
+    EXPC.years.map(function (y) {
+      return '<span class="el-i"><span class="exp-band" style="background:' + y.color + '"></span>' + y.year + '</span>';
+    }).join('') +
+    (canEdit()
+      ? '<button class="btn btn-sm btn-soft el-b" onclick="openExpColors()">' +
+        '<i class="fas fa-sliders me-1"></i> แก้สี</button>' : '') +
+    '</div>';
+}
+
+/* ---- หน้าแก้สี ---- */
+function openExpColors() {
+  veil(true, 'กำลังโหลดสีประจำปี');
+  loadExpColors().then(function (d) {
+    veil(false);
+    if (!d.years.length) {
+      Swal.fire({ icon: 'info', title: 'ยังไม่มีปีที่หมดอายุ',
+        html: 'ต้องบันทึกรับเข้าพร้อมวันหมดอายุก่อน ระบบจึงจะรู้ว่ามีปีอะไรบ้าง',
+        confirmButtonColor: '#3b82f6' });
+      return;
+    }
+    modal('<i class="fas fa-palette me-1"></i> สีจำแนกปีที่หมดอายุ',
+      '<div class="info-box mb-3"><i class="fas fa-circle-info me-1"></i> ' +
+      'สีนี้ใช้ทั้งระบบ — Stock Card · รายงานแยก Lot · แผนจัดการยาใกล้หมดอายุ ' +
+      'ปีเดียวกันจะเป็นสีเดียวกันทุกหน้า ทำให้จับกลุ่มได้เร็วขึ้น<br>' +
+      'ปีใหม่ที่เพิ่งมีของเข้ามา ระบบจะแจกสีให้เองโดยไม่ทับสีที่ตั้งไว้แล้ว</div>' +
+      '<div class="exp-edit">' +
+      d.years.map(function (y) {
+        return '<div class="ee-row"' + (y.year === d.thisYear ? ' data-now="1"' : '') + '>' +
+          '<label class="ee-y" for="ec-' + y.year + '">' + y.year +
+          (y.year === d.thisYear ? ' <span class="pill p-info">ปีนี้</span>' : '') + '</label>' +
+          '<input type="color" class="ee-c" id="ec-' + y.year + '" value="' + esc(y.color) + '" ' +
+          'data-year="' + y.year + '" oninput="expPreview(this)">' +
+          '<span class="ee-p" id="ep-' + y.year + '" style="background:' + esc(y.color) + '"></span>' +
+          '<span class="ee-x" id="ex-' + y.year + '">' + esc(y.color) + '</span>' +
+          '</div>';
+      }).join('') + '</div>',
+      '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>' +
+      '<button class="btn btn-soft" onclick="resetExpColors()"><i class="fas fa-rotate-left me-1"></i> คืนค่าตั้งต้น</button>' +
+      '<button class="btn btn-teal" onclick="submitExpColors()"><i class="fas fa-floppy-disk me-1"></i> บันทึกสี</button>',
+      'modal-md');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function expPreview(el) {
+  var y = el.getAttribute('data-year');
+  var p = document.getElementById('ep-' + y);
+  var x = document.getElementById('ex-' + y);
+  if (p) p.style.background = el.value;
+  if (x) x.textContent = el.value;
+}
+
+function submitExpColors() {
+  var colors = {};
+  document.querySelectorAll('.ee-c').forEach(function (el) {
+    colors[el.getAttribute('data-year')] = el.value;
+  });
+  veil(true, 'กำลังบันทึกสี');
+  call('saveExpiryYearColors', colors, APP.user.username).then(function (msg) {
+    return loadExpColors().then(function () {
+      veil(false);
+      closeModal();
+      toast(msg, 'success');
+      refreshExpViews();
+    });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function resetExpColors() {
+  confirmBox('คืนค่าสีตั้งต้น?', 'ระบบจะแจกสีให้ใหม่ทุกปี สีที่ตั้งเองไว้จะหายไป', 'คืนค่า', '#d97706')
+    .then(function (ok) {
+      if (!ok) return;
+      veil(true, 'กำลังคืนค่า');
+      call('resetExpiryYearColors', APP.user.username).then(function (msg) {
+        return loadExpColors().then(function () {
+          veil(false); closeModal(); toast(msg, 'info'); refreshExpViews();
+        });
+      }).catch(function (e) { veil(false); alertError(e); });
+    });
+}
+
+/** วาดหน้าที่ใช้สีปีใหม่อีกครั้ง */
+function refreshExpViews() {
+  if (typeof SC_ROWS !== 'undefined' && SC_ROWS && SC_ROWS.length && typeof renderStockCard === 'function') renderStockCard();
+  if (typeof SC_LOTS !== 'undefined' && SC_LOTS && SC_LOTS.length && typeof renderStockCardLots === 'function') renderStockCardLots();
+  if (typeof XPLAN !== 'undefined' && XPLAN && typeof renderExpiryPlan === 'function') renderExpiryPlan();
+}
+
+
+/* ===================== คำอธิบายหน่วยนับสองชั้น =====================
+ * คำที่ใช้ให้ตรงกันทั้งระบบ:
+ *   หน่วยใหญ่ (หน่วยเบิก)  = หน่วยที่ส่วนกลางจ่ายมาและใช้ทำใบเบิก  เช่น กล่อง ขวด vial
+ *   หน่วยย่อย (หน่วยจ่าย)  = หน่วยที่จ่ายให้ผู้ป่วยจริง             เช่น เม็ด ml โดส
+ */
+var UNIT_BIG = 'หน่วยใหญ่ (หน่วยเบิก)';
+var UNIT_SMALL = 'หน่วยย่อย (หน่วยจ่าย)';
+
+/** กล่องอธิบายหน่วยนับ ใส่ไว้เหนือฟอร์มหรือตารางที่เกี่ยวกับหน่วย */
+function unitHelpBox(compact) {
+  var ex = '<div class="uh-ex"><b>ตัวอย่าง</b> Amlodipine 10 mg · 1 <b>กล่อง</b> = 100 <b>เม็ด</b><br>' +
+    'รับเข้า 2 กล่อง → ระบบเก็บเป็น 200 เม็ด · จ่ายไป 30 เม็ด → เหลือ 1.7 กล่อง (170 เม็ด)</div>';
+  return '<div class="unit-help' + (compact ? ' compact' : '') + '">' +
+    '<div class="uh-h"><i class="fas fa-circle-question"></i> หน่วยนับในระบบมีสองชั้น</div>' +
+    '<div class="uh-grid">' +
+    '<div class="uh-i uh-big"><div class="uh-t">' + UNIT_BIG + '</div>' +
+    '<div class="uh-d">หน่วยที่ส่วนกลางจ่ายมาและใช้กรอกใบเบิก — <b>กล่อง · ขวด · vial · แผง</b><br>' +
+    'ใช้ในหน้า <b>ใบเบิกส่งส่วนกลาง</b> และช่อง "จ่าย" ในใบจ่าย</div></div>' +
+    '<div class="uh-i uh-small"><div class="uh-t">' + UNIT_SMALL + '</div>' +
+    '<div class="uh-d">หน่วยที่จ่ายให้ผู้ป่วยจริง — <b>เม็ด · ml · โดส · amp</b><br>' +
+    'ระบบเก็บยอดคงเหลือเป็นหน่วยนี้เสมอ แล้วแปลงกลับให้เอง</div></div>' +
+    '</div>' + (compact ? '' : ex) + '</div>';
+}
+
+/** คำอธิบายสั้นสำหรับวางใต้ช่องกรอก */
+function unitHint(kind) {
+  if (kind === 'big') return 'หน่วยที่เบิกจากส่วนกลาง เช่น กล่อง ขวด vial — ใช้กรอกใบเบิกและราคาทุน';
+  if (kind === 'small') return 'หน่วยที่จ่ายจริงให้ผู้ป่วย เช่น เม็ด ml โดส — ระบบเก็บยอดคงเหลือเป็นหน่วยนี้';
+  return '1 หน่วยใหญ่มีกี่หน่วยย่อย เช่น 1 กล่อง = 100 เม็ด ให้ใส่ 100';
+}
+
+</script>

@@ -1,0 +1,396 @@
+<!--
+  TempGuide.html — แนวทางแก้ไขเมื่ออุณหภูมิ/ความชื้นผิดปกติ
+  ใช้ร่วมกันสองหน้า: หน้าระบบหลัก (Index) และหน้าบันทึกผ่าน QR (PublicTemp)
+  จึงแยกเป็นไฟล์ของตัวเอง มี CSS และสคริปต์ครบในตัว ไม่พึ่งตัวช่วยของหน้าใด
+
+  เนื้อหาเป็นแนวปฏิบัติเบื้องต้นตามหลักระบบลูกโซ่ความเย็นและการเก็บรักษายาทั่วไป
+  การตัดสินว่าวัคซีน/ยาที่เจออุณหภูมิผิดเกณฑ์ใช้ต่อได้หรือไม่ ต้องเป็นของผู้รับผิดชอบงานวัคซีน
+  ระดับอำเภอหรือโรงพยาบาลแม่ข่าย หน้านี้จึงไม่สั่งให้ทิ้งวัคซีนเองในทุกกรณี
+-->
+<style id="tg-style">
+.tg{border:1px solid #fecdd3;background:#fff;border-radius:14px;margin:10px 0;overflow:hidden;
+  font-size:.84rem;line-height:1.6;text-align:left}
+.tg.tg-warn{border-color:#fde68a}
+.tg.tg-info{border-color:#bfdbfe}
+.tg-head{display:flex;gap:10px;align-items:flex-start;padding:10px 13px;background:#fff1f2;color:#9f1239}
+.tg-warn .tg-head{background:#fffbeb;color:#92400e}
+.tg-info .tg-head{background:#eff6ff;color:#1e40af}
+.tg-ic{flex:0 0 26px;height:26px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  background:#e11d48;color:#fff;font-weight:800;font-size:.9rem}
+.tg-warn .tg-ic{background:#f59e0b}
+.tg-info .tg-ic{background:#3b82f6}
+.tg-ttl{font-weight:800;font-size:.9rem;line-height:1.35}
+.tg-why{font-size:.76rem;opacity:.9;margin-top:2px}
+.tg-body{padding:9px 13px 11px}
+.tg-sec{margin-top:7px}
+.tg-sec:first-child{margin-top:0}
+.tg-h{font-weight:700;font-size:.8rem;color:#334155;margin-bottom:2px}
+.tg-now .tg-h{color:#be123c}
+.tg-warn .tg-now .tg-h{color:#b45309}
+.tg-info .tg-now .tg-h{color:#1d4ed8}
+.tg ol,.tg ul{margin:0;padding-left:20px}
+.tg li{margin:1px 0}
+.tg details{margin-top:7px;border-top:1px dashed #e2e8f0;padding-top:6px}
+.tg summary{cursor:pointer;font-weight:700;font-size:.8rem;color:#334155;list-style:revert}
+.tg-chips{margin-top:9px;padding-top:8px;border-top:1px solid #f1f5f9}
+.tg-chips .tg-h{font-weight:600;color:#64748b;font-size:.74rem}
+.tg-chip{display:inline-block;border:1px solid #cbd5e1;background:#f8fafc;color:#1e293b;border-radius:99px;
+  padding:4px 11px;margin:3px 4px 0 0;font-size:.76rem;font-family:inherit;cursor:pointer;line-height:1.4}
+.tg-chip:hover{border-color:#3b82f6;background:#eff6ff}
+.tg-chip.used{background:#ecfdf5;border-color:#6ee7b7;color:#047857}
+.tg-foot{font-size:.72rem;color:#64748b;margin-top:8px}
+/* ---- หน้าอ้างอิง/พิมพ์ติดตู้ ---- */
+.tgs{font-size:.86rem}
+.tgs-pt{margin-bottom:18px}
+.tgs-pt-h{font-weight:800;font-size:1rem;margin:4px 0 2px}
+.tgs-pt-s{font-size:.78rem;color:#64748b;margin-bottom:6px}
+.tgs .tg{break-inside:avoid;page-break-inside:avoid}
+.tgs .tg details{border:0;padding-top:0}
+.tgs .tg summary{display:none}
+/* ---- แผ่นติดตู้ (พิมพ์) ---- */
+.tgp-first{border:1.5px solid #0f172a;border-radius:8px;padding:5px 10px;margin:6px 0 8px;font-size:.84rem}
+.tgp-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;align-items:stretch}
+.tgp-grid .tg{margin:0}
+.tgp .tg-why{font-size:.74rem}
+.tgp .tg li{margin:0}
+</style>
+
+<script>
+/* ================================================================
+ * เนื้อหาแนวทาง — แยกตาม "สิ่งที่วัด" × "ทิศทาง" (สูงเกิน / ต่ำเกิน)
+ *   fridge   = ตู้เย็นช่องธรรมดา (เก็บวัคซีนและยาแช่เย็น)
+ *   freezer  = ตู้เย็นช่องแช่แข็ง (ทำไอซ์แพ็ค)
+ *   room     = อุณหภูมิห้องเก็บยา
+ *   humidity = ความชื้นสัมพัทธ์ห้องเก็บยา
+ * level: urgent = ต้องทำทันที · warn = ทำภายในวัน · info = เฝ้าดู
+ * notes: ข้อความสั้นที่กดแล้วใส่ลงช่องหมายเหตุ (ระบบบังคับกรอกเมื่อค่าผิดเกณฑ์อยู่แล้ว)
+ * ================================================================ */
+var TEMP_GUIDE = {
+  fridge: {
+    name: 'ตู้เย็น ช่องธรรมดา',
+    high: {
+      level: 'urgent',
+      title: 'ตู้เย็นร้อนเกินเกณฑ์',
+      why: 'วัคซีนเสื่อมเร็วขึ้นเมื่อร้อน ความเสียหายสะสมและย้อนกลับไม่ได้',
+      now: [
+        'ตรวจว่าประตูปิดสนิท ขอบยางไม่ฉีกหรือรั่ว',
+        'ตรวจปลั๊ก ไฟฟ้า และไฟสถานะของตู้',
+        'ถ้าเพิ่งเปิดตู้หยิบของ ให้รอ 15–30 นาทีแล้ววัดซ้ำ — การเปิดประตูทำให้ค่าสูงชั่วคราว',
+        'วัดซ้ำแล้วยังเกินเกณฑ์ → ย้ายวัคซีนไปตู้สำรอง หรือกระติกวัคซีนที่มีไอซ์แพ็คและเทอร์โมมิเตอร์'
+      ],
+      cause: [
+        'ไฟดับ ปลั๊กหลวม หรือเบรกเกอร์ตัด',
+        'ปุ่มตั้งอุณหภูมิถูกหมุนผิด',
+        'ของแน่นเกินไปจนลมเย็นไหลเวียนไม่ได้',
+        'ตู้ชิดผนังหรือโดนแดด ระบายความร้อนไม่ได้',
+        'น้ำแข็งเกาะหนาในช่องแช่แข็ง'
+      ],
+      care: [
+        'แยกวัคซีนที่เจอความร้อน ติดป้าย "ห้ามใช้ รอตรวจสอบ" — <b>ยังไม่ต้องทิ้ง</b> และเก็บไว้ที่ 2–8 °C',
+        'ดูแถบสี VVM บนขวด ถ้าสี่เหลี่ยมด้านในเข้มเท่าหรือเข้มกว่าวงกลมรอบนอก ห้ามใช้',
+        'รอผู้รับผิดชอบงานวัคซีน สสอ./รพ.แม่ข่าย ตัดสินว่าใช้ต่อได้หรือไม่'
+      ],
+      report: [
+        'จดเวลาที่พบ ค่าสูงสุด และประมาณว่าเกินเกณฑ์นานเท่าไร',
+        'แจ้งหัวหน้า รพ.สต. และผู้รับผิดชอบงานวัคซีน สสอ. ภายในวันเดียวกัน'
+      ],
+      notes: ['ปิดประตูให้สนิท วัดซ้ำใน 30 นาที', 'ตรวจปลั๊ก/ไฟฟ้าแล้ว', 'ย้ายวัคซีนไปกระติก/ตู้สำรอง',
+        'แยกวัคซีน ติดป้ายห้ามใช้ รอตรวจสอบ', 'แจ้งหัวหน้า/สสอ. แล้ว']
+    },
+    low: {
+      level: 'urgent',
+      title: 'ตู้เย็นเย็นเกินเกณฑ์ — เสี่ยงวัคซีนแข็งตัว',
+      why: 'วัคซีนหลายชนิดเสียทันทีถ้าแข็งตัว เช่น กลุ่มที่มีส่วนประกอบคอตีบ-บาดทะยัก-ไอกรน ตับอักเสบบี IPV HPV ไข้หวัดใหญ่ และมองด้วยตาไม่ออก',
+      now: [
+        'ปรับปุ่มตั้งอุณหภูมิให้อุ่นขึ้นทีละขั้น แล้ววัดซ้ำใน 30 นาที',
+        'ย้ายวัคซีนออกห่างช่องแช่แข็ง ผนังด้านหลัง และช่องลมเย็น',
+        'ยังต่ำกว่าเกณฑ์ → ย้ายไปตู้สำรองหรือกระติก (ไอซ์แพ็คต้องคลายความเย็นจนมีน้ำข้างในก่อน)'
+      ],
+      cause: [
+        'ปุ่มตั้งอุณหภูมิต่ำเกินไป',
+        'วัคซีนวางชิดช่องแช่แข็งหรือแผงทำความเย็น',
+        'ไอซ์แพ็คแช่แข็งวางติดกล่องวัคซีน'
+      ],
+      care: [
+        'วัคซีนที่ไวต่อความเย็นจัดและสงสัยว่าเคยแข็ง <b>ห้ามใช้</b> แยกติดป้าย "ห้ามใช้ รอตรวจสอบ"',
+        'ทำ <b>Shake test</b> ตามวิธีของงานวัคซีน — เขย่าเทียบกับขวดที่ตั้งใจแช่แข็ง ถ้าตกตะกอนเร็วพอกันหรือเร็วกว่า ถือว่าเสีย',
+        'รอผู้รับผิดชอบงานวัคซีน สสอ./รพ.แม่ข่าย ตัดสิน'
+      ],
+      report: [
+        'จดเวลาที่พบ ค่าต่ำสุด และวัคซีนที่อยู่ในตู้ตอนนั้น',
+        'แจ้งหัวหน้า รพ.สต. และผู้รับผิดชอบงานวัคซีน สสอ.'
+      ],
+      notes: ['ปรับปุ่มอุณหภูมิให้อุ่นขึ้น วัดซ้ำใน 30 นาที', 'ย้ายวัคซีนออกห่างช่องแช่แข็ง',
+        'แยกวัคซีนไวต่อความเย็นจัด รอ Shake test', 'แจ้งหัวหน้า/สสอ. แล้ว']
+    }
+  },
+
+  freezer: {
+    name: 'ตู้เย็น ช่องแช่แข็ง',
+    high: {
+      level: 'warn',
+      title: 'ช่องแช่แข็งไม่เย็นพอ',
+      why: 'ช่องแช่แข็งใช้ทำไอซ์แพ็คสำหรับกระติกวัคซีน ถ้าไม่เย็นพอ ไอซ์แพ็คจะไม่พร้อมใช้ตอนออกหน่วยหรือไฟดับ',
+      now: [
+        'ตรวจประตูช่องแช่แข็งปิดสนิท',
+        'ถ้าเพิ่งใส่ไอซ์แพ็คใหม่จำนวนมาก ค่าจะสูงชั่วคราว — วัดซ้ำในรอบถัดไป',
+        'ตรวจไฟฟ้าและปลั๊ก'
+      ],
+      cause: [
+        'น้ำแข็งเกาะหนา → นัดละลายน้ำแข็ง (ย้ายวัคซีนไปกระติกก่อนทุกครั้ง)',
+        'ใส่ไอซ์แพ็คแน่นเกินไป',
+        'ปุ่มตั้งอุณหภูมิ'
+      ],
+      care: [
+        'ตรวจว่าไอซ์แพ็คสำรองแข็งพอสำหรับใส่กระติกถ้าไฟดับ',
+        'ถ้ามีวัคซีนที่ต้องเก็บแช่แข็ง ให้แยกติดป้าย "ห้ามใช้ รอตรวจสอบ" และแจ้งผู้รับผิดชอบงานวัคซีน'
+      ],
+      report: ['ค่าเกินซ้ำหลายรอบ → แจ้งหัวหน้าเพื่อตรวจซ่อมตู้'],
+      notes: ['ปิดประตูช่องแช่แข็งให้สนิทแล้ว', 'เพิ่งใส่ไอซ์แพ็คใหม่ วัดซ้ำรอบถัดไป',
+        'นัดละลายน้ำแข็ง', 'แจ้งหัวหน้าแล้ว']
+    },
+    low: {
+      level: 'info',
+      title: 'ช่องแช่แข็งเย็นกว่าเกณฑ์',
+      why: 'ไม่ทำให้ไอซ์แพ็คเสีย แต่บอกว่าปุ่มตั้งอุณหภูมิอาจต่ำเกิน ซึ่งทำให้ช่องธรรมดาเย็นจัดตามได้',
+      now: [
+        'ดูค่าช่องธรรมดาว่ายังไม่ต่ำกว่าเกณฑ์',
+        'ปรับปุ่มตั้งอุณหภูมิให้อุ่นขึ้นเล็กน้อย'
+      ],
+      cause: ['ปุ่มตั้งอุณหภูมิต่ำเกินไป'],
+      care: ['ไอซ์แพ็คที่เย็นจัดต้องคลายความเย็นก่อนใส่กระติกวัคซีนทุกครั้ง ไม่ให้วัคซีนแข็ง'],
+      report: [],
+      notes: ['ตรวจช่องธรรมดาแล้วอยู่ในเกณฑ์', 'ปรับปุ่มอุณหภูมิแล้ว']
+    }
+  },
+
+  room: {
+    name: 'ห้องเก็บยา อุณหภูมิ',
+    high: {
+      level: 'warn',
+      title: 'ห้องเก็บยาร้อนเกินเกณฑ์',
+      why: 'ยาส่วนใหญ่ระบุให้เก็บไม่เกิน 25 หรือ 30 °C ความร้อนเร่งการเสื่อม โดยเฉพาะยาน้ำ ครีม และยาเหน็บ',
+      now: [
+        'เปิดหรือตรวจเครื่องปรับอากาศ',
+        'ปิดม่าน กันแดดส่องตรงชั้นยา',
+        'ปิดประตูห้องยาไม่ให้ลมร้อนเข้า'
+      ],
+      cause: [
+        'แอร์เสีย หรือปิดไว้ช่วงกลางคืน/วันหยุด',
+        'แดดส่องผนังหรือชั้นยา',
+        'ห้องอับ ไม่มีการระบายอากาศ',
+        'อุปกรณ์ปล่อยความร้อนอยู่ในห้อง'
+      ],
+      care: [
+        'ย้ายยาที่ฉลากระบุ "เก็บต่ำกว่า 25 °C" ไปที่เย็นกว่า',
+        'ตรวจยาที่ไวต่อความร้อน — ยาเหน็บนิ่มหรือละลาย ครีมแยกชั้น ยาน้ำเปลี่ยนสีหรือตกตะกอน แยกออกแล้วแจ้งผู้รับผิดชอบคลังยา'
+      ],
+      report: ['ร้อนเกินหลายวันติดกัน → แจ้งหัวหน้าเพื่อซ่อมหรือขอเครื่องปรับอากาศ'],
+      notes: ['เปิด/ปรับแอร์แล้ว', 'ปิดม่านกันแดด', 'ย้ายยาไวต่อความร้อนไปที่เย็นกว่า',
+        'ตรวจสภาพยาแล้วไม่พบผิดปกติ', 'แจ้งหัวหน้าเพื่อซ่อมแอร์']
+    },
+    low: {
+      level: 'info',
+      title: 'ห้องเก็บยาเย็นกว่าเกณฑ์',
+      why: 'พบไม่บ่อย มักเกิดจากแอร์ตั้งต่ำ ยาน้ำบางชนิดตกผลึกเมื่อเย็นจัด',
+      now: ['ปรับแอร์ให้อุ่นขึ้น', 'ตรวจเครื่องวัดว่าวางถูกที่ ไม่อยู่ใต้ช่องลมแอร์'],
+      cause: ['แอร์ตั้งอุณหภูมิต่ำเกินไป', 'เครื่องวัดอยู่ใกล้ช่องลมเย็น'],
+      care: ['ตรวจยาน้ำและยาฉีดว่าไม่มีผลึกหรือขุ่น'],
+      report: [],
+      notes: ['ปรับแอร์ให้อุ่นขึ้นแล้ว', 'ตรวจยาน้ำไม่พบผลึก']
+    }
+  },
+
+  humidity: {
+    name: 'ห้องเก็บยา ความชื้น',
+    high: {
+      level: 'warn',
+      title: 'ห้องเก็บยาชื้นเกินเกณฑ์',
+      why: 'ความชื้นทำให้ยาเม็ด แคปซูล ผงเกลือแร่ และยาเม็ดฟู่ จับตัว นิ่ม หรือเสื่อม และทำให้กล่องยาขึ้นรา',
+      now: [
+        'ปิดหน้าต่างช่วงฝนตกหรืออากาศชื้น',
+        'เปิดแอร์ (ช่วยลดความชื้น) หรือเครื่องลดความชื้นถ้ามี',
+        'ปิดฝาขวดและภาชนะยาให้สนิท'
+      ],
+      cause: ['หลังคาหรือท่อรั่ว', 'ฝนสาดเข้า', 'พื้นหรือผนังชื้น', 'ห้องปิดทึบไม่ระบายอากาศ'],
+      care: [
+        'ยกยาขึ้นชั้นหรือพาเลท ไม่วางติดพื้นและผนัง',
+        'ตรวจยาที่ไวต่อความชื้น — ยาเม็ดฟู่ ผงเกลือแร่ แคปซูล และแผงยาที่ฉีกแล้ว',
+        'ใส่ซองกันชื้นในขวดยาที่เปิดใช้แล้วถ้ามี'
+      ],
+      report: ['ชื้นเกินต่อเนื่องหรือพบรอยรั่ว → แจ้งหัวหน้าเพื่อซ่อม'],
+      notes: ['ปิดหน้าต่าง/เปิดแอร์ลดความชื้น', 'ยกยาขึ้นจากพื้นและห่างผนัง',
+        'ตรวจยาไวต่อความชื้นแล้วไม่พบผิดปกติ', 'แจ้งซ่อมรอยรั่ว']
+    },
+    low: {
+      level: 'info',
+      title: 'ความชื้นต่ำกว่าเกณฑ์',
+      why: 'ไม่ค่อยกระทบยา มักเกิดจากแอร์ทำงานหนักหรือเครื่องวัดคลาดเคลื่อน',
+      now: ['ตรวจเครื่องวัดความชื้น (แบตเตอรี่ ตำแหน่งวาง)'],
+      cause: ['แอร์เปิดต่อเนื่องนาน', 'เครื่องวัดคลาดเคลื่อน'],
+      care: ['ไม่ต้องจัดการยาเป็นพิเศษ'],
+      report: [],
+      notes: ['ตรวจเครื่องวัดแล้ว', 'ไม่กระทบยา บันทึกไว้']
+    }
+  }
+};
+
+/* ข้อที่ทำก่อนทุกกรณี — ค่าผิดเกณฑ์ส่วนหนึ่งมาจากการวัด ไม่ใช่จากตู้หรือห้อง */
+var TG_RECHECK = 'วัดซ้ำก่อน: เครื่องวัดวางกลางตู้หรือกลางห้อง ไม่ติดผนัง ไม่อยู่ใต้ช่องลม และไม่ได้เพิ่งเปิดประตู';
+
+var TG_LEVEL = {
+  urgent: { cls: '', ic: '!', label: 'ต้องทำทันที' },
+  warn: { cls: ' tg-warn', ic: '!', label: 'ดำเนินการภายในวัน' },
+  info: { cls: ' tg-info', ic: 'i', label: 'เฝ้าดู' }
+};
+
+function tgEsc(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function tgNum(n) {
+  var v = Number(n);
+  return isFinite(v) ? String(Math.round(v * 10) / 10) : '';
+}
+
+/**
+ * จุดวัด + ค่าที่ 1 หรือ 2 → หมวดของแนวทาง
+ * ดูจากประเภทจุดและหน่วย ไม่ได้ดูจากชื่อช่อง เพราะผู้ใช้แก้ชื่อช่องได้เอง
+ */
+function tgKind(point, which) {
+  var unit = String(which === 'm2' ? point.m2Unit : point.m1Unit);
+  if (unit.indexOf('%') > -1) return 'humidity';
+  var isFridge = String(point.type || '').indexOf('ตู้เย็น') > -1;
+  if (isFridge) return which === 'm2' ? 'freezer' : 'fridge';
+  return 'room';
+}
+
+/**
+ * กล่องแนวทางหนึ่งกล่อง
+ * opt.noteId — id ของช่องหมายเหตุ ถ้ามี จะแสดงปุ่มข้อความสั้นให้กดใส่หมายเหตุ
+ * opt.full   — แสดงทุกหัวข้อแบบกางออก (ใช้ในหน้าอ้างอิง/พิมพ์)
+ * opt.compact — ฉบับติดตู้: ตัด "วัดซ้ำก่อน" (ขึ้นครั้งเดียวหัวแผ่น) และ "หาสาเหตุ" ออก
+ *               เหลือเฉพาะสิ่งที่ต้องทำ จะได้จบในแผ่นเดียวและอ่านเร็วตอนเกิดเหตุ
+ */
+function tgPanelHtml(kind, dir, ctx, opt) {
+  var g = TEMP_GUIDE[kind] && TEMP_GUIDE[kind][dir];
+  if (!g) return '';
+  opt = opt || {};
+  var lv = TG_LEVEL[g.level] || TG_LEVEL.warn;
+  function list(items, tag) {
+    if (!items || !items.length) return '';
+    /* ข้อความในแนวทางเขียนไว้ในไฟล์นี้เองทั้งหมด (มี <b> ได้) ไม่ได้มาจากผู้ใช้ */
+    return '<' + tag + '>' + items.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</' + tag + '>';
+  }
+  function sec(h, items, cls) {
+    if (!items || !items.length) return '';
+    return '<div class="tg-sec' + (cls ? ' ' + cls : '') + '"><div class="tg-h">' + h + '</div>' + list(items, 'ul') + '</div>';
+  }
+
+  var head = '<div class="tg-head"><span class="tg-ic">' + lv.ic + '</span><div>' +
+    '<div class="tg-ttl">' + tgEsc(g.title) + (ctx ? ' — ' + tgEsc(ctx) : '') + '</div>' +
+    '<div class="tg-why">' + tgEsc(lv.label) + ' · ' + tgEsc(g.why) + '</div></div></div>';
+
+  var nowItems = opt.compact ? (g.now || []) : [TG_RECHECK].concat(g.now || []);
+  var nowHtml = '<div class="tg-sec tg-now"><div class="tg-h">ทำทันที</div>' + list(nowItems, 'ol') + '</div>';
+  var more = (opt.compact ? '' : sec('หาสาเหตุ', g.cause)) +
+    sec(kind === 'fridge' || kind === 'freezer' ? 'ดูแลวัคซีนและยาในตู้' : 'ดูแลยาในห้อง', g.care) +
+    sec('บันทึกและรายงาน', g.report);
+
+  var chips = '';
+  if (opt.noteId && g.notes && g.notes.length) {
+    chips = '<div class="tg-chips"><div class="tg-h">กดเพื่อใส่ในช่องหมายเหตุ</div>' +
+      g.notes.map(function (n) {
+        return '<button type="button" class="tg-chip" data-note="' + tgEsc(n) + '"' +
+          ' onclick="tgAddNote(\'' + opt.noteId + '\',this)">+ ' + tgEsc(n) + '</button>';
+      }).join('') + '</div>';
+  }
+
+  return '<div class="tg' + lv.cls + '">' + head + '<div class="tg-body">' + nowHtml +
+    (more ? (opt.full ? more : '<details><summary>หาสาเหตุ · ดูแลยา · การรายงาน</summary>' + more + '</details>') : '') +
+    chips + '</div></div>';
+}
+
+/** ต่อข้อความสั้นท้ายช่องหมายเหตุ — กดซ้ำไม่ใส่ซ้ำ */
+function tgAddNote(noteId, btn) {
+  var el = document.getElementById(noteId);
+  if (!el) return;
+  var text = btn.getAttribute('data-note');
+  var cur = String(el.value || '').trim();
+  if (cur.indexOf(text) === -1) el.value = cur ? cur + ' · ' + text : text;
+  btn.classList.add('used');
+  try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) { }
+}
+
+/**
+ * แนวทางของค่าที่ผิดเกณฑ์ในฟอร์มตอนนี้ — คืน '' ถ้าทุกค่าอยู่ในเกณฑ์หรือยังไม่ได้กรอก
+ * v1/v2 เป็นข้อความจากช่องกรอก ('' = ยังไม่กรอก)
+ */
+function tgFormGuide(point, v1, v2, noteId) {
+  var out = '';
+  function one(v, which) {
+    if (v === '' || v === null || v === undefined) return;
+    var n = Number(v);
+    if (!isFinite(n)) return;
+    var min = which === 'm2' ? point.m2Min : point.m1Min;
+    var max = which === 'm2' ? point.m2Max : point.m1Max;
+    var label = which === 'm2' ? point.m2Label : point.m1Label;
+    var unit = which === 'm2' ? point.m2Unit : point.m1Unit;
+    var dir = n > max ? 'high' : (n < min ? 'low' : '');
+    if (!dir) return;
+    var ctx = label + ' ' + tgNum(n) + ' ' + unit + ' (เกณฑ์ ' + tgNum(min) + ' ถึง ' + tgNum(max) + ')';
+    out += tgPanelHtml(tgKind(point, which), dir, ctx, { noteId: noteId });
+  }
+  one(v1, 'm1');
+  if (point.use2) one(v2, 'm2');
+  if (out) out += '<div class="tg-foot">แนวทางเบื้องต้น — ยึดแนวทางของ สสอ./รพ.แม่ข่าย และคำแนะนำผู้ผลิตเป็นหลัก</div>';
+  return out;
+}
+
+/**
+ * แผ่นติดตู้/ติดห้อง — หนึ่งจุดวัดต่อแผ่น
+ * จัดสองคอลัมน์ สูงเกิน | ต่ำเกิน แถวละหนึ่งค่าที่วัด ให้จบในกระดาษ A4 แผ่นเดียว
+ */
+function tgPosterHtml(p) {
+  var parts = [['m1', p.m1Label, p.m1Unit, p.m1Min, p.m1Max]];
+  if (p.use2) parts.push(['m2', p.m2Label, p.m2Unit, p.m2Min, p.m2Max]);
+  return '<div class="tgp">' +
+    '<div class="tgs-pt-h">' + tgEsc(p.name) + '</div>' +
+    '<div class="tgs-pt-s">' + tgEsc(p.type) + (p.location ? ' · ' + tgEsc(p.location) : '') + ' · เกณฑ์ ' +
+    parts.map(function (x) {
+      return tgEsc(x[1]) + ' ' + tgNum(x[3]) + ' ถึง ' + tgNum(x[4]) + ' ' + tgEsc(x[2]);
+    }).join(' · ') + '</div>' +
+    '<div class="tgp-first"><b>ทุกครั้งที่ค่าผิดเกณฑ์ ทำข้อนี้ก่อน:</b> ' + tgEsc(TG_RECHECK.replace(/^วัดซ้ำก่อน:\s*/, 'วัดซ้ำ — ')) + '</div>' +
+    parts.map(function (x) {
+      var kind = tgKind(p, x[0]);
+      return '<div class="tgp-grid">' +
+        tgPanelHtml(kind, 'high', x[1] + ' สูงกว่า ' + tgNum(x[4]) + ' ' + x[2], { full: true, compact: true }) +
+        tgPanelHtml(kind, 'low', x[1] + ' ต่ำกว่า ' + tgNum(x[3]) + ' ' + x[2], { full: true, compact: true }) +
+        '</div>';
+    }).join('') +
+    '<div class="tg-foot">แนวทางเบื้องต้น — การตัดสินว่าวัคซีนหรือยาที่เจออุณหภูมิผิดเกณฑ์ใช้ต่อได้หรือไม่ ' +
+    'ให้ยึดแนวทางของ สสอ./รพ.แม่ข่าย และคำแนะนำผู้ผลิตเป็นหลัก</div></div>';
+}
+
+/** หน้าอ้างอิงรวมทุกจุดวัด ใช้ดูในระบบ (ฉบับพิมพ์ใช้ tgPosterHtml) */
+function tgSheetHtml(points) {
+  return '<div class="tgs">' + (points || []).map(function (p) {
+    var parts = [['m1', p.m1Label, p.m1Unit, p.m1Min, p.m1Max]];
+    if (p.use2) parts.push(['m2', p.m2Label, p.m2Unit, p.m2Min, p.m2Max]);
+    return '<div class="tgs-pt"><div class="tgs-pt-h">' + tgEsc(p.name) + '</div>' +
+      '<div class="tgs-pt-s">' + tgEsc(p.type) + (p.location ? ' · ' + tgEsc(p.location) : '') + ' · เกณฑ์ ' +
+      parts.map(function (x) {
+        return tgEsc(x[1]) + ' ' + tgNum(x[3]) + ' ถึง ' + tgNum(x[4]) + ' ' + tgEsc(x[2]);
+      }).join(' · ') + '</div>' +
+      parts.map(function (x) {
+        var kind = tgKind(p, x[0]);
+        return tgPanelHtml(kind, 'high', x[1] + ' สูงกว่า ' + tgNum(x[4]) + ' ' + x[2], { full: true }) +
+          tgPanelHtml(kind, 'low', x[1] + ' ต่ำกว่า ' + tgNum(x[3]) + ' ' + x[2], { full: true });
+      }).join('') + '</div>';
+  }).join('') +
+  '<div class="tg-foot">แนวทางเบื้องต้นตามหลักระบบลูกโซ่ความเย็นและการเก็บรักษายา — ' +
+  'การตัดสินว่าวัคซีนหรือยาที่เจออุณหภูมิผิดเกณฑ์ใช้ต่อได้หรือไม่ ให้ยึดแนวทางของ สสอ./รพ.แม่ข่าย และคำแนะนำผู้ผลิตเป็นหลัก</div></div>';
+}
+</script>

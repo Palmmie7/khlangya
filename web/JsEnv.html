@@ -1,0 +1,3149 @@
+<script>
+/* ===================== หน้าบันทึกอุณหภูมิ ===================== */
+function loadTemperaturePage() {
+  veil(true, 'กำลังโหลดจุดวัดและค่าล่าสุด');
+  Promise.all([call('getTodayTemperatureStatus'), call('getRecorders', false)]).then(function (res) {
+    APP.points = res[0] || [];
+    APP.recorders = res[1] || [];
+    veil(false);
+    renderTemperatureCards();
+    var opts = ptOptions(APP.points);
+    document.getElementById('temp-filter').innerHTML = '<option value="">ทุกจุดวัด</option>' + opts;
+    document.getElementById('temp-chart-point').innerHTML = opts;
+    if (!document.getElementById('temp-report-month').value) {
+      document.getElementById('temp-report-month').value = thisMonthISO();
+    }
+    var lp = document.getElementById('templog-point');
+    if (lp) lp.innerHTML = '<option value="">ทุกจุด (แยกหน้าละจุด)</option>' + opts;
+    var lm = document.getElementById('templog-month');
+    if (lm && !lm.value) lm.value = thisMonthISO();
+    /* แท็บบันทึก/แก้ไขรายเดือน — Editor/Admin ของคลังนี้เท่านั้น */
+    var tb = document.getElementById('ttab-month-btn');
+    if (tb) tb.classList.toggle('d-none', !canEdit());
+    var mp = document.getElementById('tme-point');
+    if (mp) { var keep = mp.value; mp.innerHTML = opts; if (keep) mp.value = keep; }
+    var mm = document.getElementById('tme-month');
+    if (mm && !mm.value) mm.value = thisMonthISO();
+    loadTemperatureHistory();
+    /* กราฟอยู่คนละแท็บ วาดตอนที่ยังซ่อนอยู่จะได้ขนาดเพี้ยน — รอให้กดเปิดแท็บก่อน
+     * ยกเว้นกรณีที่ผู้ใช้ค้างอยู่แท็บกราฟจากการกดก่อนหน้า */
+    var chartTab = document.getElementById('ttab-chart');
+    if (APP.points.length && chartTab && chartTab.style.display !== 'none') loadTemperatureChart();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/* ===== แยกจุดวัด: ตู้เย็น / ห้อง (R8.31) ===== */
+var PT_GROUPS = [
+  { key: 'fridge', label: 'ตู้เย็น', icon: 'fa-snowflake', test: function (p) { return p.type === 'ตู้เย็น'; } },
+  { key: 'room', label: 'ห้อง / พื้นที่เก็บยา', icon: 'fa-house-medical', test: function (p) { return p.type !== 'ตู้เย็น'; } }
+];
+function ptGroups(list, getP) {
+  getP = getP || function (x) { return x; };
+  return PT_GROUPS.map(function (g) {
+    return { key: g.key, label: g.label, icon: g.icon, list: list.filter(function (x) { return g.test(getP(x)); }) };
+  }).filter(function (g) { return g.list.length; });
+}
+/** ตัวเลือกจุดวัดแบบแบ่งกลุ่ม (optgroup) */
+function ptOptions(points) {
+  return ptGroups(points).map(function (g) {
+    return '<optgroup label="' + esc((g.key === 'fridge' ? '❄ ' : '🏠 ') + g.label + ' (' + g.list.length + ')') + '">' +
+      g.list.map(function (p) {
+        return '<option value="' + esc(p.pointId) + '">' + esc(p.name) + (p.location ? ' — ' + esc(p.location) : '') + '</option>';
+      }).join('') + '</optgroup>';
+  }).join('');
+}
+function tempKind() {
+  try { var k = localStorage.getItem('temp_kind'); if (k === 'fridge' || k === 'room') return k; } catch (e) { }
+  return 'all';
+}
+function setTempKind(k) {
+  try { localStorage.setItem('temp_kind', k); } catch (e) { }
+  renderTemperatureCards();
+}
+
+function renderTemperatureCards() {
+  var host = document.getElementById('temp-cards');
+  if (!APP.points.length) {
+    host.innerHTML = emptyBox('ยังไม่มีจุดวัด — เพิ่มได้ที่หน้า "จุดวัด & QR"', 'fa-temperature-half');
+    return;
+  }
+  var groups = ptGroups(APP.points), kind = tempKind();
+  if (!groups.some(function (g) { return g.key === kind; })) kind = 'all';
+  var bar = groups.length > 1 ? '<div class="seg mb-3 pt-kind">' +
+    '<button class="seg-btn' + (kind === 'all' ? ' on' : '') + '" onclick="setTempKind(\'all\')">ทั้งหมด (' + APP.points.length + ')</button>' +
+    groups.map(function (g) {
+      var todo = g.list.filter(function (p) { return p.missingSessions.length; }).length;
+      return '<button class="seg-btn' + (kind === g.key ? ' on' : '') + '" onclick="setTempKind(\'' + g.key + '\')">' +
+        '<i class="fas ' + g.icon + ' me-1"></i>' + esc(g.label) + ' (' + g.list.length + ')' +
+        (todo ? ' <span class="pill p-warn ms-1">ค้าง ' + todo + '</span>' : '') + '</button>';
+    }).join('') + '</div>' : '';
+  host.innerHTML = bar + groups.filter(function (g) { return kind === 'all' || g.key === kind; }).map(function (g) {
+    return '<div class="pt-group pt-group-' + g.key + '"><div class="pt-group-h"><i class="fas ' + g.icon + ' me-2"></i>' + esc(g.label) +
+      ' <span class="hint ms-1">' + g.list.length + ' จุด</span></div>' +
+      '<div class="pt-grid">' + g.list.map(ptCardHtml).join('') + '</div></div>';
+  }).join('');
+}
+
+function ptCardHtml(p) {
+  return (function () {
+    var isFridge = p.type === 'ตู้เย็น';
+    var last = p.last;
+    var ok = p.missingSessions.length === 0;
+    return '<div class="pt-card" onclick="openTempForm(\'' + esc(p.pointId) + '\')">' +
+      '<div class="pt-head ' + (isFridge ? 'pt-fridge' : 'pt-room') + '">' +
+      '<div><div style="font-size:.72rem;opacity:.85;letter-spacing:.08em;text-transform:uppercase">' + esc(p.type) + '</div>' +
+      '<div class="fw-bold" style="font-size:1.04rem">' + esc(p.name) + '</div>' +
+      '<div style="font-size:.77rem;opacity:.85">' + esc(p.location || '') + '</div></div>' +
+      '<i class="fas ' + (isFridge ? 'fa-snowflake' : 'fa-house-medical') + '" style="font-size:1.5rem;opacity:.6"></i>' +
+      '</div>' +
+      '<div class="pt-body">' +
+      (last ? ('<div class="pt-val mb-2">' +
+        '<div><div class="k">' + esc(p.m1Label) + '</div>' +
+        '<div class="v" style="color:' + (last.s1 === 'ปกติ' ? '#0f766e' : '#e11d48') + '">' + nf(last.v1, 1) + ' <span style="font-size:.8rem">' + esc(p.m1Unit) + '</span></div>' +
+        '<div class="hint">เกณฑ์ ' + nf(p.m1Min, 1) + ' – ' + nf(p.m1Max, 1) + '</div></div>' +
+        (p.use2 && last.v2 !== null ? '<div><div class="k">' + esc(p.m2Label) + '</div>' +
+          '<div class="v" style="color:' + (last.s2 === 'ปกติ' ? '#0f766e' : '#e11d48') + '">' + nf(last.v2, 1) + ' <span style="font-size:.8rem">' + esc(p.m2Unit) + '</span></div>' +
+          '<div class="hint">เกณฑ์ ' + nf(p.m2Min, 1) + ' – ' + nf(p.m2Max, 1) + '</div></div>' : '') +
+        '</div><div class="hint mb-2">ล่าสุด ' + esc(last.date) + ' ' + esc(last.time) + ' น. · ' + esc(last.session) +
+        ' · ' + esc(last.by) + (last.channel === 'QR' ? ' <span class="pill p-info">ผ่าน QR</span>' : '') + '</div>')
+        : '<div class="hint mb-3">ยังไม่เคยบันทึกจุดนี้</div>') +
+      '<div class="d-flex justify-content-between align-items-center">' +
+      '<span class="pill ' + (ok ? 'p-ok' : 'p-warn') + '">' +
+      (ok ? '<i class="fas fa-check me-1"></i>บันทึกครบวันนี้' : '<i class="fas fa-clock me-1"></i>ยังค้าง ' + p.missingSessions.join(', ')) + '</span>' +
+      '<span class="btn btn-sm btn-teal"><i class="fas fa-pen me-1"></i> บันทึก</span>' +
+      '</div></div></div>';
+  })();
+}
+
+function openTempForm(pointId) {
+  var p = APP.points.filter(function (x) { return x.pointId === pointId; })[0];
+  if (!p) return;
+  var remaining = p.missingSessions.length ? p.missingSessions : p.sessions;
+
+  modal('<i class="fas fa-temperature-half me-1"></i> บันทึก — ' + esc(p.name),
+    '<div class="info-box mb-3"><b>' + esc(p.type) + '</b> · ' + esc(p.location || '') + '<br>' +
+    'เกณฑ์ ' + esc(p.m1Label) + ' ' + nf(p.m1Min, 1) + ' – ' + nf(p.m1Max, 1) + ' ' + esc(p.m1Unit) +
+    (p.use2 ? ' · ' + esc(p.m2Label) + ' ' + nf(p.m2Min, 1) + ' – ' + nf(p.m2Max, 1) + ' ' + esc(p.m2Unit) : '') + '</div>' +
+    '<div class="row g-3">' +
+    '<div class="col-md-4"><label class="form-label req" for="tf-date">วันที่</label>' +
+    '<input type="date" class="form-control" id="tf-date" value="' + todayISO() + '" onchange="tfSyncTime()"></div>' +
+    '<div class="col-md-4"><label class="form-label req" for="tf-time">เวลา</label>' +
+    '<input type="time" class="form-control" id="tf-time" value="' + nowHHMM() + '"></div>' +
+    '<div class="col-md-4"><label class="form-label req" for="tf-session">รอบบันทึก</label>' +
+    '<select class="form-select" id="tf-session" onchange="tfSyncTime()">' +
+    remaining.map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('') + '</select></div>' +
+    '<div class="col-md-6"><label class="form-label req" for="tf-v1">' + esc(p.m1Label) + ' (' + esc(p.m1Unit) + ')</label>' +
+    numPadHtml('tf-v1', p.m1Min < 0) + '</div>' +
+    (p.use2 ? '<div class="col-md-6"><label class="form-label req" for="tf-v2">' + esc(p.m2Label) + ' (' + esc(p.m2Unit) + ')</label>' +
+      numPadHtml('tf-v2', p.m2Min < 0) + '</div>' : '') +
+    '<div class="col-12"><div id="tf-preview"></div></div>' +
+    '<div class="col-md-6"><label class="form-label" for="tf-recorder">ผู้บันทึก</label>' +
+    '<select class="form-select" id="tf-recorder">' +
+    '<option value="">' + esc(APP.user.name) + ' (ผู้ที่ล็อกอินอยู่)</option>' +
+    (APP.recorders || []).map(function (r) {
+      return '<option value="' + esc(r.recorderId) + '">' + esc(r.name) +
+        (r.position ? ' — ' + esc(r.position) : '') + '</option>';
+    }).join('') +
+    '</select><div class="hint mt-1">เลือกได้ถ้าเจ้าหน้าที่คนอื่นเป็นคนไปวัดมา</div></div>' +
+    '<div class="col-md-6"><label class="form-label" for="tf-note">หมายเหตุ / การแก้ไขที่ดำเนินการ</label>' +
+    '<input class="form-control" id="tf-note" placeholder="ถ้าค่าอยู่นอกเกณฑ์ ต้องระบุว่าทำอะไรไปบ้าง"></div>' +
+    '</div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+    '<button class="btn btn-teal" onclick="submitTemperature(\'' + esc(pointId) + '\')">บันทึก</button>', 'modal-lg');
+
+  window.__tempPoint = p;
+  tempPreview();
+}
+
+/** ลงย้อนหลัง (ไม่ใช่วันนี้) — เติมเวลาตามรอบที่ตั้งไว้ของจุดนั้น · วันนี้ใช้เวลาปัจจุบันเหมือนเดิม */
+function tfSyncTime() {
+  var p = window.__tempPoint;
+  if (!p) return;
+  var d = document.getElementById('tf-date').value, s = document.getElementById('tf-session').value;
+  var t = (p.sessionTimes || {})[s];
+  document.getElementById('tf-time').value = d && d !== todayISO() && t ? t : nowHHMM();
+}
+
+/** "รอบเช้า เวลา 09:00 น." — ฟอร์มเปล่า/ไม่มีเวลาเว้นเส้นประให้เขียน */
+function tlSesTime(p, s) {
+  var t = p && p.sessionTimes && p.sessionTimes[s];
+  return 'เวลา ' + (t ? t : '..........') + ' น.';
+}
+
+function tempPreview() {
+  var p = window.__tempPoint;
+  if (!p) return;
+  var v1 = numVal('tf-v1');
+  var v2El = document.getElementById('tf-v2');
+  var v2 = v2El ? numVal('tf-v2') : null;
+  var html = '';
+
+  function chk(v, min, max, label, unit) {
+    if (v === '' || v === null) return '';
+    var n = Number(v);
+    var ok = n >= min && n <= max;
+    return '<span class="pill ' + (ok ? 'p-ok' : 'p-bad') + '">' + esc(label) + ' ' + nf(n, 1) + ' ' + esc(unit) + ' — ' +
+      (ok ? 'อยู่ในเกณฑ์' : (n < min ? 'ต่ำกว่าเกณฑ์' : 'สูงกว่าเกณฑ์')) + '</span> ';
+  }
+  html += chk(v1, p.m1Min, p.m1Max, p.m1Label, p.m1Unit);
+  if (p.use2) html += chk(v2, p.m2Min, p.m2Max, p.m2Label, p.m2Unit);
+
+  var bad = (v1 !== '' && (Number(v1) < p.m1Min || Number(v1) > p.m1Max)) ||
+    (p.use2 && v2 !== '' && v2 !== null && (Number(v2) < p.m2Min || Number(v2) > p.m2Max));
+  if (bad) {
+    html += '<div class="danger-box mt-2"><i class="fas fa-triangle-exclamation me-1"></i> ค่าอยู่นอกเกณฑ์ — ' +
+      'ทำตามแนวทางด้านล่าง แล้วกรอกหมายเหตุว่าดำเนินการอย่างไร (กดปุ่มข้อความสั้นเพื่อใส่ได้เลย)</div>';
+    /* แนวทางแยกตามสิ่งที่ผิด: ตู้เย็นร้อน/เย็น · ช่องแช่แข็ง · ห้องร้อน · ความชื้น (อยู่ในไฟล์ TempGuide) */
+    if (typeof tgFormGuide === 'function') html += tgFormGuide(p, v1, v2, 'tf-note');
+  }
+
+  document.getElementById('tf-preview').innerHTML = html;
+}
+
+/* ===================== แนวทางแก้ไขเมื่อค่าผิดปกติ — หน้าอ้างอิงและพิมพ์ ===================== */
+function tempGuidePoints() {
+  return (APP.points || []).filter(function (p) { return p.status !== 'เลิกใช้งาน'; });
+}
+
+function openTempGuide() {
+  var pts = tempGuidePoints();
+  if (!pts.length) { toast('ยังไม่มีจุดวัด', 'warn'); return; }
+  modal('<i class="fas fa-kit-medical text-danger me-1"></i> แนวทางแก้ไขเมื่ออุณหภูมิ/ความชื้นผิดปกติ',
+    tgSheetHtml(pts),
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>' +
+    '<button class="btn btn-teal" onclick="printTempGuide()"><i class="fas fa-print me-1"></i> พิมพ์</button>', 'modal-lg');
+}
+
+/** พิมพ์ในหน้าต่างใหม่ — หนึ่งจุดวัดต่อหน้า จะได้ตัดติดข้างตู้หรือในห้องได้ทีละแผ่น */
+function printTempGuide() {
+  var pts = tempGuidePoints();
+  if (!pts.length) { toast('ยังไม่มีจุดวัด', 'warn'); return; }
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  var c = APP.cfg || {};
+  var css = (document.getElementById('tg-style') || {}).textContent || '';
+  var pages = pts.map(function (p) {
+    return '<section class="pg"><div class="ph"><div class="pt">แนวทางแก้ไขเมื่อค่าผิดปกติ</div>' +
+      '<div class="po">' + esc(c.orgName || '') + '</div></div>' + tgPosterHtml(p) + '</section>';
+  }).join('');
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>แนวทางแก้ไขเมื่อค่าผิดปกติ</title>' +
+    '<style>@page{size:A4 portrait;margin:11mm}' + printBaseCss() + pskCss(
+    'body{font-family:"Sarabun","TH SarabunPSK","Tahoma",sans-serif;color:#000;margin:0;font-size:15px}' +
+    '.pg{page-break-after:always}.pg:last-child{page-break-after:auto}' +
+    '.ph{text-align:center;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:10px}' +
+    '.pt{font-size:21px;font-weight:700}.po{font-size:14px}' +
+    css +
+    '.tg{font-size:13px}.tgs-pt-h{font-size:19px}.tg-head{padding:6px 11px}.tg-body{padding:6px 11px 7px}.tg-sec{margin-top:4px}' +
+    '.tg-head,.tg-ic,.tg-chip{-webkit-print-color-adjust:exact;print-color-adjust:exact}') +
+    '</style></head><body>' + pages + '</body></html>');
+  w.document.close();
+  printWhenReady(w);
+}
+
+function submitTemperature(pointId) {
+  var v2El = document.getElementById('tf-v2');
+  var form = {
+    pointId: pointId,
+    date: document.getElementById('tf-date').value,
+    time: document.getElementById('tf-time').value,
+    session: document.getElementById('tf-session').value,
+    value1: numVal('tf-v1'),
+    value2: v2El ? numVal('tf-v2') : '',
+    recorderId: document.getElementById('tf-recorder').value,
+    note: document.getElementById('tf-note').value
+  };
+  veil(true, 'กำลังบันทึกอุณหภูมิ');
+  call('saveTemperature', form, APP.user.username).then(function (res) {
+    veil(false); closeModal();
+    Swal.fire({
+      icon: res.overall === 'ปกติ' ? 'success' : 'warning',
+      title: res.overall === 'ปกติ' ? 'บันทึกเรียบร้อย' : 'บันทึกแล้ว แต่ค่าอยู่นอกเกณฑ์',
+      text: res.message, confirmButtonColor: '#3b82f6'
+    });
+    loadTemperaturePage();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function loadTemperatureHistory() {
+  var pid = document.getElementById('temp-filter').value;
+  call('getTemperatureRecords', 100, pid).then(function (rows) {
+    document.getElementById('temp-history').innerHTML = (rows && rows.length) ? (
+      '<div class="tbl-wrap tbl-scroll"><table class="tbl"><thead><tr>' +
+      '<th>วันที่/เวลา</th><th>จุดวัด</th><th>รอบ</th><th class="num">ค่าที่วัดได้</th><th>สถานะ</th><th>ผู้บันทึก</th>' +
+      '</tr></thead><tbody>' + rows.map(function (r) {
+        return '<tr><td style="white-space:nowrap">' + esc(r.date) + '<div class="hint">' + esc(r.time) + ' น.</div></td>' +
+          '<td>' + esc(r.pointName) + '<div class="hint">' + esc(r.type) + '</div></td>' +
+          '<td>' + esc(r.session) + '</td>' +
+          '<td class="num">' + nf(r.v1, 1) + ' ' + esc(r.m1Unit) +
+          (r.v2 !== null ? '<div class="hint">' + nf(r.v2, 1) + ' ' + esc(r.m2Unit) + '</div>' : '') + '</td>' +
+          '<td>' + statusPill(r.overall) + (r.note ? '<div class="hint">' + esc(r.note) + '</div>' : '') + '</td>' +
+          '<td>' + esc(r.by) + (r.channel === 'QR' ? '<div><span class="pill p-info">QR</span></div>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div>'
+    ) : emptyBox('ยังไม่มีประวัติการบันทึก', 'fa-clock-rotate-left');
+  }).catch(alertError);
+}
+
+function loadTemperatureChart() {
+  var pid = document.getElementById('temp-chart-point').value;
+  if (!pid) return;
+  var rEl = document.getElementById('temp-chart-range');
+  var range = rEl ? Number(rEl.value) : 30;
+  call('getTemperatureChart', pid, range).then(function (d) {
+    withChart('temp-chart', function () { drawTempChart(d); });
+  }).catch(alertError);
+}
+
+function drawTempChart(d) {
+    var ctx = document.getElementById('temp-chart');
+    if (APP.charts.temp) APP.charts.temp.destroy();
+    var msg = document.getElementById('temp-chart-msg');
+    if (!d.rows.length) {
+      chartAnchor(ctx).style.display = 'none';
+      if (msg) msg.innerHTML = emptyBox('ยังไม่มีการบันทึกในช่วงที่เลือก — ลองเปลี่ยนเป็น "ทั้งหมด"', 'fa-chart-line');
+      return;
+    }
+    chartAnchor(ctx).style.display = '';
+    if (msg) msg.innerHTML = '';
+    var p = d.point;
+    var n = d.rows.length;
+    function flat(v) { var a = []; for (var i = 0; i < n; i++) a.push(v); return a; }
+
+    /* แถบเกณฑ์: วาดพื้นที่ระหว่างต่ำสุด-สูงสุดเป็นสีจาง แล้วขีดเส้นประทับขอบบน-ล่าง
+       ค่าทั้งหมดดึงจากที่ตั้งไว้ในหน้า จุดวัด & QR ของจุดนั้นโดยตรง */
+    var ds = [
+      { label: 'ขอบบนเกณฑ์ ' + p.m1Label, data: flat(p.m1Max),
+        borderColor: 'rgba(16,185,129,.55)', borderWidth: 1.5, borderDash: [6, 4],
+        pointRadius: 0, fill: '+1', backgroundColor: 'rgba(16,185,129,.10)', order: 9 },
+      { label: 'ขอบล่างเกณฑ์ ' + p.m1Label, data: flat(p.m1Min),
+        borderColor: 'rgba(16,185,129,.55)', borderWidth: 1.5, borderDash: [6, 4],
+        pointRadius: 0, fill: false, order: 9 },
+      { label: p.m1Label, data: d.rows.map(function (r) { return r.v1; }),
+        borderColor: '#0891b2', backgroundColor: '#0891b2', tension: .3, fill: false,
+        borderWidth: 2.5, pointRadius: 3, pointHoverRadius: 6,
+        pointBackgroundColor: '#0891b2', pointBorderColor: '#fff', pointBorderWidth: 1.5, order: 1 }
+    ];
+
+    if (p.use2) {
+      ds.push(
+        { label: 'ขอบบนเกณฑ์ ' + p.m2Label, data: flat(p.m2Max),
+          borderColor: 'rgba(139,92,246,.5)', borderWidth: 1.5, borderDash: [3, 3],
+          pointRadius: 0, fill: '+1', backgroundColor: 'rgba(139,92,246,.09)', order: 9 },
+        { label: 'ขอบล่างเกณฑ์ ' + p.m2Label, data: flat(p.m2Min),
+          borderColor: 'rgba(139,92,246,.5)', borderWidth: 1.5, borderDash: [3, 3],
+          pointRadius: 0, fill: false, order: 9 },
+        { label: p.m2Label, data: d.rows.map(function (r) { return r.v2; }),
+          borderColor: '#7c3aed', backgroundColor: '#7c3aed', tension: .3, fill: false,
+          borderWidth: 2.5, pointRadius: 3, pointHoverRadius: 6,
+          pointBackgroundColor: '#7c3aed', pointBorderColor: '#fff', pointBorderWidth: 1.5, order: 1 }
+      );
+    }
+
+    var ruleText = p.m1Label + ' ' + nf(p.m1Min, 1) + ' ถึง ' + nf(p.m1Max, 1) + ' ' + p.m1Unit +
+      (p.use2 ? ' · ' + p.m2Label + ' ' + nf(p.m2Min, 1) + ' ถึง ' + nf(p.m2Max, 1) + ' ' + p.m2Unit : '');
+    var rEl = document.getElementById('temp-chart-rule');
+    if (rEl) {
+      rEl.innerHTML = '<span class="rule-chip"><i class="fas fa-ruler-horizontal"></i> เกณฑ์ที่ตั้งไว้: <b>' +
+        esc(ruleText) + '</b></span>' +
+        '<span class="hint">แถบสีจางคือช่วงที่ยอมรับได้ · แก้เกณฑ์ได้ที่เมนู จุดวัด &amp; QR</span>';
+    }
+
+    APP.charts.temp = new Chart(ctx, {
+      type: 'line',
+      data: { labels: d.rows.map(function (r) { return r.label; }), datasets: ds },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: {
+              boxWidth: 11, usePointStyle: true, pointStyle: 'rectRounded',
+              font: { family: 'Noto Sans Thai', size: 10 },
+              /* ซ่อนเส้นขอบเกณฑ์ออกจากคำอธิบาย เหลือแค่ค่าที่วัดได้ ไม่ให้รก */
+              filter: function (it) { return it.text.indexOf('ขอบ') !== 0; }
+            }
+          },
+          tooltip: {
+            filter: function (it) { return it.dataset.label.indexOf('ขอบ') !== 0; },
+            callbacks: {
+              afterBody: function () { return 'เกณฑ์ ' + ruleText; }
+            }
+          },
+          title: {
+            display: true,
+            text: 'พบค่าผิดเกณฑ์ ' + d.outCount + ' ครั้ง (' + d.rangeLabel + ' · ' + d.rows.length + ' ครั้งที่บันทึก)',
+            font: { family: 'Noto Sans Thai', size: 12 }
+          }
+        },
+        scales: {
+          x: { ticks: { maxTicksLimit: 8, font: { family: 'Noto Sans Thai', size: 9 } } },
+          y: { ticks: { font: { family: 'Noto Sans Thai', size: 10 } } }
+        }
+      }
+    });
+}
+
+/* ===================== แบบบันทึกอุณหภูมิรายเดือน (พิมพ์) ===================== */
+var TEMPLOG = null;
+
+function loadTempLog() {
+  var m = document.getElementById('templog-month').value;
+  if (!m) { toast('กรุณาเลือกเดือน', 'warn'); return; }
+  var pid = document.getElementById('templog-point').value;
+  veil(true, 'กำลังจัดแบบบันทึก', 'ไล่ข้อมูลทั้งเดือน');
+  call('getTempLogSheet', m, pid).then(function (d) {
+    veil(false);
+    TEMPLOG = d;
+    document.getElementById('templog-actions').classList.remove('d-none');
+    document.getElementById('templog-sign').innerHTML =
+      signEditorHtml('templog', 'ผู้บันทึก / ผู้รับผิดชอบ', 'ผู้ตรวจสอบ', 'renderTempLog');
+    /* ถ้าไม่มีจุดไหนวัดสองค่าเลย ตัวเลือกช่องแช่แข็งก็ไม่มีความหมาย */
+    var anyTwo = d.points.some(function (x) { return x.use2; });
+    var selSer = document.getElementById('templog-series');
+    if (selSer) {
+      selSer.disabled = !anyTwo;
+      if (!anyTwo) selSer.value = 'm1';
+    }
+    tlSyncOptions();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/** ค่าหนึ่งช่อง — ติดสีเมื่อผิดเกณฑ์ เพื่อให้เห็นทันทีตอนพลิกแฟ้ม */
+function tlCell(c, key, statusKey) {
+  if (!c) return '<td class="tl-blank"></td>';
+  var v = c[key];
+  if (v === null || v === undefined || v === '') return '<td class="tl-blank"></td>';
+  var bad = c[statusKey] && c[statusKey] !== 'ปกติ';
+  return '<td class="tl-v' + (bad ? ' tl-bad' : '') + '">' + nfq(v) + '</td>';
+}
+
+/**
+ * ย่อชื่อผู้บันทึกให้พอดีหนึ่งบรรทัดในตาราง
+ * ตัดคำนำหน้าออก เหลือชื่อจริง + อักษรแรกของนามสกุล
+ * ชื่อเต็มพิมพ์ไว้ใต้ตารางแล้ว จึงไม่เสียข้อมูล
+ */
+function tlShortName(name) {
+  var s = String(name || '').trim();
+  if (!s) return '';
+  s = s.replace(/^(นาย|นางสาว|นาง|น\.ส\.|ด\.ช\.|ด\.ญ\.|ดร\.|ภก\.|ภญ\.|พญ\.|นพ\.)\s*/, '');
+  var parts = s.split(/\s+/);
+  if (parts.length < 2) return parts[0] || '';
+  return parts[0] + ' ' + parts[1].charAt(0) + '.';
+}
+
+/** หัวคอลัมน์ค่าที่วัด — ตัดคำว่า "อุณหภูมิ" ออกให้สั้นลง แต่ยังรู้ว่าวัดอะไร */
+function tlShortLabel(label, unit) {
+  var s = String(label || '').replace(/^อุณหภูมิ/, '').trim();
+  if (!s) s = String(label || '').trim();
+  return unit ? s + ' (' + unit + ')' : s;
+}
+
+function tlRuleText(p) {
+  var s = p.m1Label + ' ' + nfq(p.m1Min) + ' ถึง ' + nfq(p.m1Max) + ' ' + p.m1Unit;
+  if (p.use2) s += ' · ' + p.m2Label + ' ' + nfq(p.m2Min) + ' ถึง ' + nfq(p.m2Max) + ' ' + p.m2Unit;
+  return s;
+}
+
+/* ---------- รูปแบบกราฟ — ตามแบบฟอร์มกระดาษของกระทรวง ----------
+ * แกนตั้งคือองศา บรรทัดละ 1 องศา แกนนอนคือวันที่ 1..สิ้นเดือน แยกช่องเช้า/บ่าย
+ * ลากเป็นเส้นต่อเนื่องตามลำดับที่บันทึกจริง ขาดวันไหนเส้นจะขาดตรงนั้น
+ * วาดด้วย SVG เพื่อให้เส้น จุด และเส้นตารางตรงกันเป๊ะทุกขนาดกระดาษ
+ */
+var TL_SERIES = {
+  m1: { key: 'v1', status: 's1', color: '#0f766e', band: 'rgba(13,148,136,.12)' },
+  m2: { key: 'v2', status: 's2', color: '#6d28d9', band: 'rgba(109,40,217,.12)' }
+};
+
+/**
+ * อักษรย่อรอบบันทึกสำหรับหัวตารางที่แคบมาก (ช่องละไม่ถึง 8px จึงใส่ได้ตัวเดียว)
+ *
+ * หาจาก "คำสำคัญที่อยู่ตรงไหนก็ได้ในชื่อ" ไม่ใช่ตัดตัวอักษรแรก
+ * เพราะชื่อรอบที่ตั้งไว้จริงมักมีคำว่า "รอบ" นำหน้า —
+ * "รอบเช้า" กับ "รอบบ่าย" ถ้าตัดตัวแรกจะได้ "ร" เหมือนกันทั้งคู่ แยกไม่ออก
+ */
+var TL_SESSION_WORDS = [
+  ['เช้า', 'ช'],
+  ['บ่าย', 'บ'],
+  ['เที่ยง', 'ท'],
+  ['กลางวัน', 'ก'],
+  ['เย็น', 'ย'],
+  ['ค่ำ', 'ค'],
+  ['ดึก', 'ด'],
+  ['กลางคืน', 'น']
+];
+
+function tlSessionShort(s) {
+  var t = String(s || '').trim();
+  if (!t) return '';
+  for (var i = 0; i < TL_SESSION_WORDS.length; i++) {
+    if (t.indexOf(TL_SESSION_WORDS[i][0]) > -1) return TL_SESSION_WORDS[i][1];
+  }
+  /* ชื่อแบบ "รอบที่ 1" / "ครั้งที่ 2" — ใช้ตัวเลขในชื่อ ตรงและไม่ชนกัน */
+  var num = t.match(/\d+/);
+  if (num) return num[0];
+  /* ไม่เข้าคำไหนเลย — ตัดคำว่า "รอบ" และสระหน้าออกก่อนค่อยเอาตัวแรก */
+  t = t.replace(/^รอบ\s*/, '').replace(/^[เแโใไ]/, '');
+  return t.charAt(0) || String(s).charAt(0);
+}
+
+/**
+ * อักษรย่อของทุกรอบในจุดวัดหนึ่ง โดยรับประกันว่า "ไม่ซ้ำกัน"
+ * ถ้าชื่อรอบแปลกจนย่อแล้วชนกัน จะใส่เลขลำดับแทน เพื่อไม่ให้อ่านผิดรอบ
+ */
+function tlSessionAbbr(p) {
+  var used = {}, out = [];
+  (p.sessions || []).forEach(function (s, i) {
+    var a = tlSessionShort(s);
+    if (!a || used[a]) a = String(i + 1);
+    used[a] = true;
+    out.push(a);
+  });
+  return out;
+}
+
+function tlSeriesList(p, mode) {
+  var list = [];
+  if (mode !== 'm2') {
+    list.push({ id: 'm1', label: p.m1Label, unit: p.m1Unit, min: p.m1Min, max: p.m1Max });
+  }
+  if (p.use2 && mode !== 'm1') {
+    list.push({ id: 'm2', label: p.m2Label, unit: p.m2Unit, min: p.m2Min, max: p.m2Max });
+  }
+  return list;
+}
+
+/** ช่วงแกนตั้ง — ใช้สเกลราชการ +10..-25 ได้ หรือย่อให้พอดีข้อมูลจริง */
+function tlScale(p, series, official) {
+  if (official) return { lo: -25, hi: 10 };
+  var vals = [];
+  series.forEach(function (s) {
+    vals.push(s.min, s.max);
+    var k = TL_SERIES[s.id].key;
+    p.days.forEach(function (day) {
+      day.cells.forEach(function (c) {
+        if (c && c[k] !== null && c[k] !== undefined && c[k] !== '') vals.push(Number(c[k]));
+      });
+    });
+  });
+  if (!vals.length) return { lo: 0, hi: 10 };
+  var lo = Math.floor(Math.min.apply(null, vals)) - 2;
+  var hi = Math.ceil(Math.max.apply(null, vals)) + 2;
+  while (hi - lo < 12) { hi++; lo--; }
+  return { lo: lo, hi: hi };
+}
+
+function tlGraphSvg(p, d, mode, official) {
+  var series = tlSeriesList(p, mode);
+  var sc = tlScale(p, series, official);
+  var rows = sc.hi - sc.lo;
+  var cols = p.days.length * p.sessions.length;
+
+  var AXIS = 36, COLW = 900 / cols;
+  var HEAD = 30;                       /* แถบวันที่ + ช/บ */
+  var VAL = 44, BY = 50, CHK = 18;     /* ค่าที่อ่านได้ / ผู้บันทึก / ผู้ตรวจ */
+  var W = AXIS + cols * COLW + 4;
+
+  /* ความสูงต่อ 1 องศา — คิดย้อนจากสัดส่วนที่พิมพ์ลง A4 แนวนอนได้พอดีหนึ่งหน้า
+   * สเกลเต็ม 35 องศาจะได้บรรทัดบางพอดี ส่วนสเกลย่อไม่กี่องศาจะได้บรรทัดหนาขึ้น
+   * ไม่ปล่อยให้สูงเกินหรือเตี้ยจนอ่านไม่ออก */
+  var ROWH = (0.52 * W - (HEAD + VAL + BY + CHK + 2)) / Math.max(rows, 1);
+  ROWH = Math.max(7, Math.min(22, ROWH));
+
+  var top = HEAD, plotH = rows * ROWH;
+  var H = top + plotH + VAL + BY + CHK + 2;
+
+  function x(i) { return AXIS + i * COLW + COLW / 2; }
+  function y(v) { return top + (sc.hi - Number(v)) * ROWH; }
+
+  var s = [];
+  s.push('<svg class="tl-svg" viewBox="0 0 ' + W.toFixed(1) + ' ' + H.toFixed(1) +
+    '" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">');
+
+  /* แถบช่วงที่ยอมรับได้ วาดก่อนเส้นตารางเพื่อไม่ให้บังเส้น */
+  series.forEach(function (ser) {
+    var yTop = y(Math.min(ser.max, sc.hi)), yBot = y(Math.max(ser.min, sc.lo));
+    if (yBot > yTop) {
+      s.push('<rect x="' + AXIS + '" y="' + yTop.toFixed(1) + '" width="' + (cols * COLW).toFixed(1) +
+        '" height="' + (yBot - yTop).toFixed(1) + '" fill="' + TL_SERIES[ser.id].band + '"/>');
+    }
+  });
+
+  /* เส้นตารางแนวนอน + ป้ายองศา */
+  for (var v = sc.hi; v >= sc.lo; v--) {
+    var yy = y(v);
+    s.push('<line x1="' + AXIS + '" y1="' + yy.toFixed(1) + '" x2="' + (W - 4).toFixed(1) +
+      '" y2="' + yy.toFixed(1) + '" class="' + (v === 0 ? 'tl-g0' : 'tl-g') + '"/>');
+    s.push('<text x="' + (AXIS - 4) + '" y="' + (yy + 3).toFixed(1) + '" class="tl-ax">' + v + '</text>');
+  }
+  s.push('<line x1="' + AXIS + '" y1="' + (top + plotH).toFixed(1) + '" x2="' + (W - 4).toFixed(1) +
+    '" y2="' + (top + plotH).toFixed(1) + '" class="tl-g0"/>');
+
+  /* เส้นตารางแนวตั้ง — เส้นหนาคั่นระหว่างวัน เส้นบางคั่นรอบเช้า/บ่าย */
+  var per = p.sessions.length;
+  for (var i = 0; i <= cols; i++) {
+    var xx = AXIS + i * COLW;
+    s.push('<line x1="' + xx.toFixed(1) + '" y1="' + top + '" x2="' + xx.toFixed(1) +
+      '" y2="' + (top + plotH + VAL + BY + CHK).toFixed(1) +
+      '" class="' + (i % per === 0 ? 'tl-g0' : 'tl-g') + '"/>');
+  }
+  s.push('<line x1="' + AXIS + '" y1="0" x2="' + AXIS + '" y2="' +
+    (top + plotH + VAL + BY + CHK).toFixed(1) + '" class="tl-g0"/>');
+
+  /* หัวตาราง — เลขวันที่คร่อมช่องของวันนั้น แล้วอักษรย่อรอบบันทึกใต้ลงมา */
+  var abbr = tlSessionAbbr(p);
+  s.push('<line x1="0" y1="0" x2="' + (W - 4).toFixed(1) + '" y2="0" class="tl-g0"/>');
+  s.push('<line x1="0" y1="' + (HEAD / 2) + '" x2="' + (W - 4).toFixed(1) + '" y2="' + (HEAD / 2) + '" class="tl-g0"/>');
+  s.push('<text x="' + (AXIS / 2) + '" y="' + (HEAD / 2 - 4) + '" class="tl-hd tl-mid">วันที่</text>');
+  s.push('<text x="' + (AXIS / 2) + '" y="' + (HEAD - 4) + '" class="tl-hd tl-mid">รอบ</text>');
+  p.days.forEach(function (day, di) {
+    var x0 = AXIS + di * per * COLW;
+    s.push('<text x="' + (x0 + per * COLW / 2).toFixed(1) + '" y="' + (HEAD / 2 - 4) +
+      '" class="tl-hd tl-mid">' + day.day + '</text>');
+    if (di > 0) s.push('<line x1="' + x0.toFixed(1) + '" y1="0" x2="' + x0.toFixed(1) +
+      '" y2="' + (HEAD / 2) + '" class="tl-g0"/>');
+    p.sessions.forEach(function (ses, si) {
+      s.push('<text x="' + x(di * per + si).toFixed(1) + '" y="' + (HEAD - 4) +
+        '" class="tl-hd tl-mid">' + esc(abbr[si]) + '</text>');
+    });
+  });
+
+  /* เส้นข้อมูล — ตัดเส้นตรงช่องที่ไม่ได้บันทึก ให้เห็นว่าขาดวันไหน */
+  series.forEach(function (ser) {
+    var meta = TL_SERIES[ser.id];
+    var seg = [], segs = [], dots = [];
+    p.days.forEach(function (day, di) {
+      day.cells.forEach(function (c, si) {
+        var idx = di * per + si;
+        var val = c ? c[meta.key] : null;
+        if (val === null || val === undefined || val === '') { if (seg.length) { segs.push(seg); seg = []; } return; }
+        var px = x(idx), py = y(val);
+        seg.push(px.toFixed(1) + ',' + py.toFixed(1));
+        dots.push({ x: px, y: py, bad: c[meta.status] && c[meta.status] !== 'ปกติ' });
+      });
+    });
+    if (seg.length) segs.push(seg);
+    segs.forEach(function (g) {
+      if (g.length < 2) return;
+      s.push('<polyline points="' + g.join(' ') + '" fill="none" stroke="' + meta.color +
+        '" stroke-width="1.3" stroke-linejoin="round"/>');
+    });
+    dots.forEach(function (o) {
+      if (o.bad) {
+        s.push('<circle cx="' + o.x.toFixed(1) + '" cy="' + o.y.toFixed(1) +
+          '" r="2.6" fill="#dc2626" stroke="#fff" stroke-width=".7"/>');
+      } else {
+        var r = 2;
+        s.push('<path d="M' + (o.x - r).toFixed(1) + ' ' + (o.y - r).toFixed(1) + 'L' + (o.x + r).toFixed(1) +
+          ' ' + (o.y + r).toFixed(1) + 'M' + (o.x + r).toFixed(1) + ' ' + (o.y - r).toFixed(1) + 'L' +
+          (o.x - r).toFixed(1) + ' ' + (o.y + r).toFixed(1) + '" stroke="' + meta.color + '" stroke-width="1.2"/>');
+      }
+    });
+  });
+
+  /* แถวค่าที่อ่านได้ / ผู้บันทึก — ตัวหนังสือหมุนตั้ง เพราะช่องแคบมาก */
+  var yVal = top + plotH, yBy = yVal + VAL, yChk = yBy + BY;
+  [[yVal, 'ค่าที่อ่านได้'], [yBy, 'ผู้บันทึก'], [yChk, 'ผู้ตรวจ']].forEach(function (pair) {
+    s.push('<line x1="0" y1="' + pair[0].toFixed(1) + '" x2="' + (W - 4).toFixed(1) +
+      '" y2="' + pair[0].toFixed(1) + '" class="tl-g0"/>');
+  });
+  s.push('<line x1="0" y1="' + (yChk + CHK).toFixed(1) + '" x2="' + (W - 4).toFixed(1) +
+    '" y2="' + (yChk + CHK).toFixed(1) + '" class="tl-g0"/>');
+  s.push('<text x="' + (AXIS - 3) + '" y="' + (yVal + VAL / 2) + '" class="tl-hd" text-anchor="end">ค่าที่อ่าน</text>');
+  s.push('<text x="' + (AXIS - 3) + '" y="' + (yBy + BY / 2) + '" class="tl-hd" text-anchor="end">ผู้บันทึก</text>');
+  s.push('<text x="' + (AXIS - 3) + '" y="' + (yChk + CHK / 2 + 3) + '" class="tl-hd" text-anchor="end">ผู้ตรวจ</text>');
+
+  p.days.forEach(function (day, di) {
+    day.cells.forEach(function (c, si) {
+      var px = x(di * per + si);
+      if (!c) return;
+      var txt = series.map(function (ser) {
+        var val = c[TL_SERIES[ser.id].key];
+        return (val === null || val === undefined || val === '') ? '' : nfq(val);
+      }).filter(Boolean).join('/');
+      if (txt) {
+        s.push('<text transform="translate(' + px.toFixed(1) + ',' + (yVal + VAL - 3).toFixed(1) +
+          ') rotate(-90)" class="tl-val">' + esc(txt) + '</text>');
+      }
+      if (c.by) {
+        s.push('<text transform="translate(' + px.toFixed(1) + ',' + (yBy + BY - 3).toFixed(1) +
+          ') rotate(-90)" class="tl-sig">' + esc(tlShortName(c.by)) + '</text>');
+      }
+    });
+  });
+
+  s.push('</svg>');
+  return s.join('');
+}
+
+/** คำอธิบายอักษรย่อรอบบันทึก เช่น "ช = เช้า · บ = บ่าย" */
+function tlSessionKey(p) {
+  var abbr = tlSessionAbbr(p);
+  return p.sessions.map(function (s, i) {
+    return abbr[i] + ' = ' + s + ' ' + tlSesTime(p, s);
+  }).join(' · ');
+}
+
+function tlLegendHtml(p, mode) {
+  return '<div class="tl-legend">' + tlSeriesList(p, mode).map(function (ser) {
+    return '<span><i style="background:' + TL_SERIES[ser.id].color + '"></i>' + esc(ser.label) +
+      ' — เกณฑ์ ' + nfq(ser.min) + ' ถึง ' + nfq(ser.max) + ' ' + esc(ser.unit) + '</span>';
+  }).join('') +
+    '<span class="tl-lg-ses"><b>รอบ</b> ' + esc(tlSessionKey(p)) + '</span>' +
+    '<span class="tl-lg-x">✕ = ค่าที่บันทึก</span>' +
+    '<span class="tl-lg-bad"><i style="background:#dc2626;border-radius:50%"></i>ค่าผิดเกณฑ์</span>' +
+    '<span class="tl-lg-gap">เส้นขาด = วันที่ยังไม่ได้บันทึก</span></div>';
+}
+
+function tlGraphHtml(p, d, mode, official) {
+  var cfg = APP.cfg || {};
+  var series = tlSeriesList(p, mode);
+  var issues = p.issues.length
+    ? '<table class="tl-tbl tl-tbl-issue"><thead><tr><th>วันที่</th><th>รอบ</th><th>เวลา</th>' +
+      '<th>ค่าที่วัดได้</th><th>การแก้ไขที่ดำเนินการ</th><th>ผู้บันทึก</th></tr></thead><tbody>' +
+      p.issues.map(function (x2) {
+        var val = nfq(x2.v1) + ' ' + esc(p.m1Unit) + (x2.s1 && x2.s1 !== 'ปกติ' ? ' (' + esc(x2.s1) + ')' : '');
+        if (p.use2 && x2.v2 !== null) {
+          val += ' / ' + nfq(x2.v2) + ' ' + esc(p.m2Unit) + (x2.s2 && x2.s2 !== 'ปกติ' ? ' (' + esc(x2.s2) + ')' : '');
+        }
+        return '<tr><td>' + esc(x2.date) + '</td><td>' + esc(x2.session) + '</td><td>' + esc(x2.time) + '</td>' +
+          '<td class="tl-bad">' + val + '</td><td class="tl-note">' + esc(x2.note || '') + '</td>' +
+          '<td>' + esc(x2.by) + '</td></tr>';
+      }).join('') + '</tbody></table>'
+    : '<div class="tl-ok">เดือนนี้ไม่พบค่าที่อยู่นอกเกณฑ์</div>';
+
+  var ruleLine = series.map(function (ser) {
+    return esc(ser.label) + ' ' + nfq(ser.min) + ' ถึง ' + nfq(ser.max) + ' ' + esc(ser.unit);
+  }).join(' · ');
+
+  return '<section class="tl-page tl-page-graph">' +
+    '<div class="tl-head">' +
+      '<div class="tl-org">' + esc(cfg.orgName || '') + (cfg.orgParent ? ' · ' + esc(cfg.orgParent) : '') + '</div>' +
+      '<div class="tl-title">แบบบันทึกอุณหภูมิ' + (p.type ? esc(p.type.replace(/^จุดวัด\s*/, '')) : '') + '</div>' +
+      '<div class="tl-month">ประจำเดือน ' + esc(d.monthName) + ' พ.ศ. ' + d.yearBE +
+        ' · ' + esc(p.name) + (p.location ? ' (' + esc(p.location) + ')' : '') + '</div>' +
+    '</div>' +
+    /* สรุปวางไว้เหนือกราฟ เพื่อให้แผ่นกราฟจบในตัวเองหนึ่งหน้า */
+    '<div class="tl-sum tl-sum-3 tl-sum-tight">' +
+      '<div><span>บันทึกแล้ว</span><b>' + nf(p.recorded) + ' / ' + nf(p.expected) + ' ครั้ง (' + p.percent + '%)</b></div>' +
+      '<div><span>ยังไม่ได้บันทึก</span><b>' + nf(p.missing) + ' ครั้ง</b></div>' +
+      '<div><span>ผิดเกณฑ์</span><b>' + nf(p.abnormal) + ' ครั้ง</b></div>' +
+    '</div>' +
+    tlLegendHtml(p, mode) +
+    tlGraphSvg(p, d, mode, official) +
+    /* คำชี้แจงและช่องลงนามขึ้นแผ่นใหม่ เพราะแผ่นกราฟเต็มหน้าพอดีอยู่แล้ว */
+    '<div class="tl-break"></div>' +
+    '<div class="tl-cont">' + esc(p.name) + ' · ประจำเดือน ' + esc(d.monthName) + ' ' + d.yearBE +
+      ' — สรุปและคำชี้แจงแนบท้าย</div>' +
+    '<div class="tl-issues"><div class="tl-sub">รายการที่ผิดเกณฑ์และการแก้ไขที่ดำเนินการ</div>' + issues + '</div>' +
+    '<div class="tl-notes"><div class="tl-sub">คำชี้แจง</div><ol>' +
+      '<li>แต่ละวันแบ่งเป็น ' + p.sessions.length + ' รอบ — ' + esc(tlSessionKey(p)) + '</li>' +
+      '<li>เกณฑ์อุณหภูมิที่ยอมรับได้ — ' + ruleLine + '</li>' +
+      '<li>บันทึกทุกวัน จุด ✕ ที่ค่าที่อ่านได้ แล้วลากเส้นต่อกับจุดก่อนหน้า</li>' +
+      '<li>เขียนค่าที่อ่านได้ลงในช่อง “ค่าที่อ่าน” พร้อมเซ็นชื่อกำกับให้อ่านง่าย</li>' +
+      '<li>หากอุณหภูมิผิดปกติ ให้แจ้งผู้รับผิดชอบงานวัคซีนทันที และบันทึกการแก้ไขไว้ในตารางด้านบน</li>' +
+    '</ol></div>' +
+    signPrintHtml('templog', 'ผู้บันทึก / ผู้รับผิดชอบ', 'ผู้ตรวจสอบ') +
+    '</section>';
+}
+
+function tlPointHtml(p, d) {
+  var cfg = APP.cfg || {};
+  var perSession = p.use2 ? 2 : 1;
+
+  /* หัวตารางสองชั้น — ชั้นบนคือรอบบันทึก ชั้นล่างคือค่าที่วัด */
+  var h1 = '<th rowspan="2" class="tl-day">วันที่</th><th rowspan="2" class="tl-dow">วัน</th>';
+  var h2 = '';
+  p.sessions.forEach(function (s) {
+    h1 += '<th colspan="' + (perSession + 1) + '">' + esc(s) + '</th>';
+    h2 += '<th>' + esc(tlShortLabel(p.m1Label, p.m1Unit)) + '</th>' +
+      (p.use2 ? '<th>' + esc(tlShortLabel(p.m2Label, p.m2Unit)) + '</th>' : '') +
+      '<th class="tl-by">ผู้บันทึก</th>';
+  });
+  h1 += '<th rowspan="2" class="tl-note">หมายเหตุ / การแก้ไข</th>';
+
+  var body = p.days.map(function (day) {
+    var tds = '';
+    day.cells.forEach(function (c) {
+      tds += tlCell(c, 'v1', 's1');
+      if (p.use2) tds += tlCell(c, 'v2', 's2');
+      tds += '<td class="tl-by" title="' + (c && c.by ? esc(c.by) : '') + '">' +
+        (c && c.by ? esc(tlShortName(c.by)) : '') + '</td>';
+    });
+    return '<tr' + (day.weekend ? ' class="tl-we"' : '') + '>' +
+      '<td class="tl-day">' + day.day + '</td>' +
+      '<td class="tl-dow">' + esc(day.dow) + '</td>' + tds +
+      '<td class="tl-note">' + esc(day.note || '') + '</td></tr>';
+  }).join('');
+
+  /* บรรทัดนี้มักตกไปอยู่หัวหน้าที่ 2 — ทำให้แผ่นที่หลุดจากแฟ้มยังรู้ว่าของจุดไหน เดือนไหน */
+  var sum = '<div class="tl-cont">' + esc(p.name) + ' · ประจำเดือน ' +
+      esc(d.monthName) + ' ' + d.yearBE + '</div>' +
+    '<div class="tl-sum">' +
+    '<div><span>บันทึกแล้ว</span><b>' + nf(p.recorded) + ' / ' + nf(p.expected) + ' ครั้ง (' + p.percent + '%)</b></div>' +
+    '<div><span>ยังไม่ได้บันทึก</span><b>' + nf(p.missing) + ' ครั้ง</b></div>' +
+    '<div><span>ผิดเกณฑ์</span><b>' + nf(p.abnormal) + ' ครั้ง</b></div>' +
+    '<div><span>' + esc(p.m1Label) + ' ต่ำสุด-สูงสุด</span><b>' +
+      (p.v1Min === null ? '-' : nfq(p.v1Min) + ' ถึง ' + nfq(p.v1Max) + ' ' + esc(p.m1Unit)) + '</b></div>' +
+    '<div><span>' + esc(p.m1Label) + ' เฉลี่ย</span><b>' +
+      (p.v1Avg === null ? '-' : nfq(p.v1Avg) + ' ' + esc(p.m1Unit)) + '</b></div>' +
+    (p.use2 ? '<div><span>' + esc(p.m2Label) + ' ต่ำสุด-สูงสุด</span><b>' +
+      (p.v2Min === null ? '-' : nfq(p.v2Min) + ' ถึง ' + nfq(p.v2Max) + ' ' + esc(p.m2Unit)) + '</b></div>' : '') +
+    '</div>';
+
+  var issues = p.issues.length
+    ? '<div class="tl-issues"><div class="tl-sub">รายการที่ผิดเกณฑ์และการแก้ไขที่ดำเนินการ</div>' +
+      '<table class="tl-tbl tl-tbl-issue"><thead><tr><th>วันที่</th><th>รอบ</th><th>เวลา</th>' +
+      '<th>ค่าที่วัดได้</th><th>การแก้ไขที่ดำเนินการ</th><th>ผู้บันทึก</th></tr></thead><tbody>' +
+      p.issues.map(function (x) {
+        var val = nfq(x.v1) + ' ' + esc(p.m1Unit) + (x.s1 && x.s1 !== 'ปกติ' ? ' (' + esc(x.s1) + ')' : '');
+        if (p.use2 && x.v2 !== null) {
+          val += ' / ' + nfq(x.v2) + ' ' + esc(p.m2Unit) + (x.s2 && x.s2 !== 'ปกติ' ? ' (' + esc(x.s2) + ')' : '');
+        }
+        return '<tr><td>' + esc(x.date) + '</td><td>' + esc(x.session) + '</td><td>' + esc(x.time) + '</td>' +
+          '<td class="tl-bad">' + val + '</td><td class="tl-note">' + esc(x.note || '') + '</td>' +
+          '<td>' + esc(x.by) + '</td></tr>';
+      }).join('') + '</tbody></table></div>'
+    : '<div class="tl-issues"><div class="tl-ok">เดือนนี้ไม่พบค่าที่อยู่นอกเกณฑ์</div></div>';
+
+  var who = p.recorders.length
+    ? '<div class="tl-who">ผู้บันทึกในเดือนนี้ — ' +
+        p.recorders.map(function (r) { return esc(r.name) + ' (' + nf(r.count) + ' ครั้ง)'; }).join(', ') +
+      '</div>'
+    : '';
+
+  return '<section class="tl-page">' +
+    '<div class="tl-head">' +
+      '<div class="tl-org">' + esc(cfg.orgName || '') + (cfg.orgParent ? ' · ' + esc(cfg.orgParent) : '') + '</div>' +
+      '<div class="tl-title">แบบบันทึกอุณหภูมิ' + (p.type ? ' — ' + esc(p.type) : '') + '</div>' +
+      '<div class="tl-month">ประจำเดือน ' + esc(d.monthName) + ' พ.ศ. ' + d.yearBE + '</div>' +
+    '</div>' +
+    '<div class="tl-meta">' +
+      '<div><span>จุดวัด</span> <b>' + esc(p.name) + '</b></div>' +
+      '<div><span>สถานที่ตั้ง</span> <b>' + esc(p.location || '-') + '</b></div>' +
+      '<div><span>เกณฑ์มาตรฐาน</span> <b>' + esc(tlRuleText(p)) + '</b></div>' +
+    '</div>' +
+    '<table class="tl-tbl"><thead><tr>' + h1 + '</tr><tr>' + h2 + '</tr></thead>' +
+    '<tbody>' + body + '</tbody></table>' +
+    sum + who + issues +
+    signPrintHtml('templog', 'ผู้บันทึก / ผู้รับผิดชอบ', 'ผู้ตรวจสอบ') +
+    '</section>';
+}
+
+function tlOpt() {
+  function v(id, dflt) { var el = document.getElementById(id); return el ? el.value : dflt; }
+  var off = document.getElementById('templog-official');
+  var blank = document.getElementById('templog-blank');
+  return {
+    format: v('templog-format', 'table'),
+    mode: v('templog-series', 'both'),
+    official: off ? off.checked : false,
+    blank: blank ? blank.checked : false
+  };
+}
+
+/* สีเส้นกราฟแบบบันทึกอุณหภูมิห้อง — เลี่ยงสีน้ำเงิน/แดง (ตรงกับเครื่องหมาย X) และสีเทา (กลืนกับเส้นตาราง) · จำในเครื่อง */
+var TL_LINE_COLORS = [['#7c3aed', 'ม่วง'], ['#ea580c', 'ส้ม'], ['#c026d3', 'บานเย็น'], ['#92400e', 'น้ำตาล'], ['#000000', 'ดำ']];
+function tlLineColor() {
+  var v = '';
+  try { v = localStorage.getItem('tl_linecolor') || ''; } catch (e) { }
+  return TL_LINE_COLORS.some(function (c) { return c[0] === v; }) ? v : TL_LINE_COLORS[0][0];
+}
+function tlLineChange(v) {
+  try { localStorage.setItem('tl_linecolor', v); } catch (e) { }
+  if (TEMPLOG) renderTempLog();
+}
+
+/** เปิด-ปิดตัวเลือกที่ใช้ได้เฉพาะรูปแบบกราฟ */
+function tlSyncOptions() {
+  var o = tlOpt();
+  var lw = document.getElementById('templog-line-wrap'), ls = document.getElementById('templog-line');
+  if (lw) lw.classList.toggle('d-none', o.format !== 'room');
+  if (ls && !ls.options.length) {
+    ls.innerHTML = TL_LINE_COLORS.map(function (c) { return '<option value="' + c[0] + '">' + c[1] + '</option>'; }).join('');
+    ls.value = tlLineColor();
+  }
+  var graph = o.format === 'graph';
+  ['templog-series-wrap', 'templog-official-wrap'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.classList.toggle('d-none', !graph);
+  });
+  var bw = document.getElementById('templog-blank-wrap');
+  /* ฟอร์มเปล่าใช้ได้ทั้งแบบห้องเก็บยาและกราฟเส้น (ตู้เย็น) */
+  if (bw) bw.classList.toggle('d-none', o.format === 'table');
+  if (TEMPLOG) renderTempLog();
+}
+
+function tlDocHtml(d, o) {
+  return d.points.map(function (p) {
+    /* ติ๊กฟอร์มเปล่า — ทุกจุดต้องไม่มีจุดข้อมูล รวมถึงตู้เย็นที่อยู่ในรายการ "ทุกจุด" */
+    if (o.format === 'room') return tlIsRoom(p) ? tlRoomHtml(p, d, o.blank) : (o.blank ? tlBlankFridgeHtml(p, d) : tlGraphHtml(p, d, 'both', false));
+    if (o.format === 'graph' && o.blank) return tlIsRoom(p) ? tlRoomHtml(p, d, true) : tlBlankFridgeHtml(p, d, o.mode, o.official);
+    return o.format === 'graph' ? tlGraphHtml(p, d, o.mode, o.official) : tlPointHtml(p, d);
+  }).join('');
+}
+
+/* ===================== แบบบันทึกอุณหภูมิห้องและความชื้นสัมพัทธ์ (หน้าเดียว) =====================
+ * ทำตามแบบฟอร์มกระดาษ "แบบบันทึกอุณหภูมิห้องและความชื้นสัมพัทธ์ (ปรับปรุง 1 ก.ค.66)"
+ * ตารางบน อุณหภูมิ: >30 (ชมพู) · 30–25 (เขียว) · 24–21, ≤20 (ฟ้า) — แถวละ 1 องศา
+ * ตารางล่าง ความชื้น: >70 (ชมพู) · 70–50 (เขียว) · 50–40 (ฟ้า) เส้นทุก 2 % · <40 (ฟ้า) · แถวผู้บันทึก
+ * แต่ละวันแบ่ง 2 ช่อง (เช้า/บ่าย) — เช้าใช้ X น้ำเงิน บ่ายใช้ X แดง เส้นเดียวต่อเนื่อง · เกินเกณฑ์ให้เขียนตัวเลขในแถวบนสุด
+ * ลงจุดจากข้อมูลจริงพร้อมเส้นกราฟ (เช้าสีแดง · เย็นสีน้ำเงิน ตามคำแนะนำในแบบฟอร์ม) หรือพิมพ์เป็นฟอร์มเปล่า
+ * จุดวัดที่ไม่ใช่ห้อง (ตู้เย็น) ใช้รูปแบบกราฟเส้นแทน
+ */
+function tlIsRoom(p) {
+  return !!p.use2 && String(p.m2Unit || '').indexOf('%') > -1;
+}
+
+var TLR_C = { pink: '#f6b8bf', green: '#cfe6c0', blue: '#c9dcf1', line: '#5b6676', thin: '#9aa5b1' };
+
+function tlRoomSvg(p, blank) {
+  var per = Math.max(1, p.sessions.length), cols = p.days.length * per;
+  var W = 1000, LW = 64, CW = (W - LW) / cols;
+  var F = String(PRINT_FAMILY).replace(/"/g, "'");
+  var abbr = blank ? ['ช', 'บ'] : tlSessionAbbr(p);
+  var HD1 = 12, HD2 = 14, HD3 = 12, HD = HD1 + HD2 + HD3;
+  var TR = 18;                                   /* แถวอุณหภูมิ */
+  var tRows = ['>30', '30', '29', '28', '27', '26', '25', '24', '23', '22', '21', '≤20'];
+  var tTop = HD, tBot = tTop + tRows.length * TR;
+  var hTop = tBot + HD, HR70 = 24, HS = 12, HR40 = 16, REC = 34;
+  var hPlot = hTop + HR70, hPlotBot = hPlot + 15 * HS, hBot = hPlotBot + HR40, H = hBot + REC;
+  var s = ['<svg class="tlr-svg" viewBox="0 0 ' + W + ' ' + H.toFixed(1) + '" xmlns="http://www.w3.org/2000/svg">'];
+  function T(x, y, str, size, o) {
+    o = o || {};
+    return '<text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" font-family="' + F + '" font-size="' + size + '" text-anchor="' + (o.a || 'middle') +
+      '" font-weight="' + (o.w || 700) + '" fill="' + (o.c || '#000') + '"' + (o.tr ? ' transform="' + o.tr + '"' : '') + '>' + str + '</text>';
+  }
+  function rect(y, h, fill) { s.push('<rect x="' + LW + '" y="' + y.toFixed(1) + '" width="' + (W - LW) + '" height="' + h.toFixed(1) + '" fill="' + fill + '"/>'); }
+  function hline(y, x0, w, thick) { s.push('<line x1="' + x0 + '" y1="' + y.toFixed(1) + '" x2="' + W + '" y2="' + y.toFixed(1) + '" stroke="' + (thick ? TLR_C.line : TLR_C.thin) + '" stroke-width="' + (thick ? 1 : .5) + '"/>'); }
+  function cx(i) { return LW + i * CW + CW / 2; }
+
+  /* หัวตาราง (ใช้ซ้ำสองตาราง) */
+  function header(y0, title) {
+    s.push(T(LW + (W - LW) / 2, y0 + HD1 - 2.5, 'วันที่ &#160;&#160;&#160;&#160;&#160;&#160;' + title, 9.5, { w: 500 }));
+    p.days.forEach(function (day, di) {
+      s.push(T(LW + (di + .5) * per * CW, y0 + HD1 + HD2 - 2.5, day.day, 10.5, { w: 500 }));
+      for (var si = 0; si < per; si++) s.push(T(cx(di * per + si), y0 + HD - 2.5, abbr[si] || '', 9, { w: 500 }));
+    });
+    hline(y0, 0, 0, true); hline(y0 + HD1, LW, 0, false); hline(y0 + HD1 + HD2, LW, 0, false);
+  }
+
+  /* ===== ตารางอุณหภูมิ ===== */
+  header(0, 'อุณหภูมิ');
+  rect(tTop, TR, TLR_C.pink);
+  rect(tTop + TR, 6 * TR, TLR_C.green);
+  rect(tTop + 7 * TR, 5 * TR, TLR_C.blue);
+  s.push(T(LW / 2, HD / 2 - 1, 'อุณหภูมิ', 12));
+  s.push(T(LW / 2, HD / 2 + 12, '( °C )', 11));
+  tRows.forEach(function (lab, i) {
+    var y = tTop + i * TR;
+    hline(y, 0, 0, true);
+    s.push(T(8, y + TR - 4.5, lab, 12, { a: 'start' }));
+  });
+  hline(tBot, 0, 0, true);
+
+  /* ===== ตารางความชื้น ===== */
+  header(tBot, 'ความชื้นสัมพัทธ์ห้อง');
+  rect(hTop, HR70, TLR_C.pink);
+  rect(hPlot, 10 * HS, TLR_C.green);
+  rect(hPlot + 10 * HS, 5 * HS + HR40, TLR_C.blue);
+  s.push(T(LW / 2, tBot + HD / 2 - 1, 'ความชื้น', 12));
+  s.push(T(LW / 2, tBot + HD / 2 + 12, 'สัมพัทธ์', 12));
+  hline(hTop, 0, 0, true);
+  s.push(T(8, hTop + HR70 - 6, '>70', 14, { a: 'start' }));
+  for (var k = 0; k <= 15; k++) {
+    var v = 70 - k * 2, y = hPlot + k * HS, major = v % 10 === 0;
+    hline(y, k === 0 || k === 15 ? 0 : LW, 0, major);
+    if (major && v < 70) {
+      s.push('<line x1="4" y1="' + y.toFixed(1) + '" x2="16" y2="' + y.toFixed(1) + '" stroke="#000" stroke-width="1.2"/>');
+      s.push(T(32, v === 40 ? y - 2 : y + 4.5, String(v), 13));
+    } else if (!major) {
+      s.push(T(LW - 4, y + 2.6, String(v), 7, { a: 'end', w: 500, c: '#334155' }));
+    }
+  }
+  hline(hPlotBot, 0, 0, true);
+  s.push(T(8, hPlotBot + HR40 - 3.5, '<40', 13, { a: 'start' }));
+  hline(hBot, 0, 0, true);
+  s.push(T(LW / 2, hBot + REC / 2 + 4, 'ผู้บันทึก', 11.5));
+  hline(H - .5, 0, 0, true);
+
+  /* เส้นตั้ง: เส้นหนาคั่นวัน · เส้นบางคั่นเช้า/เย็น · หัวตารางแถววันที่ไม่มีเส้นคั่นเช้า/เย็น */
+  [[0, tBot], [tBot, H]].forEach(function (blk) {
+    var y0 = blk[0], y1 = blk[1];
+    for (var i = 0; i <= cols; i++) {
+      var x = LW + i * CW, day = i % per === 0;
+      s.push('<line x1="' + x.toFixed(1) + '" y1="' + (y0 + (day ? HD1 : HD1 + HD2)).toFixed(1) + '" x2="' + x.toFixed(1) + '" y2="' + y1.toFixed(1) +
+        '" stroke="' + (day ? TLR_C.line : TLR_C.thin) + '" stroke-width="' + (day ? .9 : .5) + '"/>');
+    }
+  });
+  s.push('<line x1="0" y1="0" x2="0" y2="' + H + '" stroke="' + TLR_C.line + '" stroke-width="1.2"/>');
+  s.push('<line x1="' + LW + '" y1="0" x2="' + LW + '" y2="' + H + '" stroke="' + TLR_C.line + '" stroke-width="1"/>');
+  s.push('<line x1="' + W + '" y1="0" x2="' + W + '" y2="' + H + '" stroke="' + TLR_C.line + '" stroke-width="1.2"/>');
+
+  if (blank) { s.push('</svg>'); return s.join(''); }
+
+  /* ===== ลงจุดข้อมูล ===== */
+  function tY(v) {
+    if (v > 30.4) return null;                    /* เกิน — เขียนตัวเลขในแถว >30 */
+    if (v < 20.5) return tTop + 11 * TR + TR / 2; /* ≤20 */
+    return tTop + (1 + (30 - Math.round(v))) * TR + TR / 2;
+  }
+  function hY(v) {
+    if (v > 70) return null;
+    if (v < 40) return hPlotBot + HR40 / 2;
+    return hPlot + (70 - v) / 2 * HS;
+  }
+  /* เส้นเดียวต่อเนื่องตามลำดับเวลา (เช้า → บ่าย → เช้าวันถัดไป) · X น้ำเงิน = เช้า · X แดง = บ่าย
+     ช่องที่ไม่ได้บันทึกหรือค่าเกินกราฟจะตัดเส้น ไม่ลากข้ามให้ดูเหมือนมีข้อมูล */
+  var COL = ['#1d4ed8', '#dc2626', '#047857', '#7c3aed'];
+  function plot(key, mapY, overY, lowY, unitTxt) {
+    var pts = [], seg = [], marks = [];
+    p.days.forEach(function (day, di) {
+      for (var si = 0; si < per; si++) {
+        var c = day.cells[si], val = c ? c[key] : null;
+        if (val === null || val === undefined || val === '') { if (seg.length) { pts.push(seg); seg = []; } continue; }
+        var n = Number(val), x = cx(di * per + si), y = mapY(n);
+        if (y === null) {
+          s.push(T(x, overY, nfq(n), 8.5, { c: '#b91c1c', tr: 'rotate(-90 ' + x.toFixed(1) + ' ' + overY.toFixed(1) + ')' }));
+          if (seg.length) { pts.push(seg); seg = []; }
+          continue;
+        }
+        seg.push([x, y]);
+        var r = 2.3;
+        marks.push('<path d="M' + (x - r).toFixed(1) + ' ' + (y - r).toFixed(1) + 'L' + (x + r).toFixed(1) + ' ' + (y + r).toFixed(1) + 'M' + (x + r).toFixed(1) +
+          ' ' + (y - r).toFixed(1) + 'L' + (x - r).toFixed(1) + ' ' + (y + r).toFixed(1) + '" stroke="' + COL[si % COL.length] + '" stroke-width="1.3"/>');
+        if (lowY !== null && y === lowY) marks.push(T(x + 3.5, y + 2, nfq(n), 5, { a: 'start', c: '#1e3a8a' }));
+      }
+    });
+    if (seg.length) pts.push(seg);
+    pts.forEach(function (g) {
+      if (g.length > 1) s.push('<polyline points="' + g.map(function (q) { return q[0].toFixed(1) + ',' + q[1].toFixed(1); }).join(' ') +
+        '" fill="none" stroke="' + tlLineColor() + '" stroke-width="1.3"/>');
+    });
+    s.push(marks.join(''));
+  }
+  plot('v1', tY, tTop + TR / 2 + 3, tTop + 11 * TR + TR / 2);
+  plot('v2', hY, hTop + HR70 / 2 + 4, hPlotBot + HR40 / 2);
+  /* ผู้บันทึก */
+  p.days.forEach(function (day, di) {
+    day.cells.forEach(function (c, si) {
+      if (!c || !c.by) return;
+      var x = cx(di * per + si) + 2.4, y = H - 3;
+      s.push('<text transform="translate(' + x.toFixed(1) + ',' + y.toFixed(1) + ') rotate(-90)" font-family="' + F + '" font-size="6.6" fill="#334155">' +
+        esc(tlShortName(c.by)) + '</text>');
+    });
+  });
+  s.push('</svg>');
+  return s.join('');
+}
+
+function tlRoomHtml(p, d, blank) {
+  var cfg = APP.cfg || {};
+  var noFill = d.noMonth;
+  /* หน่วยงาน · จุดวัด · เดือน · พ.ศ. — ฟอร์มเปล่าเว้นเส้นประไว้เขียน */
+  var unit = noFill ? '.............................................' : esc(cfg.orgShort || cfg.orgName || '');
+  var spot = noFill ? '.............................................' : esc(p.name || '') + (p.location ? ' (' + esc(p.location) + ')' : '');
+  var mon = noFill ? '....................................' : esc(d.monthName);
+  var yr = noFill ? '..............................' : d.yearBE;
+  var page = '<section class="tl-page tlr-page">' +
+    '<div class="tlr-head"><span class="tlr-ic">🌡️</span><b>แบบบันทึกอุณหภูมิห้องและความชื้นสัมพัทธ์</b>' +
+      '<span>หน่วยงาน ' + unit + '</span><span>จุดวัด ' + spot + '</span><span>เดือน ' + mon + '</span><span>พ.ศ. ' + yr + '</span></div>' +
+    tlRoomSvg(p, blank) +
+    '<div class="tlr-notes">' +
+      '<div><b class="tlr-nh">หมายเหตุ :</b><ol>' +
+        '<li>เวลาในการบันทึกช่วงเช้า 09.00 น. และช่วงบ่าย 15.00 น.</li>' +
+        '<li>ช่วงเช้าใช้เครื่องหมาย X สีน้ำเงิน · ช่วงบ่ายใช้เครื่องหมาย X สีแดง — ถ้าอุณหภูมิและความชื้นสัมพัทธ์เกิน ให้บันทึกเป็นตัวเลข</li>' +
+        '<li>วันเสาร์-อาทิตย์ และวันหยุดนักขัตฤกษ์ ให้เจ้าหน้าที่ที่อยู่เวรเป็นผู้บันทึก</li>' +
+        '<li>ใช้ปากกาสีน้ำเงินทำเครื่องหมายช่วงเช้า และปากกาสีแดงทำเครื่องหมายช่วงบ่าย แล้วลากเส้นต่อจุดเป็นเส้นเดียวต่อเนื่องตามลำดับเวลา</li>' +
+      '</ol></div>' +
+      '<div><b class="tlr-nh"><u>แนวทางกรณีอุณหภูมิในคลังยาเกินมาตรฐานที่กำหนด ( &gt;30 °C )</u></b><ol>' +
+        '<li>อุณหภูมิในคลังยาจะอยู่ระหว่าง 25-30 องศาเซลเซียส</li>' +
+        '<li>ถ้าอุณหภูมิเกิน 30 องศาเซลเซียส ให้เปิดพัดลมเพดาน+พัดลมระบายอากาศเพื่อระบายอากาศ</li>' +
+        '<li>แจ้งช่างมาตรวจสอบเครื่องปรับอากาศกรณีมีเครื่องปรับอากาศและเครื่องปรับอากาศไม่ทำงาน</li>' +
+        '<li>ถ้าหากอุณหภูมิยังเกินอยู่ให้แจ้งหัวหน้าฝ่ายเภสัชกรรม เพื่อให้รับทราบถึงปัญหาและหาวิธีแก้ไข</li>' +
+      '</ol></div>' +
+      '<div><b class="tlr-nh"><u>แนวทางการแก้ไขกรณีความชื้นสัมพัทธ์เกินมาตรฐานที่กำหนด (&gt;70% RH )</u></b><ol>' +
+        '<li>ปรับเครื่องปรับอากาศให้อยู่ใน MODE DRY</li>' +
+        '<li>เปิดพัดลมเพื่อไล่ความชื้น</li>' +
+        '<li>ใช้เครื่องดูดความชื้น เพื่อดูดความชื้น (ในกรณีมีเครื่องดูดความชื้น)</li>' +
+        '<li>แจ้งเตือนไปยังแผนกผู้รับผิดชอบให้ตรวจสอบและการดำเนินการแก้ไข</li>' +
+        '<li>หากแก้ปัญหาดังกล่าวแล้วความชื้นยังไม่ได้มาตรฐานแจ้งเภสัชกรประจำคลัง เพื่อดำเนินการแจ้งหัวหน้าฝ่ายเภสัชกรรมชุมชน</li>' +
+      '</ol></div>' +
+    '</div></section>';
+  if (blank) return page;
+  /* แผ่นที่ 2: รายการผิดเกณฑ์ + ลงนาม */
+  var where = esc(p.name) + (p.location ? ' (' + esc(p.location) + ')' : '');
+  var month = esc(d.monthName) + ' พ.ศ. ' + d.yearBE;
+  var issues = p.issues.length
+    ? '<table class="tl-tbl tl-tbl-issue"><thead><tr><th>วันที่</th><th>รอบ</th><th>เวลา</th><th>ค่าที่วัดได้</th><th>การแก้ไขที่ดำเนินการ</th><th>ผู้บันทึก</th></tr></thead><tbody>' +
+      p.issues.map(function (x) {
+        var val = nfq(x.v1) + ' ' + esc(p.m1Unit) + (x.s1 && x.s1 !== 'ปกติ' ? ' (' + esc(x.s1) + ')' : '');
+        if (x.v2 !== null && x.v2 !== undefined) val += ' / ' + nfq(x.v2) + ' ' + esc(p.m2Unit) + (x.s2 && x.s2 !== 'ปกติ' ? ' (' + esc(x.s2) + ')' : '');
+        return '<tr><td>' + esc(x.date) + '</td><td>' + esc(x.session) + '</td><td>' + esc(x.time) + '</td><td class="tl-bad">' + val +
+          '</td><td class="tl-note">' + esc(x.note || '') + '</td><td>' + esc(x.by) + '</td></tr>';
+      }).join('') + '</tbody></table>'
+    : '<div class="tl-ok">เดือนนี้ไม่พบค่าที่อยู่นอกเกณฑ์</div>';
+  return page + '<section class="tl-page">' +
+    '<div class="tl-cont">' + where + ' · ประจำเดือน ' + month + ' — สรุปและคำชี้แจงแนบท้าย</div>' +
+    '<div class="tl-sum tl-sum-3 tl-sum-tight">' +
+      '<div><span>บันทึกแล้ว</span><b>' + nf(p.recorded) + ' / ' + nf(p.expected) + ' ครั้ง (' + p.percent + '%)</b></div>' +
+      '<div><span>ยังไม่ได้บันทึก</span><b>' + nf(p.missing) + ' ครั้ง</b></div>' +
+      '<div><span>ผิดเกณฑ์</span><b>' + nf(p.abnormal) + ' ครั้ง</b></div></div>' +
+    '<div class="tl-issues"><div class="tl-sub">รายการที่ผิดเกณฑ์และการแก้ไขที่ดำเนินการ</div>' + issues + '</div>' +
+    signPrintHtml('templog', 'ผู้บันทึก / ผู้รับผิดชอบ', 'ผู้ตรวจสอบ') + '</section>';
+}
+
+function renderTempLog() {
+  if (!TEMPLOG) return;
+  var o = tlOpt();
+  document.getElementById('templog-preview').innerHTML =
+    '<div class="tl-doc">' + tlDocHtml(TEMPLOG, o) + '</div>';
+}
+
+function printTempLog() {
+  if (!TEMPLOG) { toast('กรุณากดแสดงตัวอย่างก่อน', 'warn'); return; }
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  var d = TEMPLOG, o = tlOpt();
+  /* รูปแบบกราฟกว้างกว่าสูง จึงพิมพ์แนวนอน ส่วนรูปแบบตารางพิมพ์แนวตั้ง */
+  var page = o.format !== 'table'
+    ? '@page{size:A4 landscape;margin:8mm 10mm}'
+    : '@page{size:A4 portrait;margin:10mm 12mm}';
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">' +
+    '<title>แบบบันทึกอุณหภูมิ ' + esc(d.label) + '</title><style>' + page + printBaseCss() +
+    /* แบบบันทึกรายเดือนต้องจบในหน้าเดียว (31 วัน) ตารางจึงใช้ระยะบรรทัดชิดกว่าเอกสารอื่น */
+    pskCss(TL_PRINT_CSS, { lhMin: 1 }) + '</style></head><body>' +
+    tlDocHtml(d, o) +
+    '</body></html>');
+  w.document.close();
+  w.focus();
+  printWhenReady(w);
+}
+
+/* CSS ของหน้าพิมพ์ — แยกจาก Css.html เพราะเปิดในหน้าต่างใหม่ที่ไม่มีสไตล์ของแอป
+ * ตั้งเป็น A4 ตั้ง ตารางพอดี 31 แถวใน 1 หน้า */
+var TL_PRINT_CSS =
+  'body{font-family:"Sarabun","TH SarabunPSK","Tahoma",sans-serif;color:#000;font-size:11px;margin:0}' +
+  /* แบบห้องเก็บยา: สองกราฟในหน้าเดียว A4 แนวนอน */
+  '.tlr-head{display:flex;align-items:baseline;gap:14px;font-size:13px;margin:0 0 4px;flex-wrap:nowrap;white-space:nowrap}' +
+  '.tlr-head b{font-size:15px}.tlr-ic{font-size:15px}.tlr-rev{margin-left:auto;font-weight:700}' +
+  '.tlr-svg{width:100%;height:auto;display:block}' +
+  '.tlr-notes{display:grid;grid-template-columns:1fr 1fr 1.05fr;gap:8px;margin-top:5px;font-size:9.6px;line-height:1.35}' +
+  '.tlr-notes>div{border:1px dashed #94a3b8;padding:3px 6px}' +
+  '.tlr-notes ol{margin:2px 0 0;padding-left:15px}.tlr-nh{font-size:10px}' +
+  'section{page-break-after:always}section:last-child{page-break-after:auto}' +
+  '.tl-head{text-align:center;margin-bottom:6px}' +
+  '.tl-org{font-size:12px}.tl-title{font-size:15px;font-weight:700;margin-top:2px}' +
+  '.tl-month{font-size:12px}' +
+  '.tl-meta{display:grid;grid-template-columns:1fr 1fr;gap:1px 18px;font-size:11px;margin-bottom:5px}' +
+  '.tl-meta>div:last-child{grid-column:1/-1}' +
+  '.tl-meta span{color:#333}' +
+  '.tl-tbl{width:100%;border-collapse:collapse;font-size:10.5px}' +
+  '.tl-tbl th,.tl-tbl td{border:1px solid #333;padding:1px 3px;text-align:center;line-height:1.35}' +
+  '.tl-tbl th{background:#e8eef7;font-weight:600;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.tl-day{width:26px}.tl-dow{width:26px}.tl-by{width:58px;font-size:9px}' +
+  '.tl-note{text-align:left;font-size:9.5px}' +
+  '.tl-blank{background:#fafafa}' +
+  '.tl-bad{font-weight:700;background:#ffe4e4;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.tl-we td{background:#f4f6f8;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.tl-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:1px 16px;margin-top:6px;font-size:10.5px;' +
+    'border:1px solid #333;padding:4px 6px}' +
+  '.tl-sum span{color:#333}.tl-sum b{margin-left:4px}' +
+  '.tl-who{font-size:10px;margin-top:4px}' +
+  '.tl-cont{font-size:10px;color:#333;margin-top:6px;border-top:1px solid #999;padding-top:3px}' +
+  '.tl-issues{margin-top:6px}' +
+  '.tl-sub{font-size:11px;font-weight:700;margin-bottom:2px}' +
+  '.tl-ok{font-size:10.5px}' +
+  '.tl-tbl-issue{font-size:10px}' +
+  '.sign-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px;margin-top:20px;text-align:center;' +
+    'font-size:11px;page-break-inside:avoid}' +
+  '.sign-grid>div>div{margin-bottom:3px}' +
+  '.sign-grid .role{font-weight:700;margin-bottom:8px}' +
+  '.sign-line{display:inline-block;min-width:150px;border-bottom:1px dotted #000}' +
+  /* รูปแบบกราฟ */
+  '.tl-svg{width:100%;height:auto;max-height:150mm;display:block;margin-top:2px}' +
+  '.tl-svg .tl-g{stroke:#c9d2dd;stroke-width:.4}' +
+  '.tl-svg .tl-g0{stroke:#5b6676;stroke-width:.8}' +
+  '.tl-svg .tl-ax{font-size:7px;text-anchor:end;fill:#111}' +
+  '.tl-svg .tl-hd{font-size:7px;fill:#111}' +
+  '.tl-svg .tl-mid{text-anchor:middle}' +
+  '.tl-svg .tl-val{font-size:6.6px;fill:#111}' +
+  '.tl-svg .tl-sig{font-size:5.6px;fill:#334}' +
+  '.tl-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:9.5px;margin:4px 0 2px;align-items:center}' +
+  '.tl-legend i{display:inline-block;width:9px;height:9px;margin-right:4px;vertical-align:-1px}' +
+  '.tl-sum-3{grid-template-columns:repeat(3,1fr)}' +
+  '.tl-notes{margin-top:6px;font-size:9.5px}' +
+  '.tl-notes ol{margin:2px 0 0 16px;padding:0}' +
+  '.tl-notes li{margin-bottom:1px}' +
+  '.tl-sum-tight{padding:3px 6px;margin-top:3px}' +
+  '.tl-break{break-before:page;page-break-before:always;height:0}';
+
+/* ---------- ส่งออกข้อมูลอุณหภูมิ ----------
+ * xlsx  = หนึ่งชีตต่อหนึ่งจุดวัด รูปตารางเหมือนแบบฟอร์ม เปิดแก้ต่อได้
+ * csv   = ตารางเดียวแบบแถวต่อการบันทึก เหมาะกับการนำไปวิเคราะห์ต่อ
+ */
+function tlGridAoa(p, sumRows) {
+  var head = ['วันที่', 'วัน'];
+  p.sessions.forEach(function (s) {
+    head.push(s + ' ' + p.m1Label + ' (' + p.m1Unit + ')');
+    if (p.use2) head.push(s + ' ' + p.m2Label + ' (' + p.m2Unit + ')');
+    head.push(s + ' เวลา');
+    head.push(s + ' ผู้บันทึก');
+  });
+  head.push('หมายเหตุ / การแก้ไข');
+  var aoa = [head];
+  p.days.forEach(function (day) {
+    var r = [day.dateText, day.dow];
+    day.cells.forEach(function (c) {
+      r.push(c && c.v1 !== null && c.v1 !== undefined ? c.v1 : '');
+      if (p.use2) r.push(c && c.v2 !== null && c.v2 !== undefined ? c.v2 : '');
+      r.push(c ? c.time : '');
+      r.push(c ? c.by : '');
+    });
+    r.push(day.note || '');
+    aoa.push(r);
+  });
+  if (sumRows) {
+    aoa.push([]);
+    aoa.push(['บันทึกแล้ว (ครั้ง)', p.recorded, 'จากที่ควรบันทึก', p.expected, 'คิดเป็น %', p.percent]);
+    aoa.push(['ยังไม่ได้บันทึก (ครั้ง)', p.missing, 'ผิดเกณฑ์ (ครั้ง)', p.abnormal]);
+    aoa.push([p.m1Label + ' ต่ำสุด', p.v1Min, 'สูงสุด', p.v1Max, 'เฉลี่ย', p.v1Avg]);
+    if (p.use2) aoa.push([p.m2Label + ' ต่ำสุด', p.v2Min, 'สูงสุด', p.v2Max, 'เฉลี่ย', p.v2Avg]);
+    if (p.issues.length) {
+      aoa.push([]);
+      aoa.push(['รายการที่ผิดเกณฑ์']);
+      aoa.push(['วันที่', 'รอบ', 'เวลา', p.m1Label, 'สถานะ', p.use2 ? p.m2Label : '', p.use2 ? 'สถานะ' : '',
+        'การแก้ไขที่ดำเนินการ', 'ผู้บันทึก']);
+      p.issues.forEach(function (x) {
+        aoa.push([x.date, x.session, x.time, x.v1, x.s1,
+          p.use2 ? x.v2 : '', p.use2 ? x.s2 : '', x.note, x.by]);
+      });
+    }
+  }
+  return aoa;
+}
+
+function exportTempLog() {
+  if (!TEMPLOG) { toast('กรุณากดแสดงตัวอย่างก่อน', 'warn'); return; }
+  var d = TEMPLOG;
+  if (typeof XLSX === 'undefined') {
+    toast('ยังโหลดตัวช่วยไฟล์ Excel ไม่สำเร็จ กดส่งออก CSV แทนได้เลย', 'warn');
+    return;
+  }
+  var wb = XLSX.utils.book_new();
+  d.points.forEach(function (p) {
+    var aoa = [
+      ['จุดวัด', p.name],
+      ['สถานที่ตั้ง', p.location || ''],
+      ['ประจำเดือน', d.monthName + ' ' + d.yearBE],
+      ['เกณฑ์มาตรฐาน', tlRuleText(p)],
+      []
+    ].concat(tlGridAoa(p, true));
+    /* ชื่อชีตของ Excel ห้ามเกิน 31 ตัว และห้ามมีอักขระพิเศษ */
+    var nm = String(p.name).replace(/[\\\/\?\*\[\]:]/g, ' ').substring(0, 28) || p.pointId;
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), nm);
+  });
+  XLSX.writeFile(wb, 'อุณหภูมิ_' + d.month + '.xlsx');
+  toast('ส่งออก Excel แล้ว — หนึ่งชีตต่อหนึ่งจุดวัด');
+}
+
+/** CSV แถวละหนึ่งการบันทึก — เอาไปทำ pivot หรือกราฟต่อได้ทันที */
+function exportTempCsv() {
+  if (!TEMPLOG) { toast('กรุณากดแสดงตัวอย่างก่อน', 'warn'); return; }
+  var d = TEMPLOG;
+  var rows = [['จุดวัด', 'รหัสจุด', 'สถานที่', 'วันที่', 'วัน', 'รอบ', 'เวลา',
+    'ค่าที่1', 'ชื่อค่าที่1', 'หน่วยที่1', 'เกณฑ์ต่ำที่1', 'เกณฑ์สูงที่1', 'สถานะค่าที่1',
+    'ค่าที่2', 'ชื่อค่าที่2', 'หน่วยที่2', 'เกณฑ์ต่ำที่2', 'เกณฑ์สูงที่2', 'สถานะค่าที่2',
+    'สถานะรวม', 'หมายเหตุ/การแก้ไข', 'ผู้บันทึก', 'ช่องทาง']];
+  d.points.forEach(function (p) {
+    p.days.forEach(function (day) {
+      day.cells.forEach(function (c, si) {
+        var ses = p.sessions[si];
+        if (!c) {
+          /* เก็บแถวที่ยังไม่ได้บันทึกไว้ด้วย จะได้นับวันที่ขาดจากไฟล์ได้เลย */
+          rows.push([p.name, p.pointId, p.location, day.dateText, day.dow, ses, '',
+            '', p.m1Label, p.m1Unit, p.m1Min, p.m1Max, 'ยังไม่ได้บันทึก',
+            '', p.use2 ? p.m2Label : '', p.use2 ? p.m2Unit : '', p.use2 ? p.m2Min : '', p.use2 ? p.m2Max : '', '',
+            'ยังไม่ได้บันทึก', '', '', '']);
+          return;
+        }
+        rows.push([p.name, p.pointId, p.location, day.dateText, day.dow, ses, c.time,
+          c.v1, p.m1Label, p.m1Unit, p.m1Min, p.m1Max, c.s1,
+          p.use2 ? c.v2 : '', p.use2 ? p.m2Label : '', p.use2 ? p.m2Unit : '',
+          p.use2 ? p.m2Min : '', p.use2 ? p.m2Max : '', p.use2 ? c.s2 : '',
+          c.overall, c.note, c.by, c.channel]);
+      });
+    });
+  });
+  downloadCsv(rows, 'อุณหภูมิ_' + d.month + '.csv');
+  toast('ส่งออก CSV แล้ว — แถวละหนึ่งการบันทึก');
+}
+
+function loadTemperatureReport() {
+  var m = document.getElementById('temp-report-month').value;
+  veil(true, 'กำลังสรุปรายงาน');
+  call('getTemperatureMonthlyReport', m).then(function (d) {
+    veil(false);
+    document.getElementById('temp-report').innerHTML =
+      '<div class="hint mb-2">' + esc(d.label) + ' · ' + d.daysInMonth + ' วัน</div>' +
+      d.points.map(function (p) {
+        var cls = p.percent >= 95 ? 'p-ok' : (p.percent >= 70 ? 'p-warn' : 'p-bad');
+        return '<div class="d-flex align-items-center gap-2 py-2 border-bottom">' +
+          '<div class="flex-fill"><div class="fw-semibold" style="font-size:.88rem">' + esc(p.name) + '</div>' +
+          '<div class="hint">บันทึก ' + nf(p.recorded) + ' จาก ' + nf(p.expected) + ' ครั้ง' +
+          (p.abnormal ? ' · ผิดเกณฑ์ ' + p.abnormal + ' ครั้ง' : '') + '</div></div>' +
+          '<span class="pill ' + cls + '">' + p.percent + '%</span></div>';
+      }).join('');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/* ===================== จุดวัด & QR ===================== */
+var QR_DATA = null;
+
+function loadPointsPage() {
+  veil(true, 'กำลังโหลดทะเบียนจุดวัด');
+  call('getAllQrInfo', APP.user.username).then(function (d) {
+    QR_DATA = d;
+    veil(false);
+    renderPointsTable(d);
+    checkQrUrl();
+    loadRecorders();
+    if (APP.user.role === 'Admin') {
+      call('getQrLog', 80, APP.user.username).then(renderQrLog).catch(function () { });
+    }
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/* ---------- ผู้บันทึกอุณหภูมิ + PIN ส่วนตัว ---------- */
+function loadRecorders() {
+  call('getRecorders', true).then(function (list) {
+    APP.recorders = list || [];
+    var isAdmin = APP.user.role === 'Admin';
+    var noPin = APP.recorders.filter(function (r) { return !r.hasPin && r.status === 'ใช้งาน'; }).length;
+
+    document.getElementById('recorders-table').innerHTML =
+      (noPin ? '<div class="note-box mb-3"><i class="fas fa-key me-1"></i> มี ' + noPin +
+        ' คนที่ยังไม่ได้ตั้ง PIN — คนที่ยังไม่มี PIN จะสแกน QR บันทึกไม่ได้</div>' : '') +
+      (APP.recorders.length ? (
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+        '<th>รหัส</th><th>ชื่อ-สกุล</th><th>ตำแหน่ง</th><th>PIN</th>' +
+        '<th class="num">บันทึกแล้ว</th><th>ล่าสุด</th><th>สถานะ</th>' + (isAdmin ? '<th></th>' : '') +
+        '</tr></thead><tbody>' + APP.recorders.map(function (r) {
+          return '<tr><td class="hint">' + esc(r.recorderId) + '</td>' +
+            '<td><b>' + esc(r.name) + '</b></td>' +
+            '<td class="hint">' + esc(r.position || '-') + '</td>' +
+            '<td>' + (r.hasPin ? '<span class="pill p-ok"><i class="fas fa-check"></i> ตั้งแล้ว</span>'
+              : '<span class="pill p-bad">ยังไม่ตั้ง</span>') + '</td>' +
+            '<td class="num">' + nf(r.count) + '</td>' +
+            '<td class="hint">' + esc(r.lastAt || '-') + '</td>' +
+            '<td>' + (r.status === 'ใช้งาน' ? '<span class="pill p-ok">ใช้งาน</span>' : '<span class="pill p-mute">พักใช้งาน</span>') + '</td>' +
+            (isAdmin ? '<td><div class="row-actions">' +
+              '<button class="btn btn-sm btn-soft" onclick="openRecorderForm(\'' + esc(r.recorderId) + '\')" title="แก้ไข"><i class="fas fa-pen"></i></button>' +
+              '<button class="btn btn-sm btn-teal" onclick="openRecorderPin(\'' + esc(r.recorderId) + '\')" title="ตั้ง PIN"><i class="fas fa-key"></i></button>' +
+              '<button class="btn btn-sm btn-outline-danger" onclick="removeRecorder(\'' + esc(r.recorderId) + '\')" title="ลบ"><i class="fas fa-trash"></i></button>' +
+              '</div></td>' : '') + '</tr>';
+        }).join('') + '</tbody></table></div>'
+      ) : emptyBox('ยังไม่มีผู้บันทึก — เพิ่มเจ้าหน้าที่แล้วตั้ง PIN ให้แต่ละคน', 'fa-id-badge'));
+  }).catch(function () { });
+}
+
+function openRecorderForm(recorderId) {
+  var r = null;
+  (APP.recorders || []).forEach(function (x) { if (x.recorderId === recorderId) r = x; });
+  modal((r ? '<i class="fas fa-pen me-1"></i> แก้ไขผู้บันทึก' : '<i class="fas fa-user-plus me-1"></i> เพิ่มผู้บันทึก'),
+    '<input type="hidden" id="rf-id" value="' + esc(r ? r.recorderId : '') + '">' +
+    '<div class="row g-3">' +
+    '<div class="col-md-7"><label class="form-label req" for="rf-name">ชื่อ-สกุล</label>' +
+    '<input class="form-control" id="rf-name" value="' + esc(r ? r.name : '') + '"></div>' +
+    '<div class="col-md-5"><label class="form-label" for="rf-pos">ตำแหน่ง</label>' +
+    '<input class="form-control" id="rf-pos" value="' + esc(r ? r.position : '') + '" placeholder="เช่น พยาบาลวิชาชีพ"></div>' +
+    '<div class="col-md-5"><label class="form-label" for="rf-status">สถานะ</label>' +
+    '<select class="form-select" id="rf-status">' +
+    '<option value="ใช้งาน"' + (r && r.status !== 'ใช้งาน' ? '' : ' selected') + '>ใช้งาน</option>' +
+    '<option value="พักใช้งาน"' + (r && r.status !== 'ใช้งาน' ? ' selected' : '') + '>พักใช้งาน</option></select></div>' +
+    '</div>' +
+    '<div class="info-box mt-3"><i class="fas fa-circle-info me-1"></i> ' +
+    'เพิ่มชื่อแล้วอย่าลืมตั้ง PIN ส่วนตัวให้ด้วย — เจ้าหน้าที่จะจำเลขของตัวเองเลขเดียว ' +
+    'สแกน QR ที่จุดไหนก็ใส่ PIN เดิม ระบบจะรู้ชื่อผู้บันทึกเอง</div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+    '<button class="btn btn-teal" onclick="submitRecorder()">บันทึก</button>', 'modal-lg');
+}
+
+function submitRecorder() {
+  var form = {
+    recorderId: document.getElementById('rf-id').value,
+    name: document.getElementById('rf-name').value,
+    position: document.getElementById('rf-pos').value,
+    status: document.getElementById('rf-status').value
+  };
+  veil(true, 'กำลังบันทึก');
+  call('saveRecorder', form, APP.user.username).then(function (msg) {
+    veil(false); closeModal(); toast(msg); loadRecorders();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function openRecorderPin(recorderId) {
+  var r = null;
+  (APP.recorders || []).forEach(function (x) { if (x.recorderId === recorderId) r = x; });
+  modal('<i class="fas fa-key me-1"></i> ตั้ง PIN ส่วนตัว — ' + esc(r ? r.name : recorderId),
+    '<div class="note-box mb-3"><i class="fas fa-shield-halved me-1"></i> ' +
+    'PIN นี้เป็นของคนคนเดียว ห้ามซ้ำกับของคนอื่น เพราะระบบใช้ PIN ระบุตัวผู้บันทึก<br>' +
+    'เก็บแบบเข้ารหัสทางเดียว ระบบไม่เก็บตัวเลขจริง ถ้าลืมต้องตั้งใหม่เท่านั้น<br>' +
+    'ห้ามใช้เลขเรียงหรือเลขซ้ำ เช่น 1234 หรือ 1111</div>' +
+    '<label class="form-label req" for="rp-val">PIN ใหม่ (ตัวเลข 4–6 หลัก)</label>' +
+    '<input type="text" inputmode="numeric" maxlength="6" class="form-control form-control-lg text-center" ' +
+    'id="rp-val" style="letter-spacing:.45em;font-size:1.4rem">',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+    '<button class="btn btn-teal" onclick="submitRecorderPin(\'' + esc(recorderId) + '\')">บันทึก PIN</button>', 'modal-md');
+  setTimeout(function () { var el = document.getElementById('rp-val'); if (el) el.focus(); }, 250);
+}
+
+function submitRecorderPin(recorderId) {
+  var pin = document.getElementById('rp-val').value;
+  veil(true, 'กำลังตั้ง PIN');
+  call('setRecorderPin', recorderId, pin, APP.user.username).then(function (msg) {
+    veil(false); closeModal();
+    Swal.fire({
+      icon: 'success', title: 'ตั้ง PIN เรียบร้อย', text: msg + ' — แจ้ง PIN นี้ให้เจ้าตัวจำไว้',
+      confirmButtonColor: '#3b82f6'
+    });
+    loadRecorders();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function removeRecorder(recorderId) {
+  confirmBox('ลบผู้บันทึกคนนี้?', 'ประวัติอุณหภูมิที่เคยบันทึกไว้จะยังอยู่ครบ', 'ลบ', '#f43f5e').then(function (ok) {
+    if (!ok) return;
+    call('deleteRecorder', recorderId, APP.user.username).then(function (msg) {
+      toast(msg); loadRecorders();
+    }).catch(alertError);
+  });
+}
+
+function renderPointsTable(d) {
+  var isAdmin = APP.user.role === 'Admin';
+  document.getElementById('points-table').innerHTML = d.points.length ? (
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+    '<th>รหัส</th><th>จุดวัด</th><th>เกณฑ์</th><th>รอบบันทึก</th><th>PIN</th><th>QR</th>' +
+    (isAdmin ? '<th></th>' : '') + '</tr></thead><tbody>' +
+    ptGroups(d.points, function (x) { return x.point; }).map(function (g) {
+      return '<tr class="pt-tgroup"><td colspan="' + (isAdmin ? 7 : 6) + '"><i class="fas ' + g.icon + ' me-2"></i>' + esc(g.label) +
+        ' <span class="hint">' + g.list.length + ' จุด</span></td></tr>' + g.list.map(ptRowHtml).join('');
+    }).join('') + '</tbody></table></div>'
+  ) : emptyBox('ยังไม่มีจุดวัด', 'fa-location-dot');
+
+  function ptRowHtml(x) {
+      var p = x.point;
+      return '<tr><td class="hint">' + esc(p.pointId) + '</td>' +
+        '<td><b>' + esc(p.name) + '</b><div class="hint">' + esc(p.type) + ' · ' + esc(p.location || '') + '</div></td>' +
+        '<td class="hint">' + esc(p.m1Label) + ' ' + nf(p.m1Min, 1) + '–' + nf(p.m1Max, 1) + ' ' + esc(p.m1Unit) +
+        (p.use2 ? '<br>' + esc(p.m2Label) + ' ' + nf(p.m2Min, 1) + '–' + nf(p.m2Max, 1) + ' ' + esc(p.m2Unit) : '') + '</td>' +
+        '<td class="hint">' + esc(p.sessions.join(', ')) + '</td>' +
+        '<td>' + (p.hasPin ? '<span class="pill p-ok">ตั้งแล้ว</span>' : '<span class="pill p-bad">ยังไม่ตั้ง</span>') + '</td>' +
+        '<td>' + (p.qrEnabled ? '<span class="pill p-info">เปิดใช้</span>' : '<span class="pill p-mute">ปิด</span>') + '</td>' +
+        (isAdmin ? '<td class="text-end"><div class="d-flex gap-1 justify-content-end flex-wrap">' +
+          '<button class="btn btn-sm btn-soft" onclick="openPointForm(\'' + esc(p.pointId) + '\')" title="แก้ไข"><i class="fas fa-pen"></i></button>' +
+          '<button class="btn btn-sm btn-soft" onclick="openPinForm(\'' + esc(p.pointId) + '\')" title="ตั้ง PIN"><i class="fas fa-key"></i></button>' +
+          '<button class="btn btn-sm btn-teal" onclick="printQrLabel(\'' + esc(p.pointId) + '\')" title="ป้าย QR"><i class="fas fa-qrcode"></i></button>' +
+          '</div></td>' : '') + '</tr>';
+  }
+}
+
+function renderQrLog(rows) {
+  document.getElementById('qr-log').innerHTML = (rows && rows.length) ? (
+    '<div class="tbl-wrap tbl-scroll" style="max-height:320px"><table class="tbl"><thead><tr>' +
+    '<th>เวลา</th><th>จุดวัด</th><th>ผลลัพธ์</th><th>ผู้บันทึก</th><th>รายละเอียด</th>' +
+    '</tr></thead><tbody>' + rows.map(function (r) {
+      var bad = r.result.indexOf('ไม่') > -1 || r.result.indexOf('ล็อก') > -1;
+      return '<tr><td class="hint" style="white-space:nowrap">' + esc(r.at) + '</td>' +
+        '<td>' + esc(r.pointName || r.pointId) + '</td>' +
+        '<td><span class="pill ' + (bad ? 'p-bad' : 'p-ok') + '">' + esc(r.result) + '</span></td>' +
+        '<td>' + esc(r.by || '-') + '</td><td class="hint">' + esc(r.detail || '') + '</td></tr>';
+    }).join('') + '</tbody></table></div>'
+  ) : emptyBox('ยังไม่มีการใช้งานผ่าน QR', 'fa-qrcode');
+}
+
+function openPointForm(pointId) {
+  var p = null;
+  if (pointId && QR_DATA) {
+    QR_DATA.points.forEach(function (x) { if (x.point.pointId === pointId) p = x.point; });
+  }
+  var defs = APP.cfg.pointDefaults;
+  var type = p ? p.type : 'ตู้เย็น';
+  var d = defs[type];
+
+  modal((p ? '<i class="fas fa-pen me-1"></i> แก้ไขจุดวัด' : '<i class="fas fa-plus me-1"></i> เพิ่มจุดวัด'),
+    '<input type="hidden" id="pf-id" value="' + esc(p ? p.pointId : '') + '">' +
+    '<div class="row g-3">' +
+    '<div class="col-md-4"><label class="form-label req" for="pf-type">ประเภท</label>' +
+    '<select class="form-select" id="pf-type" onchange="applyPointDefaults()"' + (p ? ' disabled' : '') + '>' +
+    APP.cfg.pointTypes.map(function (t) { return '<option' + (type === t ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') +
+    '</select></div>' +
+    '<div class="col-md-4"><label class="form-label req" for="pf-name">ชื่อจุดวัด</label>' +
+    '<input class="form-control" id="pf-name" value="' + esc(p ? p.name : '') + '"></div>' +
+    '<div class="col-md-4"><label class="form-label" for="pf-loc">สถานที่ตั้ง</label>' +
+    '<input class="form-control" id="pf-loc" value="' + esc(p ? p.location : '') + '"></div>' +
+
+    '<div class="col-12"><div class="divider my-1"></div><div class="hint fw-bold">ค่าที่ 1</div></div>' +
+    '<div class="col-md-3"><label class="form-label" for="pf-m1label">ชื่อค่า</label>' +
+    '<input class="form-control" id="pf-m1label" value="' + esc(p ? p.m1Label : d.m1Label) + '"></div>' +
+    '<div class="col-md-3"><label class="form-label" for="pf-m1unit">หน่วย</label>' +
+    '<input class="form-control" id="pf-m1unit" value="' + esc(p ? p.m1Unit : d.m1Unit) + '"></div>' +
+    '<div class="col-md-3"><label class="form-label" for="pf-m1min">ต่ำสุด</label>' +
+    '<div class="numpad"><button type="button" class="np-sign" onclick="numFlipSign(\'pf-m1min\')">±</button>' +
+    '<input type="text" inputmode="text" autocomplete="off" class="form-control" id="pf-m1min" oninput="numClean(this)" value="' + (p ? p.m1Min : d.m1Min) + '"></div></div>' +
+    '<div class="col-md-3"><label class="form-label" for="pf-m1max">สูงสุด</label>' +
+    '<div class="numpad"><button type="button" class="np-sign" onclick="numFlipSign(\'pf-m1max\')">±</button>' +
+    '<input type="text" inputmode="text" autocomplete="off" class="form-control" id="pf-m1max" oninput="numClean(this)" value="' + (p ? p.m1Max : d.m1Max) + '"></div></div>' +
+
+    '<div class="col-12"><div class="divider my-1"></div>' +
+    '<label class="d-flex gap-2 align-items-center" style="cursor:pointer">' +
+    '<input type="checkbox" class="form-check-input" id="pf-use2" ' + ((p ? p.use2 : d.use2) ? 'checked' : '') + '>' +
+    '<span class="hint fw-bold">บันทึกค่าที่ 2 ด้วย (ช่องแช่แข็ง หรือ ความชื้น)</span></label></div>' +
+    '<div class="col-md-3"><label class="form-label" for="pf-m2label">ชื่อค่า</label>' +
+    '<input class="form-control" id="pf-m2label" value="' + esc(p ? p.m2Label : d.m2Label) + '"></div>' +
+    '<div class="col-md-3"><label class="form-label" for="pf-m2unit">หน่วย</label>' +
+    '<input class="form-control" id="pf-m2unit" value="' + esc(p ? p.m2Unit : d.m2Unit) + '"></div>' +
+    '<div class="col-md-3"><label class="form-label" for="pf-m2min">ต่ำสุด</label>' +
+    '<div class="numpad"><button type="button" class="np-sign" onclick="numFlipSign(\'pf-m2min\')">±</button>' +
+    '<input type="text" inputmode="text" autocomplete="off" class="form-control" id="pf-m2min" oninput="numClean(this)" value="' + (p ? p.m2Min : d.m2Min) + '"></div></div>' +
+    '<div class="col-md-3"><label class="form-label" for="pf-m2max">สูงสุด</label>' +
+    '<div class="numpad"><button type="button" class="np-sign" onclick="numFlipSign(\'pf-m2max\')">±</button>' +
+    '<input type="text" inputmode="text" autocomplete="off" class="form-control" id="pf-m2max" oninput="numClean(this)" value="' + (p ? p.m2Max : d.m2Max) + '"></div></div>' +
+
+    '<div class="col-12"><div class="divider my-1"></div></div>' +
+    '<div class="col-md-4"><label class="form-label" for="pf-sessions">รอบที่ต้องบันทึกต่อวัน</label>' +
+    '<select class="form-select" id="pf-sessions" multiple size="2">' +
+    APP.cfg.sessions.map(function (s) {
+      var on = p ? p.sessions.indexOf(s) > -1 : true;
+      return '<option' + (on ? ' selected' : '') + '>' + esc(s) + '</option>';
+    }).join('') + '</select><div class="hint mt-1">กด Ctrl ค้างเพื่อเลือกหลายรอบ</div></div>' +
+    APP.cfg.sessions.map(function (s, i) {
+      var t = (p && p.sessionTimes && p.sessionTimes[s]) || (i === 0 ? '09:00' : '15:00');
+      return '<div class="col-md-2"><label class="form-label" for="pf-time-' + i + '">เวลา' + esc(s) + '</label>' +
+        '<input type="time" class="form-control" id="pf-time-' + i + '" value="' + esc(t) + '"></div>';
+    }).join('') +
+    '<div class="col-12 hint" style="margin-top:-4px">เวลารอบใช้พิมพ์บนแบบฟอร์ม และเติมให้อัตโนมัติตอนบันทึกย้อนหลัง</div>' +
+    '<div class="col-md-4"><label class="form-label" for="pf-status">สถานะ</label>' +
+    '<select class="form-select" id="pf-status">' +
+    '<option value="ใช้งาน"' + (p && p.status !== 'ใช้งาน' ? '' : ' selected') + '>ใช้งาน</option>' +
+    '<option value="เลิกใช้งาน"' + (p && p.status !== 'ใช้งาน' ? ' selected' : '') + '>เลิกใช้งาน</option></select></div>' +
+    '<div class="col-md-4"><label class="form-label" for="pf-qr">เปิดใช้บันทึกผ่าน QR</label>' +
+    '<select class="form-select" id="pf-qr">' +
+    '<option value="1"' + (p && !p.qrEnabled ? '' : ' selected') + '>เปิด</option>' +
+    '<option value="0"' + (p && !p.qrEnabled ? ' selected' : '') + '>ปิด</option></select></div>' +
+    '<div class="col-12"><label class="form-label" for="pf-detail">รายละเอียด</label>' +
+    '<input class="form-control" id="pf-detail" value="' + esc(p ? p.detail : '') + '"></div>' +
+    '</div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+    '<button class="btn btn-teal" onclick="submitPoint()">บันทึก</button>', 'modal-xl');
+}
+
+function applyPointDefaults() {
+  var t = document.getElementById('pf-type').value;
+  var d = APP.cfg.pointDefaults[t];
+  if (!d) return;
+  document.getElementById('pf-m1label').value = d.m1Label;
+  document.getElementById('pf-m1unit').value = d.m1Unit;
+  document.getElementById('pf-m1min').value = d.m1Min;
+  document.getElementById('pf-m1max').value = d.m1Max;
+  document.getElementById('pf-use2').checked = d.use2;
+  document.getElementById('pf-m2label').value = d.m2Label;
+  document.getElementById('pf-m2unit').value = d.m2Unit;
+  document.getElementById('pf-m2min').value = d.m2Min;
+  document.getElementById('pf-m2max').value = d.m2Max;
+}
+
+function submitPoint() {
+  var sessions = Array.prototype.slice.call(document.getElementById('pf-sessions').selectedOptions)
+    .map(function (o) { return o.value; });
+  var form = {
+    pointId: document.getElementById('pf-id').value,
+    type: document.getElementById('pf-type').value,
+    name: document.getElementById('pf-name').value,
+    location: document.getElementById('pf-loc').value,
+    m1Label: document.getElementById('pf-m1label').value,
+    m1Unit: document.getElementById('pf-m1unit').value,
+    m1Min: document.getElementById('pf-m1min').value,
+    m1Max: document.getElementById('pf-m1max').value,
+    use2: document.getElementById('pf-use2').checked,
+    m2Label: document.getElementById('pf-m2label').value,
+    m2Unit: document.getElementById('pf-m2unit').value,
+    m2Min: document.getElementById('pf-m2min').value,
+    m2Max: document.getElementById('pf-m2max').value,
+    sessions: sessions,
+    sessionTimes: APP.cfg.sessions.reduce(function (o, s, i) {
+      var el = document.getElementById('pf-time-' + i);
+      if (el && el.value) o[s] = el.value;
+      return o;
+    }, {}),
+    status: document.getElementById('pf-status').value,
+    qrEnabled: document.getElementById('pf-qr').value === '1',
+    detail: document.getElementById('pf-detail').value
+  };
+  veil(true, 'กำลังบันทึกจุดวัด');
+  call('savePoint', form, APP.user.username).then(function (msg) {
+    veil(false); closeModal(); toast(msg); loadPointsPage();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function openPinForm(pointId) {
+  modal('<i class="fas fa-key text-warning me-1"></i> ตั้ง PIN ประจำจุด ' + esc(pointId),
+    '<div class="note-box mb-3"><i class="fas fa-shield-halved me-1"></i> ' +
+    'PIN เก็บแบบเข้ารหัสทางเดียว ระบบไม่เก็บตัวเลขจริง ถ้าลืมต้องตั้งใหม่เท่านั้น<br>' +
+    'ห้ามใช้เลขเรียงหรือเลขซ้ำ เช่น 1234 หรือ 1111</div>' +
+    '<label class="form-label req" for="pin-val">PIN ใหม่ (ตัวเลข 4–6 หลัก)</label>' +
+    '<input type="text" inputmode="numeric" maxlength="6" class="form-control form-control-lg text-center" id="pin-val" style="letter-spacing:.4em">',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+    '<button class="btn btn-teal" onclick="submitPin(\'' + esc(pointId) + '\')">บันทึก PIN</button>', 'modal-md');
+}
+
+function submitPin(pointId) {
+  var pin = document.getElementById('pin-val').value;
+  veil(true, 'กำลังตั้ง PIN');
+  call('setPointPin', pointId, pin, APP.user.username).then(function (msg) {
+    veil(false); closeModal(); toast(msg); loadPointsPage();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/* ---------- ป้าย QR ---------- */
+function qrLabelHtml(x, id) {
+  var p = x.point;
+  return '<div class="qr-label">' +
+    '<div class="ql-top">' + esc(p.name) + '</div>' +
+    '<div class="ql-sub">' + esc(p.type) + ' · ' + esc(p.location || '') + '</div>' +
+    '<div class="ql-box" id="' + id + '"></div>' +
+    '<div class="fw-bold" style="font-size:.86rem">' + (p.use2 && String(p.m2Unit || '').indexOf('%') > -1 ? 'สแกนเพื่อบันทึกอุณหภูมิและความชื้น' : 'สแกนเพื่อบันทึกอุณหภูมิ') + '</div>' +
+    '<div class="hint" style="font-size:.74rem">ใส่ PIN ส่วนตัวของคุณ ไม่ต้องเข้าสู่ระบบ</div>' +
+    '<div class="ql-rule">' +
+    '<b>' + esc(p.m1Label) + '</b> ' + nf(p.m1Min, 1) + ' ถึง ' + nf(p.m1Max, 1) + ' ' + esc(p.m1Unit) +
+    (p.use2 ? '<br><b>' + esc(p.m2Label) + '</b> ' + nf(p.m2Min, 1) + ' ถึง ' + nf(p.m2Max, 1) + ' ' + esc(p.m2Unit) : '') +
+    '<br><span class="hint">บันทึก ' + esc(p.sessions.join(' และ ')) + ' ทุกวัน</span>' +
+    '</div>' +
+    '<div class="hint mt-2" style="font-size:.66rem">' + esc(QR_DATA.org.orgShort || '') + ' · ' + esc(p.pointId) + '</div>' +
+    '</div>';
+}
+
+function printQrLabel(pointId) {
+  var x = null;
+  QR_DATA.points.forEach(function (y) { if (y.point.pointId === pointId) x = y; });
+  if (!x) return;
+  if (!x.url) { alertError(new Error('ยังไม่ทราบที่อยู่เว็บแอป — Deploy แล้วอัปเดตที่อยู่ก่อน')); return; }
+  document.getElementById('qr-labels').innerHTML = qrLabelHtml(x, 'qrbox-single');
+  new QRCode(document.getElementById('qrbox-single'), { text: x.url, width: 190, height: 190, correctLevel: QRCode.CorrectLevel.M });
+  document.getElementById('qr-labels-wrap').style.display = 'block';
+  document.getElementById('qr-labels-wrap').scrollIntoView({ behavior: 'smooth' });
+}
+
+function printAllQrLabels() {
+  if (!QR_DATA || !QR_DATA.points.length) return;
+  var usable = QR_DATA.points.filter(function (x) { return x.url; });
+  if (!usable.length) { alertError(new Error('ยังไม่ทราบที่อยู่เว็บแอป — Deploy แล้วอัปเดตที่อยู่ก่อน')); return; }
+  document.getElementById('qr-labels').innerHTML =
+    '<div class="d-flex flex-wrap gap-3 justify-content-center">' +
+    usable.map(function (x, i) { return qrLabelHtml(x, 'qrbox-' + i); }).join('') + '</div>';
+  usable.forEach(function (x, i) {
+    new QRCode(document.getElementById('qrbox-' + i), { text: x.url, width: 190, height: 190, correctLevel: QRCode.CorrectLevel.M });
+  });
+  document.getElementById('qr-labels-wrap').style.display = 'block';
+  document.getElementById('qr-labels-wrap').scrollIntoView({ behavior: 'smooth' });
+}
+
+/* ---------- แบบฟอร์มอุณหภูมิเปล่า (ไม่ระบุเดือน) ----------
+ * ไม่ต้องเลือกเดือนหรือจุดวัด — ได้ 31 วัน เดือน/ปี/ชื่อห้อง-ตู้ เว้นเส้นประไว้เขียนเอง
+ * ห้องเก็บยา = อุณหภูมิ + ความชื้น หน้าเดียว · ตู้เย็น = กราฟสเกลราชการ +10 ถึง −25 °C */
+function openBlankTempForm() {
+  var b = function (kind, icon, title, sub) {
+    return '<button type="button" class="btn btn-soft w-100 text-start mb-2 py-2" onclick="closeModal();printBlankTempForm(\'' + kind + '\')">' +
+      '<i class="fas ' + icon + ' me-2"></i><b>' + title + '</b><div class="hint ms-4">' + sub + '</div></button>';
+  };
+  modal('<i class="fas fa-file-circle-plus me-1"></i> แบบฟอร์มอุณหภูมิเปล่า (ไม่ระบุเดือน)',
+    '<div class="hint mb-3">เดือน ปี และชื่อห้อง/ตู้ เว้นไว้เขียนเอง · 31 วัน · A4 แนวนอน 1 แผ่น — สั่งพิมพ์หลายชุดได้ในกล่องพิมพ์</div>' +
+    b('room', 'fa-warehouse', 'ห้องเก็บยา — อุณหภูมิ + ความชื้นสัมพัทธ์', 'อุณหภูมิ 22–39 °C (แถบแดง 30 °C) · ความชื้น 55–80 % (แถบแดง 70 %)') +
+    b('fridge', 'fa-snowflake', 'ตู้เย็น — ช่องธรรมดา + ช่องแช่แข็ง', 'สเกล +10 ถึง −25 °C · เกณฑ์ 2–8 °C และ −25 ถึง −15 °C') +
+    b('fridge1', 'fa-temperature-low', 'ตู้เย็น — ช่องธรรมดาอย่างเดียว', 'สเกล 0 ถึง +12 °C ช่องใหญ่เขียนง่าย · เกณฑ์ 2–8 °C'),
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>');
+}
+
+function tlBlankPoint(kind) {
+  var days = [];
+  for (var i = 1; i <= 31; i++) days.push({ day: i, dow: '', weekend: false, cells: [null, null] });
+  var base = { sessions: ['รอบเช้า', 'รอบบ่าย'], days: days, issues: [], name: '', location: '' };
+  if (kind === 'room') return Object.assign(base, { type: 'ห้องเก็บยา', m1Label: 'อุณหภูมิห้อง', m1Unit: '°C', m1Min: 15, m1Max: 30,
+    use2: true, m2Label: 'ความชื้นสัมพัทธ์', m2Unit: '%RH', m2Min: 30, m2Max: 70 });
+  return Object.assign(base, { type: 'ตู้เย็น', m1Label: 'ช่องธรรมดา', m1Unit: '°C', m1Min: 2, m1Max: 8,
+    use2: kind === 'fridge', m2Label: 'ช่องแช่แข็ง', m2Unit: '°C', m2Min: -25, m2Max: -15 });
+}
+
+/** ฟอร์มตู้เย็นเปล่า — p ใช้ชื่อจุด/เกณฑ์/รอบ แต่ไม่ลงจุดข้อมูล · d.noMonth = เว้นเดือนไว้เขียน */
+function tlBlankFridgeHtml(p, d, mode, official) {
+  var cfg = APP.cfg || {};
+  var days = (p.days || []).map(function (x) { return { day: x.day, dow: x.dow, weekend: x.weekend, cells: (p.sessions || []).map(function () { return null; }) }; });
+  if (!days.length) for (var i = 1; i <= 31; i++) days.push({ day: i, cells: [null, null] });
+  var pb = Object.assign({}, p, { days: days, issues: [] });
+  var two = pb.use2 && mode !== 'm1';
+  var useMode = two ? (mode === 'm2' ? 'm2' : 'both') : 'm1';
+  var svg = tlGraphSvg(pb, d, useMode, two ? (official === undefined ? true : official) : !!official);
+  var month = d.noMonth ? '....................... พ.ศ. ...........' : esc(d.monthName) + ' พ.ศ. ' + d.yearBE;
+  var where = d.noMonth || !p.name ? '.................................................' : esc(p.name) + (p.location ? ' (' + esc(p.location) + ')' : '');
+  var rule = tlSeriesList(pb, useMode).map(function (s) { return esc(s.label) + ' ' + nfq(s.min) + ' ถึง ' + nfq(s.max) + ' ' + esc(s.unit); }).join(' · ');
+  return '<section class="tl-page tl-page-graph">' +
+    '<div class="tl-head">' +
+      '<div class="tl-org">' + esc(cfg.orgName || '') + (cfg.orgParent ? ' · ' + esc(cfg.orgParent) : '') + '</div>' +
+      '<div class="tl-title">แบบบันทึกอุณหภูมิตู้เย็น' + (two ? '' : ' (' + esc(pb.m1Label || 'ช่องธรรมดา') + ')') + '</div>' +
+      '<div class="tl-month">ประจำเดือน ' + month + ' · ตู้/สถานที่ ' + where + '</div>' +
+    '</div>' +
+    '<div class="tl-legend"><span>เกณฑ์ ' + rule + '</span>' +
+      '<span class="tl-lg-ses"><b>รอบ</b> ' + esc(tlSessionKey(pb)) + '</span>' +
+      '<span>จุด ✕ ที่ค่าที่อ่านได้ แล้วลากเส้นต่อ · เขียนค่าในช่อง "ค่าที่อ่าน" และเซ็นชื่อ</span>' +
+      '<span>ผิดปกติ: แจ้งผู้รับผิดชอบงานวัคซีนทันที และบันทึกการแก้ไขด้านหลังแผ่น</span></div>' +
+    svg + '</section>';
+}
+
+function printBlankTempForm(kind) {
+  var p = tlBlankPoint(kind), d = { noMonth: true };
+  /* ตู้เย็นสองช่อง: สเกลราชการ +10..−25 · ช่องธรรมดาอย่างเดียว: tlScale ย่อจากเกณฑ์ 2–8 ได้ราว −1..11 ช่องโตเขียนง่าย */
+  var html = kind === 'room' ? tlRoomHtml(p, d, true) : tlBlankFridgeHtml(p, d, kind === 'fridge' ? 'both' : 'm1', kind === 'fridge');
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>แบบฟอร์มอุณหภูมิเปล่า</title><style>' +
+    '@page{size:A4 landscape;margin:8mm 10mm}' + printBaseCss() + pskCss(TL_PRINT_CSS, { lhMin: 1 }) + '</style></head><body>' +
+    html + '</body></html>');
+  w.document.close();
+  printWhenReady(w);
+}
+
+/* ---------- ป้าย QR เข้าระบบ ----------
+ * QR ของที่อยู่เว็บแอป (/exec) สแกนแล้วเปิดหน้าเข้าสู่ระบบ — ติดในห้องทำงาน/ห้องยา
+ * พิมพ์ A4 แนวตั้ง 1 แผ่น = ป้าย A5 2 ใบ (ตัดครึ่งตามเส้นประ) ติดได้ 2 ห้อง */
+function printSystemQr() {
+  var url = QR_DATA && QR_DATA.baseUrl;
+  if (!url) { alertError(new Error('ยังไม่ทราบที่อยู่เว็บแอป — Deploy แล้วอัปเดตที่อยู่ก่อน')); return; }
+  var tmp = document.createElement('div');
+  tmp.style.cssText = 'position:fixed;left:-9999px;top:0';
+  document.body.appendChild(tmp);
+  new QRCode(tmp, { text: url, width: 520, height: 520, correctLevel: QRCode.CorrectLevel.M });
+  var cv = tmp.querySelector('canvas'), img = tmp.querySelector('img');
+  var src = cv ? cv.toDataURL('image/png') : (img ? img.src : '');
+  tmp.remove();
+  if (!src) { toast('สร้าง QR ไม่สำเร็จ ลองใหม่อีกครั้ง', 'warn'); return; }
+  var org = (QR_DATA.org && (QR_DATA.org.orgName || QR_DATA.org.orgShort)) || (APP.cfg && APP.cfg.orgName) || '';
+  var name = (QR_DATA.org && QR_DATA.org.appName) || (APP.cfg && APP.cfg.appName) || 'ระบบคลังยาและเวชภัณฑ์';
+  var card = '<div class="sq">' +
+    '<div class="sq-org">' + esc(org) + '</div>' +
+    '<div class="sq-name">' + esc(name) + '</div>' +
+    '<div class="sq-body"><img class="sq-qr" src="' + src + '" alt="QR"><div class="sq-r">' +
+    '<div class="sq-cta">สแกนเพื่อเปิดระบบ</div>' +
+    '<ol class="sq-steps">' +
+      '<li>เปิดกล้องมือถือ แล้วสแกน QR นี้</li>' +
+      '<li>เข้าสู่ระบบด้วย <b>ชื่อผู้ใช้และรหัสผ่านของตัวเอง</b></li>' +
+      '<li>ยังไม่มีบัญชี กด <b>ขอสิทธิ์เข้าใช้งาน</b> ที่หน้าเข้าสู่ระบบ</li>' +
+    '</ol></div></div>' +
+    '<div class="sq-foot">สำหรับเจ้าหน้าที่ · ห้ามบอกรหัสผ่านให้ผู้อื่น</div>' +
+    '</div>';
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>ป้าย QR เข้าระบบ</title><style>' +
+    '@page{size:A4 portrait;margin:0}' + printFontFace() +
+    'html,body{margin:0;padding:0}body{font-family:' + PRINT_FAMILY + ';color:#0f172a}' +
+    '.sheet{width:210mm;height:297mm;display:flex;flex-direction:column}' +
+    '.half{height:148.5mm;box-sizing:border-box;display:flex;align-items:center;justify-content:center}' +
+    '.half+.half{border-top:0.4mm dashed #94a3b8}' +
+    '.sq{width:180mm;height:136mm;box-sizing:border-box;border:1.2mm solid #059669;border-radius:6mm;padding:5mm 8mm;' +
+      'display:flex;flex-direction:column}' +
+    '.sq-org{font-size:15pt;color:#475569;text-align:center}' +
+    '.sq-body{flex:1;display:flex;align-items:center;gap:8mm}.sq-r{flex:1}' +
+    '.sq-name{font-size:27pt;font-weight:800;text-align:center;color:#047857;margin-bottom:3mm;line-height:1.1}' +
+    '.sq-qr{width:78mm;height:78mm;image-rendering:pixelated;flex:0 0 78mm}' +
+    '.sq-cta{font-size:26pt;font-weight:800}' +
+    '.sq-steps{font-size:16pt;line-height:1.35;margin:2mm 0 0;padding-left:7mm}' +
+    '.sq-foot{font-size:13pt;color:#64748b;text-align:center}' +
+    '</style></head><body><div class="sheet"><div class="half">' + card + '</div><div class="half">' + card + '</div></div></body></html>');
+  w.document.close();
+  printWhenReady(w, 400);
+}
+
+/* ===================== ตั้งค่าระบบ ===================== */
+function initSettingsPage() { loadSettingsTab('general'); }
+
+/* ===================== ตรวจความเร็วระบบ ===================== */
+var SPEED = null;
+
+function speedTone(ms) { return ms < 1500 ? 'p-ok' : (ms < 4000 ? 'p-warn' : 'p-bad'); }
+
+function speedClientRows() {
+  var by = {};
+  PERF_LOG.forEach(function (x) {
+    var b = by[x.fn] || (by[x.fn] = { fn: x.fn, n: 0, sum: 0, max: 0, fail: 0 });
+    b.n++; b.sum += x.ms; if (x.ms > b.max) b.max = x.ms; if (!x.ok) b.fail++;
+  });
+  return Object.keys(by).map(function (k) { var b = by[k]; b.avg = Math.round(b.sum / b.n); return b; })
+    .sort(function (a, b) { return b.avg - a.avg; });
+}
+
+function renderSpeed() {
+  var host = document.getElementById('speed-panel');
+  if (!host) return;
+  var cl = speedClientRows();
+  var html = '';
+  if (SPEED && SPEED.server) {
+    var s = SPEED.server;
+    html += '<div class="d-flex flex-wrap gap-2 mb-3">' +
+      '<span class="chip">ไป-กลับเปล่า ๆ (ping) <b class="ms-1">' + nf(SPEED.ping) + ' ms</b></span>' +
+      '<span class="chip">ตรวจทั้งชุดบนเซิร์ฟเวอร์ <b class="ms-1">' + nf(s.totalMs) + ' ms</b></span>' +
+      '<span class="chip">คลัง ' + esc(s.store) + ' · ' + esc(s.at) + '</span></div>' +
+      '<div class="row g-3"><div class="col-lg-6"><div class="sec-sub mb-1"><b>เวลาแต่ละขั้นบนเซิร์ฟเวอร์</b></div>' +
+      '<div class="tbl-wrap"><table class="tbl tbl-compact"><thead><tr><th>ขั้นตอน</th><th class="num">แถว</th><th class="num">เวลา</th></tr></thead><tbody>' +
+      s.steps.map(function (x) {
+        return '<tr><td>' + esc(x.label) + (x.err ? '<div class="hint text-danger">' + esc(x.err) + '</div>' : '') + '</td>' +
+          '<td class="num hint">' + (x.n === '' ? '' : nf(x.n)) + '</td>' +
+          '<td class="num"><span class="pill ' + speedTone(x.ms) + '">' + nf(x.ms) + ' ms</span></td></tr>';
+      }).join('') + '</tbody></table></div></div>' +
+      '<div class="col-lg-6"><div class="sec-sub mb-1"><b>ขนาดชีต</b> — แถว/คอลัมน์ว่างที่ค้างเยอะทำให้ช้า</div>' +
+      '<div class="tbl-wrap"><table class="tbl tbl-compact"><thead><tr><th>ชีต</th><th class="num">แถวข้อมูล</th><th class="num">แถวทั้งหมด</th><th class="num">คอลัมน์</th></tr></thead><tbody>' +
+      s.sheets.map(function (x) {
+        var waste = x.maxRows - x.rows > 2000 || x.maxCols - x.cols > 20;
+        return '<tr><td>' + esc(x.name) + '</td><td class="num">' + nf(x.rows) + '</td>' +
+          '<td class="num' + (waste ? ' text-warning fw-bold' : ' hint') + '">' + nf(x.maxRows) + '</td>' +
+          '<td class="num hint">' + nf(x.cols) + ' / ' + nf(x.maxCols) + '</td></tr>';
+      }).join('') + '</tbody></table></div></div></div>';
+  } else {
+    html += '<div class="hint mb-3">กด <b>เริ่มตรวจ</b> เพื่อจับเวลาฝั่งเซิร์ฟเวอร์ — ด้านล่างคือเวลาที่หน้าจอรอจริงตั้งแต่เปิดหน้านี้</div>';
+  }
+  html += '<div class="sec-sub mt-3 mb-1"><b>เวลารอจริงในเครื่องนี้</b> (ไป-กลับ ตั้งแต่เปิดหน้าเว็บ · ' + nf(PERF_LOG.length) + ' คำขอ)</div>' +
+    (cl.length ? '<div class="tbl-wrap tbl-scroll" style="max-height:340px"><table class="tbl tbl-compact"><thead><tr><th>คำสั่ง</th><th class="num">ครั้ง</th><th class="num">เฉลี่ย</th><th class="num">นานสุด</th><th class="num">ผิดพลาด</th></tr></thead><tbody>' +
+      cl.map(function (b) {
+        return '<tr><td><code>' + esc(b.fn) + '</code></td><td class="num">' + nf(b.n) + '</td>' +
+          '<td class="num"><span class="pill ' + speedTone(b.avg) + '">' + nf(b.avg) + ' ms</span></td>' +
+          '<td class="num hint">' + nf(b.max) + ' ms</td><td class="num">' + (b.fail ? '<b class="text-danger">' + b.fail + '</b>' : '<span class="hint">0</span>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : emptyBox('ยังไม่มีคำขอ', 'fa-gauge'));
+  html += '<div class="hint mt-2"><span class="pill p-ok">ต่ำกว่า 1.5 วิ</span> ปกติ · <span class="pill p-warn">1.5–4 วิ</span> พอใช้ · <span class="pill p-bad">เกิน 4 วิ</span> ช้า — Apps Script มีเวลาเริ่มทำงานราว 0.5–1.5 วิ ทุกคำขออยู่แล้ว</div>';
+  host.innerHTML = html;
+}
+
+function runSpeedCheck() {
+  veil(true, 'กำลังตรวจความเร็ว', 'จับเวลาการอ่านข้อมูลทีละส่วน');
+  var t0 = performance.now();
+  call('isInstalled').catch(function () { return null; }).then(function () {
+    var ping = Math.round(performance.now() - t0);
+    return call('diagnoseSpeed', APP.user.username).then(function (s) {
+      SPEED = { ping: ping, server: s };
+      veil(false);
+      renderSpeed();
+    });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function copySpeedReport() {
+  var lines = ['ตรวจความเร็วระบบ ' + new Date().toLocaleString('th-TH')];
+  if (SPEED && SPEED.server) {
+    lines.push('ping ' + SPEED.ping + ' ms · รวมบนเซิร์ฟเวอร์ ' + SPEED.server.totalMs + ' ms · คลัง ' + SPEED.server.store);
+    SPEED.server.steps.forEach(function (x) { lines.push('  ' + x.label + ': ' + x.ms + ' ms' + (x.n !== '' ? ' (' + x.n + ' แถว)' : '') + (x.err ? ' ERR ' + x.err : '')); });
+    lines.push('ชีต:');
+    SPEED.server.sheets.forEach(function (x) { lines.push('  ' + x.name + ': ' + x.rows + ' แถว (ทั้งหมด ' + x.maxRows + ' แถว ' + x.cols + '/' + x.maxCols + ' คอลัมน์)'); });
+  }
+  lines.push('เวลารอในเครื่อง:');
+  speedClientRows().forEach(function (b) { lines.push('  ' + b.fn + ': ' + b.n + ' ครั้ง เฉลี่ย ' + b.avg + ' ms นานสุด ' + b.max + ' ms' + (b.fail ? ' ผิดพลาด ' + b.fail : '')); });
+  copyText(lines.join('\n')).then(function () { toast('คัดลอกผลแล้ว — วางส่งให้ผู้ดูแลระบบได้เลย'); })
+    .catch(function () { toast('คัดลอกไม่สำเร็จ ลองเลือกข้อความเอง', 'warn'); });
+}
+
+function loadSettingsTab(tab) {
+  if (tab === 'speed') { renderSpeed(); return; }
+  if (tab === 'general') {
+    call('getSettingsData', APP.user.username).then(function (rows) {
+      document.getElementById('settings-form').innerHTML = settingsGroupsHtml(rows);
+      buildSetNav();
+      setNavGo(SET_CUR || setNavSaved() || 'g:org');
+    }).catch(alertError);
+  } else if (tab === 'users') {
+    call('getUsersData', APP.user.username).then(function (rows) {
+      /* คำขอใช้งานที่รออนุมัติ — แยกไว้บนสุด พร้อมปุ่มอนุมัติ/ไม่อนุมัติ */
+      var pend = rows.filter(function (u) { return u.status === 'รออนุมัติ'; });
+      rows = rows.filter(function (u) { return u.status !== 'รออนุมัติ'; });
+      APP.pendingAccess = pend.length;
+      showPendingBadge(pend.length);
+      var pendHtml = pend.length ? (
+        '<div class="access-req mb-3"><div class="sec-title mb-2"><i class="fas fa-user-clock"></i> คำขอใช้งานรออนุมัติ ' +
+        '<span class="pill p-warn">' + pend.length + '</span></div>' +
+        pend.map(function (u) {
+          return '<div class="ar-item"><div class="ar-who"><b>' + esc(u.name) + '</b> <span class="hint">(' + esc(u.username) + ')</span>' +
+            '<div class="hint">' + esc(u.position || '-') + ' · ' +
+            (u.role === 'Editor' ? 'บันทึกข้อมูล: ' + esc((u.stores || []).join(', ')) : 'ดูข้อมูลอย่างเดียว') + '</div>' +
+            (u.requestNote ? '<div class="hint">' + esc(u.requestNote) + '</div>' : '') + '</div>' +
+            '<div class="d-flex gap-2 flex-shrink-0">' +
+            '<button class="btn btn-sm btn-teal" onclick="decideAccess(\'' + esc(u.username) + '\',true)"><i class="fas fa-check me-1"></i> อนุมัติ</button>' +
+            '<button class="btn btn-sm btn-outline-danger" onclick="decideAccess(\'' + esc(u.username) + '\',false)"><i class="fas fa-xmark me-1"></i> ไม่อนุมัติ</button>' +
+            '</div></div>';
+        }).join('') +
+        '<div class="hint mt-1">อนุมัติแล้วผู้ขอเข้าสู่ระบบด้วยรหัสผ่านที่ตั้งไว้ตอนขอได้ทันที · ปรับสิทธิ์/คลังภายหลังได้ด้วยปุ่มแก้ไขในตารางด้านล่าง</div></div>'
+      ) : '';
+      document.getElementById('users-table').innerHTML = pendHtml +
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+        '<th>Username</th><th>ชื่อ-สกุล</th><th>ตำแหน่ง</th><th>สิทธิ์</th><th>แก้ไขได้ในคลัง</th><th>สถานะ</th><th>เข้าใช้ล่าสุด</th><th></th>' +
+        '</tr></thead><tbody>' + rows.map(function (u) {
+          return '<tr><td class="fw-semibold">' + esc(u.username) + '</td><td>' + esc(u.name) + '</td>' +
+            '<td class="hint">' + esc(u.position) + '</td>' +
+            '<td><span class="pill ' + (u.role === 'Admin' ? 'p-violet' : (u.role === 'Editor' ? 'p-info' : u.role === 'Executive' ? 'p-warn' : 'p-mute')) + '">' + esc(roleLabel(u.role)) + '</span></td>' +
+            '<td>' + (u.role === 'Viewer' || u.role === 'Executive' ? '<span class="hint">ดูอย่างเดียว</span>' :
+              (u.stores || []).map(function (s) { return '<span class="pill ' + (s === 'คลังยา' ? 'p-info' : 'p-ok') + ' me-1">' + esc(s) + '</span>'; }).join('')) + '</td>' +
+            '<td>' + (u.status === 'ใช้งาน' ? '<span class="pill p-ok">ใช้งาน</span>' : '<span class="pill p-mute">' + esc(u.status) + '</span>') + '</td>' +
+            '<td class="hint">' + esc(u.lastLogin || '-') + '</td>' +
+            '<td class="text-end"><div class="d-flex gap-1 justify-content-end">' +
+            '<button class="btn btn-sm btn-soft" onclick="openUserForm(\'' + esc(u.username) + '\')"><i class="fas fa-pen"></i></button>' +
+            '<button class="btn btn-sm btn-outline-danger" onclick="removeUser(\'' + esc(u.username) + '\')"><i class="fas fa-trash"></i></button>' +
+            '</div></td></tr>';
+        }).join('') + '</tbody></table></div>';
+      window.__users = rows;
+    }).catch(alertError);
+  } else if (tab === 'stores') {
+    call('getStoreStatus', APP.user.username).then(function (list) {
+      document.getElementById('stores-panel').innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+        '<th>คลัง</th><th>ไฟล์ข้อมูล</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+        list.map(function (s) {
+          return '<tr><td><b>' + esc(s.title) + '</b><div class="hint">' + esc(s.store) + '</div></td>' +
+            '<td>' + (s.url ? '<a href="' + esc(s.url) + '" target="_blank">' + esc(s.fileName || 'เปิดไฟล์') + '</a>' : '<span class="hint">ยังไม่มี</span>') +
+            (s.main ? '<div class="hint">ไฟล์หลักของระบบ (ผู้ใช้ ตั้งค่า อุณหภูมิ อยู่ในไฟล์นี้)</div>' : '') +
+            (s.error ? '<div class="text-danger">' + esc(s.error) + '</div>' : '') + '</td>' +
+            '<td>' + (s.ready ? '<span class="pill p-ok">ใช้งาน</span>' : '<span class="pill p-mute">ยังไม่เปิดใช้</span>') + '</td>' +
+            '<td class="text-end">' + (s.main ? '' : '<button class="btn btn-sm ' + (s.ready ? 'btn-soft' : 'btn-teal') + '" ' +
+              'onclick="' + (s.ready ? 'repairStoreFile' : 'createStoreFile') + '(\'' + esc(s.store) + '\')">' +
+              (s.ready ? '<i class="fas fa-screwdriver-wrench me-1"></i> ซ่อมโครงสร้างชีต' : '<i class="fas fa-plus me-1"></i> สร้างไฟล์') + '</button>') + '</td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<div class="note-box mt-3"><i class="fas fa-triangle-exclamation me-1"></i> ห้ามลบหรือย้ายเจ้าของไฟล์ของคลัง — ' +
+        'ถ้าต้องการให้ผู้รับผิดชอบเปิดดูชีตโดยตรง ให้แชร์ไฟล์แบบ "ผู้ดู" · การแก้ข้อมูลทำผ่านระบบเท่านั้น</div>';
+    }).catch(alertError);
+  } else if (tab === 'backup') {
+    call('getBackupStatus', APP.user.username).then(function (b) {
+      if (IS_CF) { renderBackupCf(b); return; }
+      document.getElementById('backup-panel').innerHTML =
+        '<div class="d-flex flex-wrap gap-2 mb-3">' +
+        '<span class="chip ' + (b.auto.enabled ? '' : 'text-danger') + '"><i class="fas fa-robot"></i> สำรองอัตโนมัติ: ' +
+        (b.auto.enabled ? 'เปิดอยู่ (ทุกวัน 01:00 น.)' : 'ปิดอยู่') + '</span>' +
+        '<span class="chip"><i class="fas fa-database"></i> ไฟล์สำรองทั้งหมด ' + nf(b.total) + ' ไฟล์</span>' +
+        (b.last ? '<span class="chip"><i class="fas fa-clock"></i> ล่าสุด ' + esc(b.last.at) + '</span>' : '') +
+        '</div>' +
+        '<div class="d-flex gap-2 flex-wrap mb-3">' +
+        '<button class="btn btn-sm btn-teal" onclick="doManualBackup()"><i class="fas fa-cloud-arrow-up me-1"></i> สำรองเดี๋ยวนี้</button>' +
+        '<button class="btn btn-sm btn-soft" onclick="toggleAutoBackup(' + (b.auto.enabled ? 'false' : 'true') + ')">' +
+        (b.auto.enabled ? 'ปิดสำรองอัตโนมัติ' : 'เปิดสำรองอัตโนมัติ') + '</button>' +
+        '<a class="btn btn-sm btn-soft" href="' + esc(b.folderUrl) + '" target="_blank"><i class="fas fa-folder-open me-1"></i> เปิดโฟลเดอร์</a>' +
+        '</div>' +
+        (b.files.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ไฟล์</th><th>สร้างเมื่อ</th><th></th></tr></thead><tbody>' +
+          b.files.map(function (f) {
+            return '<tr><td class="hint">' + esc(f.name) + '</td><td>' + esc(f.at) + '</td>' +
+              '<td class="text-end"><a class="btn btn-sm btn-soft" href="' + esc(f.url) + '" target="_blank">เปิด</a></td></tr>';
+          }).join('') + '</tbody></table></div>' : emptyBox('ยังไม่มีไฟล์สำรอง', 'fa-database'));
+    }).catch(alertError);
+  } else if (tab === 'batches') {
+    call('getBatches', 200).then(function (rows) {
+      document.getElementById('batches-table').innerHTML = rows.length ? (
+        '<div class="tbl-wrap tbl-scroll"><table class="tbl"><thead><tr>' +
+        '<th>เลขที่ชุด</th><th>ประเภท</th><th>วันที่</th><th class="num">แถว</th><th class="num">มูลค่า</th>' +
+        '<th>ผู้บันทึก</th><th>สถานะ</th><th></th></tr></thead><tbody>' +
+        rows.map(function (b) {
+          return '<tr><td class="fw-semibold">' + esc(b.batchId) + '</td><td>' + esc(b.type) + '</td>' +
+            '<td>' + esc(b.date) + '</td><td class="num">' + nf(b.count) + '</td>' +
+            '<td class="num">' + (b.value ? baht(b.value) : '-') + '</td><td>' + esc(b.operator) + '</td>' +
+            '<td><span class="pill ' + (b.status === 'ปกติ' ? 'p-ok' : 'p-bad') + '">' + esc(b.status) + '</span>' +
+            (b.note ? '<div class="hint">' + esc(b.note) + '</div>' : '') + '</td>' +
+            '<td class="text-end" style="white-space:nowrap">' + (b.status === 'ปกติ' ?
+              '<button class="btn btn-sm btn-soft me-1" onclick="openBatchDate(\'' + esc(b.batchId) + '\')" title="แก้วันที่ทั้งชุด">' +
+              '<i class="fas fa-calendar-day"></i></button>' +
+              '<button class="btn btn-sm btn-outline-danger" onclick="voidBatchAsk(\'' + esc(b.batchId) + '\')">ย้อนกลับ</button>' : '') + '</td></tr>';
+        }).join('') + '</tbody></table></div>'
+      ) : emptyBox('ยังไม่มีชุดบันทึก', 'fa-layer-group');
+      var h = document.getElementById('batches-hint');
+      if (h) h.innerHTML = '<i class="fas fa-calendar-day me-1"></i> ' +
+        'ลงข้อมูลย้อนหลังแล้วลืมเปลี่ยนวันที่ในหัวฟอร์ม? กดปุ่มปฏิทินท้ายแถวเพื่อ' +
+        '<b>ย้ายทั้งชุดไปวันที่ที่ถูกต้อง</b>ได้ในคลิกเดียว ไม่ต้องลบแล้วลงใหม่';
+    }).catch(alertError);
+  } else if (tab === 'install') {
+    if (IS_CF) { renderInstallCf(); return; }
+    var url = (QR_DATA && QR_DATA.baseUrl) || APP.cfg.webAppUrl || '';
+    document.getElementById('install-panel').innerHTML =
+      '<div class="info-box mb-3"><b>ที่อยู่เว็บแอปปัจจุบัน</b><br>' +
+      (url ? '<code style="word-break:break-all">' + esc(url) + '</code>' : '<span class="text-danger">ยังไม่ทราบ — ต้อง Deploy เป็น Web app ก่อน</span>') + '</div>' +
+      '<div class="note-box mb-3"><i class="fas fa-triangle-exclamation me-1"></i> ' +
+      '<b>ทุกครั้งที่ Deploy ใหม่หรือย้ายไฟล์ ที่อยู่นี้จะเปลี่ยน</b> ทำให้ QR ที่พิมพ์ไปแล้วสแกนไม่ได้ — ' +
+      'กดปุ่มด้านล่างเพื่ออัปเดต แล้วพิมพ์ป้าย QR ใหม่</div>' +
+      '<div class="d-flex gap-2 flex-wrap">' +
+      '<button class="btn btn-teal" onclick="doSetupSheets()"><i class="fas fa-screwdriver-wrench me-1"></i> เตรียม/ซ่อมโครงสร้างชีต</button>' +
+      '<button class="btn btn-soft" onclick="doRefreshUrl()"><i class="fas fa-rotate me-1"></i> อัปเดตที่อยู่เว็บแอป</button>' +
+      '</div>' +
+      '<hr class="my-4">' +
+      '<div class="sec-title"><i class="fas fa-wrench"></i> ซ่อม Lot / เลขที่เอกสาร / รูปแบบวันที่ในชีต</div>' +
+      '<div class="note-box mb-3"><i class="fas fa-circle-info me-1"></i> ' +
+      'Google Sheets จะแปลงค่าที่หน้าตาเหมือนตัวเลขให้เป็นตัวเลขเอง ทำให้ ' +
+      '<b>Lot 573000000 กลายเป็น 5.73E+08</b> หรือเลขศูนย์นำหน้าหายไป ' +
+      'กดปุ่มนี้เพื่อบังคับคอลัมน์ Lot และเลขที่เอกสารทั้งหมดให้เป็นข้อความ แล้วคืนค่าที่เพี้ยนไปแล้วให้เป็นเลขเต็ม<br>' +
+      'พร้อมตั้งคอลัมน์วันที่ให้แสดง <b>วัน/เดือน/ปี</b> (แถวเก่าบางส่วนแสดงเป็น เดือน/วัน/ปี ในชีต)</div>' +
+      '<div class="d-flex gap-2 flex-wrap">' +
+      '<button class="btn btn-soft" onclick="doRepairText(true)"><i class="fas fa-magnifying-glass me-1"></i> ตรวจดูก่อน</button>' +
+      '<button class="btn btn-teal" onclick="doRepairText(false)"><i class="fas fa-wand-magic-sparkles me-1"></i> ซ่อมให้เลย</button>' +
+      '<button class="btn btn-soft" onclick="doDiagnoseLots()"><i class="fas fa-stethoscope me-1"></i> ดูว่า Lot เก็บเป็นอะไร</button>' +
+      '</div>' +
+      '<hr class="my-4">' +
+      '<div class="sec-title"><i class="fas fa-calendar-xmark"></i> ซ่อมวันเวลาบันทึกที่วัน/เดือนสลับกัน</div>' +
+      '<div class="note-box mb-3"><i class="fas fa-circle-info me-1"></i> ' +
+      'ก่อนรุ่น R8.64 ชีตแปลงเวลาบันทึกที่วันไม่เกิน 12 เป็นแบบ เดือน/วัน เอง เช่น ' +
+      '<b>บันทึกเมื่อ 9 ต.ค. กลายเป็น 10 ก.ย.</b> หรือ 12 ต.ค. กลายเป็น 10 ธ.ค. ' +
+      '(คอลัมน์ บันทึกเมื่อ · แก้ไขล่าสุด · วันที่ทำรายการ · นำเข้าเมื่อ · วันเวลาที่แก้ไข ฯลฯ ทั้งสองคลัง)<br>' +
+      'วันที่รับ-จ่ายและจำนวนไม่กระทบ — กด <b>ตรวจดูก่อน</b> เพื่อดูว่าช่องไหนจะถูกแก้ แล้วจึงกดซ่อม (ระบบสำรองข้อมูลให้ก่อน)</div>' +
+      '<div class="d-flex gap-2 flex-wrap">' +
+      '<button class="btn btn-soft" onclick="doRepairStamps(true)"><i class="fas fa-magnifying-glass me-1"></i> ตรวจดูก่อน</button>' +
+      '<button class="btn btn-teal" onclick="doRepairStamps(false)"><i class="fas fa-wand-magic-sparkles me-1"></i> ซ่อมวันเวลาให้เลย</button>' +
+      '</div>';
+  }
+}
+
+function repairStoreFile(name) {
+  veil(true, 'กำลังตรวจโครงสร้าง' + name);
+  call('setupStoreFile', name, APP.user.username).then(function (r) {
+    veil(false); toast(r.message); loadSettingsTab('stores');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function saveSettingsForm() {
+  var pairs = [];
+  document.querySelectorAll('#settings-form [data-key]').forEach(function (el) {
+    pairs.push({ key: el.getAttribute('data-key'), value: el.value });
+    if (el.getAttribute('data-key') === 'สีไอคอนเมนู') { APP.cfg.menuIcons = el.value; applyMenuIcons(el.value); }
+  });
+  veil(true, 'กำลังบันทึกการตั้งค่า');
+  call('saveSettings', pairs, APP.user.username).then(function (msg) {
+    veil(false); toast(msg);
+    call('getAppConfig').then(function (c) { APP.cfg = c; });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function decideAccess(username, approve) {
+  confirmBox(approve ? 'อนุมัติ ' + username + '?' : 'ไม่อนุมัติ ' + username + '?',
+    approve ? 'บัญชีจะเข้าใช้งานได้ทันทีตามสิทธิ์และคลังที่ขอ (แก้ภายหลังได้)'
+      : 'คำขอจะถูกลบ ชื่อผู้ใช้นี้ขอใหม่ได้', approve ? 'อนุมัติ' : 'ไม่อนุมัติ', approve ? '#059669' : '#e11d48')
+    .then(function (ok) {
+      if (!ok) return;
+      veil(true, approve ? 'กำลังอนุมัติ' : 'กำลังลบคำขอ');
+      call('decideAccessRequest', username, approve === true, APP.user.username).then(function (msg) {
+        veil(false); toast(msg); loadSettingsTab('users');
+      }).catch(function (e) { veil(false); alertError(e); });
+    });
+}
+
+function openUserForm(username) {
+  var u = null;
+  (window.__users || []).forEach(function (x) { if (x.username === username) u = x; });
+  modal((u ? 'แก้ไขผู้ใช้ ' + esc(username) : 'เพิ่มผู้ใช้ใหม่'),
+    '<div class="row g-3">' +
+    '<div class="col-md-6"><label class="form-label req" for="uf-user">Username</label>' +
+    '<input class="form-control" id="uf-user" value="' + esc(u ? u.username : '') + '"' + (u ? ' readonly' : '') + '></div>' +
+    '<div class="col-md-6"><label class="form-label req" for="uf-name">ชื่อ-สกุล</label>' +
+    '<input class="form-control" id="uf-name" value="' + esc(u ? u.name : '') + '"></div>' +
+    '<div class="col-md-6"><label class="form-label" for="uf-pos">ตำแหน่ง</label>' +
+    '<input class="form-control" id="uf-pos" value="' + esc(u ? u.position : '') + '"></div>' +
+    '<div class="col-md-3"><label class="form-label req" for="uf-role">สิทธิ์</label>' +
+    '<select class="form-select" id="uf-role">' +
+    [['Viewer', 'Viewer — ดู + บันทึกอุณหภูมิ'], ['Executive', 'ผู้บริหาร — ดูอย่างเดียว'], ['Editor', 'Editor — บันทึกข้อมูล'], ['Admin', 'Admin — ดูแลระบบ']].map(function (r) {
+      return '<option value="' + r[0] + '"' + (u && u.role === r[0] ? ' selected' : '') + '>' + r[1] + '</option>';
+    }).join('') + '</select>' +
+    '<div class="hint mt-1">ผู้บริหาร: เห็นภาพรวม รายงาน และชั้นวาง 3D — ไม่มีเมนูบันทึก แก้ไข หรือบันทึกอุณหภูมิ · ใช้เป็นบัญชีรวมของหลายคนได้</div></div>' +
+    '<div class="col-md-3"><label class="form-label" for="uf-status">สถานะ</label>' +
+    '<select class="form-select" id="uf-status">' +
+    '<option value="ใช้งาน"' + (u && u.status !== 'ใช้งาน' ? '' : ' selected') + '>ใช้งาน</option>' +
+    '<option value="ระงับ"' + (u && u.status !== 'ใช้งาน' ? ' selected' : '') + '>ระงับ</option></select></div>' +
+    '<div class="col-12"><label class="form-label">คลังที่รับผิดชอบ (แก้ไขได้)</label><div class="d-flex gap-3 flex-wrap">' +
+    (APP.user.storeList || ['คลังยา', 'คลังเวชภัณฑ์']).map(function (s, i) {
+      var on = u ? (u.stores || []).indexOf(s) > -1 : i === 0;
+      return '<label class="d-flex align-items-center gap-1"><input type="checkbox" class="uf-store" value="' + esc(s) + '"' +
+        (on ? ' checked' : '') + '> ' + esc(s) + '</label>';
+    }).join('') + '</div>' +
+    '<div class="hint mt-1">ทุกคนดูข้อมูลได้ทุกคลัง · แก้ไขได้เฉพาะคลังที่ติ๊ก · Admin แก้ได้ทุกคลังเสมอ</div></div>' +
+    '<div class="col-12"><label class="form-label' + (u ? '' : ' req') + '" for="uf-pass">รหัสผ่าน' + (u ? ' (เว้นว่างถ้าไม่เปลี่ยน)' : '') + '</label>' +
+    '<input type="text" class="form-control" id="uf-pass" placeholder="อย่างน้อย 6 ตัวอักษร"></div>' +
+    '</div>' +
+    '<div class="info-box mt-3"><b>Viewer</b> ดูข้อมูลและบันทึกอุณหภูมิได้ · <b>Editor</b> บันทึกข้อมูลในคลังที่รับผิดชอบ · <b>Admin</b> จัดการทั้งระบบ</div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+    '<button class="btn btn-teal" onclick="submitUser()">บันทึก</button>', 'modal-lg');
+}
+
+function submitUser() {
+  var form = {
+    username: document.getElementById('uf-user').value,
+    name: document.getElementById('uf-name').value,
+    position: document.getElementById('uf-pos').value,
+    role: document.getElementById('uf-role').value,
+    status: document.getElementById('uf-status').value,
+    password: document.getElementById('uf-pass').value,
+    stores: Array.prototype.slice.call(document.querySelectorAll('.uf-store'))
+      .filter(function (el) { return el.checked; }).map(function (el) { return el.value; })
+  };
+  veil(true, 'กำลังบันทึกผู้ใช้');
+  call('saveUser', form, APP.user.username).then(function (msg) {
+    veil(false); closeModal(); toast(msg); loadSettingsTab('users');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function removeUser(username) {
+  confirmBox('ลบผู้ใช้ ' + username + '?', 'บัญชีนี้จะเข้าระบบไม่ได้อีก', 'ลบ', '#e11d48').then(function (ok) {
+    if (!ok) return;
+    call('deleteUser', username, APP.user.username).then(function (msg) {
+      toast(msg); loadSettingsTab('users');
+    }).catch(alertError);
+  });
+}
+
+function doManualBackup() {
+  veil(true, 'กำลังสำรองข้อมูล', 'อาจใช้เวลาสักครู่');
+  call('createManualBackup', APP.user.username).then(function (info) {
+    veil(false); toast('สำรองข้อมูลเรียบร้อย'); loadSettingsTab('backup');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function toggleAutoBackup(enable) {
+  veil(true, 'กำลังตั้งค่า');
+  call('setAutoBackup', enable, APP.user.username).then(function (msg) {
+    veil(false); toast(msg); loadSettingsTab('backup');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function voidBatchAsk(batchId) {
+  Swal.fire({
+    icon: 'warning', title: 'ย้อนกลับชุด ' + batchId + '?',
+    html: 'ระบบจะลบทุกแถวของชุดนี้ออกจากบันทึกรับเข้า/เบิกจ่าย และสำรองข้อมูลให้ก่อน',
+    input: 'text', inputPlaceholder: 'เหตุผลที่ย้อนกลับ',
+    showCancelButton: true, confirmButtonText: 'ย้อนกลับ', cancelButtonText: 'ยกเลิก',
+    confirmButtonColor: '#e11d48'
+  }).then(function (r) {
+    if (!r.isConfirmed) return;
+    veil(true, 'กำลังย้อนกลับ', 'สำรองข้อมูลก่อน');
+    call('voidBatch', batchId, r.value, APP.user.username).then(function (msg) {
+      veil(false); toast(msg); loadSettingsTab('batches');
+    }).catch(function (e) { veil(false); alertError(e); });
+  });
+}
+
+function doSetupSheets() {
+  veil(true, 'กำลังเตรียมโครงสร้างชีต');
+  call('setupAllSheets', APP.user.username).then(function (msg) {
+    veil(false);
+    Swal.fire({ icon: 'success', title: 'เรียบร้อย', text: msg, confirmButtonColor: '#3b82f6' });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/**
+ * ซ่อมค่าที่ Google Sheets แปลงเป็นตัวเลขไปแล้ว (Lot, เลขที่เอกสาร)
+ * dryRun = true จะแค่รายงานว่าพบกี่ช่อง ยังไม่เขียนทับ
+ */
+function doRepairText(dryRun) {
+  veil(true, dryRun ? 'กำลังตรวจสอบ' : 'กำลังซ่อมข้อมูล', 'ไล่ดูทุกชีตในระบบ');
+  call('repairTextColumns', APP.user.username, !!dryRun).then(function (r) {
+    veil(false);
+    var html = '<div class="mb-2">' + esc(r.message) + '</div>';
+    if (r.sheets && r.sheets.length) {
+      html += '<table class="tbl" style="width:100%"><thead><tr><th>ชีต</th><th class="text-end">ช่องที่พบ</th></tr></thead><tbody>' +
+        r.sheets.map(function (s) {
+          return '<tr><td>' + esc(s.sheet) + '</td><td class="text-end"><b>' + s.fixed + '</b></td></tr>';
+        }).join('') + '</tbody></table>';
+    }
+    if (r.risky && r.risky.length) {
+      html += '<div class="note-box mt-3 text-start"><b>ต้องตรวจเทียบเอกสารต้นฉบับ ' + r.risky.length + ' ช่อง</b><br>' +
+        'ค่าเหล่านี้ถูกย่อไปก่อนแล้ว เหลือเก็บแค่ตัวเลขนัยสำคัญไม่กี่หลัก ' +
+        'ระบบคลี่กลับให้ได้เพียง<b>ค่าประมาณ</b> เช่น Lot จริง 573123456 จะคืนได้แค่ 573000000 ' +
+        'กรุณาเปิดใบจ่ายต้นฉบับแล้วพิมพ์แก้ให้ตรง' +
+        '<table class="tbl mt-2" style="width:100%"><thead><tr><th>ชีต</th><th>แถว</th><th>ของเดิม</th><th>คลี่เป็น</th></tr></thead><tbody>' +
+        r.risky.slice(0, 15).map(function (x) {
+          return '<tr><td>' + esc(x.sheet) + '</td><td>' + x.row + '</td><td><code>' + esc(x.from || '') +
+            '</code></td><td><code>' + esc(x.value) + '</code></td></tr>';
+        }).join('') + '</tbody></table>' +
+        (r.risky.length > 15 ? '<div class="hint mt-1">แสดง 15 รายการแรกจาก ' + r.risky.length + '</div>' : '') +
+        '</div>';
+    }
+    if (dryRun && r.fixed) {
+      html += '<div class="hint mt-3">กด “ซ่อมให้เลย” เพื่อแก้ไขจริง</div>';
+    }
+    if (dryRun && !r.fixed) {
+      html += '<div class="hint mt-3">ถ้ายังเห็นค่าเพี้ยนอยู่ กด “ดูว่า Lot เก็บเป็นอะไร” เพื่อไล่หาสาเหตุ</div>';
+    }
+    Swal.fire({
+      icon: r.fixed ? (dryRun ? 'warning' : 'success') : 'success',
+      title: dryRun ? 'ผลการตรวจสอบ' : 'เรียบร้อย',
+      html: html, width: 620, confirmButtonColor: '#3b82f6'
+    });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/**
+ * ซ่อมวันเวลาบันทึกที่ชีตแปลงเป็นวันที่แบบ เดือน/วัน (R8.64)
+ * dryRun = true แสดงรายการช่องที่จะถูกแก้ทั้งหมด ยังไม่เขียนทับ
+ */
+function doRepairStamps(dryRun) {
+  if (!dryRun) {
+    Swal.fire({
+      icon: 'question', title: 'ซ่อมวันเวลาที่สลับวัน/เดือน?',
+      html: 'ระบบจะสำรองข้อมูลก่อน แล้วสลับวัน/เดือนกลับในช่องที่ตรวจพบ<br>แนะนำให้กด “ตรวจดูก่อน” ดูรายการก่อน',
+      showCancelButton: true, confirmButtonText: 'ซ่อมเลย', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#0d9488'
+    }).then(function (c) { if (c.isConfirmed) runRepairStamps(false); });
+    return;
+  }
+  runRepairStamps(true);
+}
+
+function runRepairStamps(dryRun) {
+  veil(true, dryRun ? 'กำลังตรวจวันเวลา' : 'กำลังซ่อมวันเวลา', dryRun ? 'ไล่ดูทุกชีตทั้งสองคลัง' : 'สำรองข้อมูลก่อน แล้วแก้ทีละคอลัมน์');
+  call('repairStampDates', APP.user.username, !!dryRun).then(function (r) {
+    veil(false);
+    var html = '<div class="mb-2">' + esc(r.message) + '</div>';
+    if (r.groups && r.groups.length) {
+      html += '<table class="tbl" style="width:100%"><thead><tr><th>ไฟล์</th><th>ชีต</th><th>คอลัมน์</th>' +
+        '<th class="text-end">ช่อง</th><th>แถว</th></tr></thead><tbody>' +
+        r.groups.map(function (g) {
+          return '<tr><td class="hint">' + esc(g.file) + '</td><td>' + esc(g.sheet) + '</td><td>' + esc(g.head) +
+            ' <span class="hint">(' + esc(g.col) + ')</span></td><td class="text-end" style="white-space:nowrap"><b>' + g.count + '</b></td>' +
+            '<td class="hint" style="max-width:180px;word-break:break-word">' + esc(g.rows) + '</td></tr>';
+        }).join('') + '</tbody></table>';
+    }
+    if (r.cells && r.cells.length) {
+      html += '<div class="hint mt-3 text-start">ตัวอย่าง — ที่ชีตแสดงตอนนี้ → จะแก้เป็น (วัน/เดือน/ปี)</div>' +
+        '<table class="tbl mt-1" style="width:100%"><thead><tr><th>ชีต</th><th>ช่อง</th><th>ตอนนี้</th><th>ที่ถูกต้อง</th></tr></thead><tbody>' +
+        r.cells.slice(0, 12).map(function (x) {
+          return '<tr><td>' + esc(x.sheet) + '</td><td>' + esc(x.cell) + '</td><td><code>' + esc(x.shown) +
+            '</code></td><td><code>' + esc(x.to) + '</code></td></tr>';
+        }).join('') + '</tbody></table>' +
+        '<details class="mt-2 text-start"><summary class="hint">รายการทุกช่อง ' + r.cells.length +
+        (r.truncated ? ' (แสดงไม่ครบ จากทั้งหมด ' + r.fixed + ')' : '') + ' — คัดลอกไปเก็บได้</summary>' +
+        '<textarea readonly class="form-control mt-1" style="font-size:12px;height:160px">' +
+        esc(['ไฟล์\tชีต\tคอลัมน์\tช่อง\tตอนนี้\tที่ถูกต้อง'].concat(r.cells.map(function (x) {
+          return [x.file, x.sheet, x.head, x.cell, x.shown, x.to].join('\t');
+        })).join('\n')) + '</textarea></details>';
+    }
+    if (r.skipped && r.skipped.length) {
+      html += '<div class="note-box mt-3 text-start"><b>ข้ามไว้ ' + r.skipped.length + ' ช่อง — ตรวจด้วยตาเอง</b>' +
+        '<table class="tbl mt-2" style="width:100%"><thead><tr><th>ชีต</th><th>ช่อง</th><th>ตอนนี้</th><th>เหตุผล</th></tr></thead><tbody>' +
+        r.skipped.slice(0, 15).map(function (x) {
+          return '<tr><td>' + esc(x.sheet) + '</td><td>' + esc(x.cell) + '</td><td><code>' + esc(x.shown) +
+            '</code></td><td class="hint">' + esc(x.why) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    if (dryRun && r.fixed) html += '<div class="hint mt-3">กด “ซ่อมวันเวลาให้เลย” เพื่อแก้ไขจริง</div>';
+    Swal.fire({
+      icon: r.fixed ? (dryRun ? 'warning' : 'success') : 'success',
+      title: dryRun ? 'ผลการตรวจวันเวลา' : 'เรียบร้อย',
+      html: html, width: 760, confirmButtonColor: '#3b82f6'
+    });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/**
+ * ไล่ดูว่า Lot แต่ละค่าถูกเก็บเป็นอะไรในชีต
+ * ใช้ตอนซ่อมแล้วยังเห็นค่าเพี้ยน เพื่อแยกว่าเพี้ยนตอนกรอก หรือตอนที่ Sheets แปลง
+ */
+function doDiagnoseLots() {
+  veil(true, 'กำลังตรวจชนิดข้อมูลของ Lot');
+  call('diagnoseLots', APP.user.username, 60).then(function (r) {
+    veil(false);
+    var c = r.counts || {};
+    var html = '<table class="tbl" style="width:100%"><tbody>' +
+      '<tr><td>เก็บเป็นข้อความปกติ (ถูกต้อง)</td><td class="text-end"><b>' + (c.text || 0) + '</b></td></tr>' +
+      '<tr><td>เก็บเป็นตัวเลข — Sheets แปลงให้</td><td class="text-end"><b>' + (c.number || 0) + '</b></td></tr>' +
+      '<tr><td>เก็บเป็นข้อความที่ถูกย่อแล้ว เช่น 5.73E+08</td><td class="text-end"><b>' + (c.sciText || 0) + '</b></td></tr>' +
+      '<tr><td>ว่าง</td><td class="text-end">' + (c.blank || 0) + '</td></tr>' +
+      '</tbody></table>';
+    if (r.rows && r.rows.length) {
+      html += '<div class="hint mt-3 text-start">ตัวอย่างที่มีปัญหา</div>' +
+        '<table class="tbl mt-1" style="width:100%"><thead><tr><th>ชีต</th><th>แถว</th><th>ชนิด</th>' +
+        '<th>ค่าดิบ</th><th>รูปแบบช่อง</th><th>ควรเป็น</th></tr></thead><tbody>' +
+        r.rows.map(function (x) {
+          return '<tr><td>' + esc(x.sheet) + '</td><td>' + x.row + '</td><td>' +
+            (x.kind === 'number' ? 'ตัวเลข' : 'ข้อความย่อ') + '</td><td><code>' + esc(x.raw) +
+            '</code></td><td class="hint">' + esc(x.format) + '</td><td><code>' + esc(x.suggest) + '</code></td></tr>';
+        }).join('') + '</tbody></table>';
+    } else {
+      html += '<div class="info-box mt-3 text-start">ไม่พบ Lot ที่ผิดชนิดเลย — ' +
+        'ถ้ายังเห็น 5.73E+08 บนหน้าจอ แปลว่าค่านั้นถูกย่อมาตั้งแต่ตอนคัดลอกมาวางหรือตอนพิมพ์ ' +
+        'ต้องแก้ที่แถวนั้นโดยตรง (Stock Card → ปุ่มแก้ไขท้ายแถว)</div>';
+    }
+    Swal.fire({ title: 'ชนิดข้อมูลของ Lot', html: html, width: 760, confirmButtonColor: '#3b82f6' });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function doRefreshUrl() {
+  veil(true, 'กำลังอัปเดตที่อยู่เว็บแอป');
+  call('refreshWebAppUrl', APP.user.username).then(function (r) {
+    var url = r.url;
+    veil(false);
+    APP.cfg.webAppUrl = url;
+    Swal.fire({
+      icon: 'success', title: 'อัปเดตแล้ว',
+      html: '<code style="word-break:break-all">' + esc(url) + '</code>' +
+        '<div class="hint mt-2">อย่าลืมพิมพ์ป้าย QR ใหม่ถ้าที่อยู่เปลี่ยนไปจากเดิม</div>',
+      confirmButtonColor: '#3b82f6'
+    });
+    loadSettingsTab('install');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/**
+ * ช่องกรอกตัวเลขที่พิมพ์ค่าติดลบได้บนมือถือ
+ * แป้นพิมพ์ตัวเลขของมือถือส่วนใหญ่ไม่มีเครื่องหมายลบ จึงใช้ inputmode ธรรมดา
+ * แล้วเพิ่มปุ่ม −/+ ไว้สลับเครื่องหมายให้กดได้ทันที
+ */
+function numPadHtml(id, allowNeg) {
+  return '<div class="numpad' + (allowNeg ? ' has-neg' : '') + '">' +
+    (allowNeg ? '<button type="button" class="np-sign" onclick="numFlipSign(\'' + id + '\')" ' +
+      'title="สลับเป็นค่าติดลบ / ค่าบวก">±</button>' : '') +
+    '<input type="text" inputmode="' + (allowNeg ? 'text' : 'decimal') + '" ' +
+    'autocomplete="off" class="form-control form-control-lg text-center fw-bold" id="' + id + '" ' +
+    'placeholder="' + (allowNeg ? 'เช่น -20' : 'เช่น 5.5') + '" ' +
+    'oninput="numClean(this);tempPreview()"></div>';
+}
+
+/** ปล่อยให้พิมพ์ได้เฉพาะตัวเลข จุด และเครื่องหมายลบตัวหน้า */
+function numClean(el) {
+  var v = String(el.value).replace(/[^0-9.\-]/g, '');
+  var neg = v.charAt(0) === '-';
+  v = v.replace(/-/g, '');
+  var parts = v.split('.');
+  if (parts.length > 2) v = parts[0] + '.' + parts.slice(1).join('');
+  el.value = (neg ? '-' : '') + v;
+}
+
+/** กดปุ่ม ± เพื่อสลับบวก/ลบ */
+function numFlipSign(id) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  var v = String(el.value).trim();
+  if (!v || v === '-') { el.value = '-'; el.focus(); return; }
+  el.value = v.charAt(0) === '-' ? v.substring(1) : '-' + v;
+  if (typeof tempPreview === 'function') tempPreview();
+}
+
+/** อ่านค่าตัวเลขจากช่อง numpad — คืน '' ถ้ายังไม่ได้กรอก */
+function numVal(id) {
+  var el = document.getElementById(id);
+  if (!el) return '';
+  var v = String(el.value).trim();
+  if (v === '' || v === '-' || v === '.' || v === '-.') return '';
+  return v;
+}
+
+
+/**
+ * ตรวจที่อยู่เว็บแอปที่ใช้ทำ QR
+ * สาเหตุที่พบบ่อยที่สุดของอาการ "สแกนแล้วหน้าว่าง" คือ QR ชี้ไปที่ URL ลงท้าย /dev
+ * ซึ่งเปิดได้เฉพาะเจ้าของสคริปต์ที่ล็อกอินอยู่ หรือชี้ไป Deployment เก่าที่ลบไปแล้ว
+ */
+function checkQrUrl() {
+  var box = document.getElementById('qr-url-warning');
+  if (!box) return;
+  call('getWebAppUrlStatus', APP.user.username).then(function (u) {
+    var canFix = APP.user.role === 'Admin';
+    var fixBtn = canFix
+      ? '<button class="btn btn-sm btn-teal mt-2" onclick="doRefreshWebAppUrl()">' +
+        '<i class="fas fa-rotate me-1"></i> ดึงที่อยู่ปัจจุบันมาใหม่</button>'
+      : '<div class="hint mt-2">แจ้งผู้ดูแลระบบให้กดอัปเดตที่อยู่เว็บแอปให้</div>';
+
+    if (!u.hasUrl) {
+      box.style.display = 'block';
+      box.className = 'danger-box mb-3 no-print';
+      box.innerHTML = '<i class="fas fa-triangle-exclamation me-1"></i> <b>ยังไม่ทราบที่อยู่เว็บแอป</b> — ' +
+        'ต้อง Deploy → New deployment → Web app ก่อน แล้วกดปุ่มด้านล่าง มิฉะนั้น QR ที่พิมพ์จะสแกนไม่ได้' + fixBtn;
+      return;
+    }
+    if (!u.isExec) {
+      box.style.display = 'block';
+      box.className = 'danger-box mb-3 no-print';
+      box.innerHTML = '<i class="fas fa-triangle-exclamation me-1"></i> ' +
+        '<b>ที่อยู่ที่ใช้ทำ QR ไม่ได้ลงท้ายด้วย /exec</b><br>' +
+        'ลิงก์แบบ <code>/dev</code> เปิดได้เฉพาะเจ้าของสคริปต์ที่ล็อกอินอยู่ — คนอื่นสแกนแล้วจะเจอหน้าว่างหรือหน้าขอสิทธิ์<br>' +
+        '<span class="hint" style="word-break:break-all">' + esc(u.url) + '</span>' + fixBtn;
+      return;
+    }
+    if (u.stale) {
+      box.style.display = 'block';
+      box.className = 'note-box mb-3 no-print';
+      box.innerHTML = '<i class="fas fa-circle-exclamation me-1"></i> ' +
+        '<b>ที่อยู่ที่จำไว้ไม่ตรงกับ Deployment ปัจจุบัน</b> — ' +
+        'ถ้าเพิ่งสร้าง Deployment ใหม่ ต้องกดดึงที่อยู่ใหม่แล้วพิมพ์ QR ใหม่ทุกจุด' + fixBtn;
+      return;
+    }
+    box.style.display = 'block';
+    box.className = 'info-box mb-3 no-print';
+    box.innerHTML = '<i class="fas fa-check-circle me-1"></i> ที่อยู่ที่ใช้ทำ QR: ' +
+      '<span style="word-break:break-all">' + esc(u.url) + '</span>' +
+      '<div class="hint mt-1">ถ้าสแกนแล้วหน้าไม่ขึ้นข้อมูล ให้ลองเปิดลิงก์นี้ในเบราว์เซอร์ก่อน ' +
+      'แล้วดูที่ตาราง "ประวัติบันทึกผ่าน QR" ด้านล่างว่ามีการเปิดหน้าเข้ามาหรือไม่</div>';
+  }).catch(function () { });
+}
+
+function doRefreshWebAppUrl() {
+  veil(true, 'กำลังดึงที่อยู่เว็บแอป');
+  call('refreshWebAppUrl', APP.user.username).then(function (r) {
+    veil(false);
+    Swal.fire({
+      icon: 'success', title: 'อัปเดตแล้ว',
+      html: esc(r.message) + '<div class="hint mt-2" style="word-break:break-all">' + esc(r.url) + '</div>',
+      confirmButtonColor: '#3b82f6'
+    });
+    loadPointsPage();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+
+/* ===================== ตั้งค่าระบบ — แยกตามเอกสาร พร้อมตัวอย่าง =====================
+ * เดิมเป็นช่องกรอกเรียงยาวเป็นพรืด ไม่รู้ว่าช่องไหนไปโผล่เอกสารไหน
+ * ตอนนี้จัดเป็นกลุ่มตามเอกสาร แต่ละกลุ่มมีภาพจำลองว่าค่าที่กรอกไปอยู่ตรงไหนของกระดาษ
+ */
+var SET_GROUPS = [
+  {
+    id: 'org', icon: 'fa-building', title: 'ข้อมูลหน่วยงาน',
+    sub: 'ขึ้นบนหัวเว็บ และหัวของเอกสารที่พิมพ์ออกทุกใบ',
+    keys: ['ชื่อหน่วยบริการ', 'ชื่อย่อหน่วยบริการ', 'สังกัด', 'หน่วยงานต้นสังกัดที่เบิกยา'],
+    preview: 'org'
+  },
+  {
+    id: 'rule', icon: 'fa-sliders', title: 'เกณฑ์และรอบการทำงาน',
+    sub: 'ใช้คำนวณสถานะ Lot ค่าแนะนำในใบเบิก และการเตือนบนแดชบอร์ด',
+    keys: ['ปีงบประมาณปัจจุบัน', 'จำนวนเดือนต่อรอบเบิก', 'จำนวนเดือนสำรองในใบเบิก',
+           'เตือนใกล้หมดอายุ (วัน)', 'เตือนใกล้หมดอายุระดับวิกฤต (วัน)', 'กลุ่มยาทดแทน (กำหนดเอง)'],
+    preview: 'rule'
+  },
+  {
+    id: 'doc', icon: 'fa-file-signature', title: 'ผู้ลงนาม คลังยา',
+    sub: 'ใช้กับ Stock Card · ใบตัดจำหน่าย · ใบเบิกส่งส่วนกลาง ของคลังยา และชื่อผู้บริหาร (ใช้ทั้งสองคลัง) — เว้นว่างได้ จะพิมพ์เป็นเส้นประให้เซ็นมือ',
+    keys: ['ชื่อผู้จัดทำ/ผู้รับของ', 'ตำแหน่งผู้จัดทำ/ผู้รับของ',
+           'ชื่อผู้รับผิดชอบคลังยา', 'ตำแหน่งผู้รับผิดชอบคลังยา',
+           'ชื่อผู้บริหาร', 'ตำแหน่งผู้บริหาร'],
+    preview: 'sign'
+  },
+  {
+    id: 'docsup', icon: 'fa-file-signature', title: 'ผู้ลงนาม คลังเวชภัณฑ์',
+    sub: 'ชื่อในช่องลงนามของเอกสารคลังเวชภัณฑ์ — เว้นว่างได้ (ผู้บริหารใช้ชื่อเดียวกับหัวข้อผู้ลงนาม คลังยา)',
+    keys: ['ชื่อผู้รับผิดชอบคลังเวชภัณฑ์', 'ตำแหน่งผู้รับผิดชอบคลังเวชภัณฑ์',
+           'ชื่อผู้จัดทำ (คลังเวชภัณฑ์)', 'ตำแหน่งผู้จัดทำ (คลังเวชภัณฑ์)']
+  },
+  {
+    id: 'cover', icon: 'fa-file-lines', title: 'ใบปะหน้าใบเบิก',
+    sub: 'เฉพาะใบปะหน้าที่ส่งไปพร้อมรายการเบิก — ไม่เกี่ยวกับเอกสารอื่น',
+    keys: null, prefix: 'ใบปะหน้า:',
+    preview: 'cover',
+    link: { page: 'requisition', text: 'เปิดหน้าใบปะหน้าเพื่อแก้ในตัวเอกสารเลย' }
+  },
+  {
+    id: 'look', icon: 'fa-palette', title: 'การแสดงผล',
+    sub: 'หน้าตาของแถบเมนู และสีประจำปีที่หมดอายุ — มีผลกับทุกคนที่เข้าใช้',
+    keys: ['สีไอคอนเมนู'],
+    extra: '<button class="btn btn-sm btn-soft" onclick="openExpColors()"><i class="fas fa-palette me-1"></i> ตั้งสีประจำปีที่หมดอายุ</button>' +
+      '<span class="hint ms-2">แถบสีจำแนกปีหมดอายุใน Stock Card รายงานแยก Lot และแดชบอร์ด</span>'
+  },
+  {
+    id: 'sec', icon: 'fa-shield-halved', title: 'ความปลอดภัยและการเข้าใช้',
+    sub: 'การจำการเข้าสู่ระบบ และการล็อกเมื่อใส่ PIN ผิด',
+    keys: ['จำการเข้าสู่ระบบ (ชั่วโมง)', 'จำนวนครั้งใส่ PIN ผิดสูงสุด',
+           'ระยะเวลาล็อกเมื่อใส่ PIN ผิด (นาที)'],
+    preview: ''
+  },
+  {
+    id: 'gas', icon: 'fa-folder-open', title: 'Google Drive',
+    sub: 'โฟลเดอร์เก็บเอกสาร และการสำรองข้อมูลอัตโนมัติของระบบบน Google',
+    keys: ['โฟลเดอร์ Drive สำหรับเอกสาร', 'เปิดใช้การสำรองข้อมูลอัตโนมัติ'], gasOnly: true
+  },
+  {
+    id: 'sys', icon: 'fa-gear', title: 'อื่น ๆ',
+    sub: 'ค่าที่ไม่ได้อยู่ในหัวข้ออื่น',
+    keys: null, rest: true, preview: ''
+  }
+];
+
+/* ระบบบน Cloudflare (มีตัวคำนวณในเครื่อง KhLocal) — ซ่อน/เปลี่ยนส่วนที่ใช้ได้เฉพาะระบบบน Google */
+var IS_CF = !!window.KhLocal;
+
+/* คีย์ที่เลือกจากรายการ (แสดงเป็นดรอปดาวน์) และคีย์ที่ตั้งจากหน้าอื่น (ไม่แสดงในหน้านี้) */
+var SET_OPTIONS = { 'สีไอคอนเมนู': ['สีสัน', 'โทนเทา'] };
+var SET_HIDDEN = { 'รูปทรง 3D ตามหน่วย': 1, 'ผังห้อง 3D': 1, 'ตั้งค่าครั้งแรกเสร็จแล้ว': 1, 'สีประจำปีที่หมดอายุ': 1 };
+if (IS_CF) { SET_HIDDEN['โฟลเดอร์ Drive สำหรับเอกสาร'] = 1; SET_HIDDEN['เปิดใช้การสำรองข้อมูลอัตโนมัติ'] = 1; }
+
+function settingsGroupsHtml(rows) {
+  var byKey = {};
+  rows.forEach(function (r, i) { byKey[r.key] = { row: r, idx: i }; });
+  var used = {};
+  Object.keys(SET_HIDDEN).forEach(function (k) { used[k] = true; });
+
+  var html = '<div class="set-groups">';
+
+  SET_GROUPS.forEach(function (g) {
+    var picked = [];
+    if (g.gasOnly && IS_CF) return;
+    if (g.keys) {
+      g.keys.forEach(function (k) { if (byKey[k]) { picked.push(byKey[k]); used[k] = true; } });
+    } else if (g.prefix) {
+      rows.forEach(function (r, i) {
+        if (r.key.indexOf(g.prefix) === 0) { picked.push({ row: r, idx: i }); used[r.key] = true; }
+      });
+    } else if (g.rest) {
+      rows.forEach(function (r, i) { if (!used[r.key]) picked.push({ row: r, idx: i }); });
+    }
+    if (!picked.length) return;
+    SET_SHOWN[g.id] = picked.map(function (x) { return x.row; });
+
+    html += '<div class="set-group" data-group="' + g.id + '">' +
+      '<div class="sg-head"><div class="sg-ic"><i class="fas ' + g.icon + '"></i></div>' +
+      '<div><div class="sg-t">' + esc(g.title) + '</div>' +
+      '<div class="sg-s">' + esc(g.sub) + '</div></div></div>' +
+      (g.preview ? '<div class="sg-prev">' + setPreview(g.preview) + '</div>' : '') +
+      '<div class="row g-3">' +
+      picked.map(function (x) {
+        var label = x.row.key.replace(/^ใบปะหน้า:\s*/, '');
+        var opts = SET_OPTIONS[x.row.key];
+        return '<div class="col-md-6"><label class="form-label" for="st-' + x.idx + '">' + esc(label) + '</label>' +
+          (opts ? '<select class="form-select" id="st-' + x.idx + '" data-key="' + esc(x.row.key) + '" onchange="setMarkDirty(\'' + g.id + '\')">' + opts.map(function (o) {
+            return '<option' + (o === (x.row.value || opts[0]) ? ' selected' : '') + '>' + esc(o) + '</option>';
+          }).join('') + '</select>'
+            : '<input class="form-control" id="st-' + x.idx + '" data-key="' + esc(x.row.key) + '" value="' + esc(x.row.value) + '" oninput="setMarkDirty(\'' + g.id + '\')">') +
+          (x.row.note ? '<div class="hint mt-1">' + esc(x.row.note) + '</div>' : '') + '</div>';
+      }).join('') + '</div>' +
+      (g.extra ? '<div class="mt-3">' + g.extra + '</div>' : '') +
+      (g.link ? '<div class="mt-3"><button class="btn btn-sm btn-soft" onclick="goPage(\'' + g.link.page + '\')">' +
+        '<i class="fas fa-arrow-right me-1"></i> ' + esc(g.link.text) + '</button></div>' : '') +
+      /* บันทึกทีละหัวข้อ — ไม่ต้องเลื่อนหาปุ่มท้ายหน้า และไม่บันทึกหัวข้ออื่นที่ยังแก้ค้าง */
+      '<div class="sg-foot"><span class="sg-dirty" id="sgd-' + g.id + '"><i class="fas fa-circle"></i> มีค่าที่ยังไม่บันทึก</span>' +
+      '<button class="btn btn-teal" onclick="saveSettingsGroup(\'' + g.id + '\')"><i class="fas fa-floppy-disk me-1"></i> บันทึก' + esc(g.title) + '</button></div>' +
+      '</div>';
+  });
+
+  return html + '</div>';
+}
+
+/* ===================== เมนูตั้งค่าแบบแบ่งหมวด =====================
+ * หัวข้อ g:<กลุ่ม> = ช่องตั้งค่าใน SET_GROUPS (แสดงทีละกลุ่ม บันทึกทีละกลุ่ม) · t:<แท็บ> = แผงเดิม (ผู้ใช้ สำรอง ชุดบันทึก …)
+ * kw = คำค้นเพิ่มเติมของแผงที่ไม่มีช่องตั้งค่า */
+var SET_SHOWN = {};      // กลุ่ม → แถวตั้งค่าที่แสดง (ใช้ค้นหา)
+var SET_CUR = '';
+var SET_NAV = [
+  { head: 'หน่วยงานและเอกสาร' },
+  { id: 'g:org' }, { id: 'g:doc' }, { id: 'g:docsup' }, { id: 'g:cover' },
+  { head: 'การทำงานของระบบ' },
+  { id: 'g:rule' }, { id: 'g:look' },
+  { head: 'ผู้ใช้และความปลอดภัย' },
+  { id: 't:users', icon: 'fa-users-gear', title: 'ผู้ใช้งาน', kw: 'ผู้ใช้ บัญชี สิทธิ์ รหัสผ่าน อนุมัติ คำขอ Admin Editor Viewer ผู้บริหาร' },
+  { id: 'g:sec' },
+  { head: 'ข้อมูลและการดูแลระบบ' },
+  { id: 't:backup', icon: 'fa-cloud-arrow-up', title: 'สำรองข้อมูล', kw: 'สำรอง backup กุญแจ ชีตสำรอง กู้คืน' },
+  { id: 't:batches', icon: 'fa-rotate-left', title: 'ชุดบันทึก (ย้อน/ย้ายวันที่)', kw: 'ย้อนกลับ ยกเลิก ชุดบันทึก แก้วันที่ ลงผิด' },
+  { id: 't:stores', icon: 'fa-warehouse', title: 'คลัง', kw: 'คลัง ไฟล์ คลังเวชภัณฑ์', gasOnly: true },
+  { id: 'g:gas', gasOnly: true },
+  { id: 't:install', icon: 'fa-screwdriver-wrench', title: IS_CF ? 'ที่อยู่ระบบ' : 'ที่อยู่เว็บแอปและซ่อมชีต', kw: 'ติดตั้ง ที่อยู่ เว็บแอป QR ซ่อม Lot วันที่ deploy' },
+  { id: 't:speed', icon: 'fa-gauge-high', title: 'ตรวจความเร็ว', kw: 'ความเร็ว ช้า speed' },
+  { id: 't:onboard', icon: 'fa-wand-magic-sparkles', title: 'ตัวช่วยตั้งระบบ', kw: 'ตัวช่วย ติดตั้งครั้งแรก onboard จุดวัด' },
+  { id: 'g:sys' }
+];
+
+function setGroupDef(gid) { return SET_GROUPS.filter(function (g) { return g.id === gid; })[0] || {}; }
+
+/** หัวข้อที่ใช้ได้จริงในระบบนี้ (ซ่อนของระบบ Google บน Cloudflare · ซ่อนกลุ่มที่ไม่มีค่าให้ตั้ง) */
+function setNavItems() {
+  return SET_NAV.map(function (n) {
+    if (n.head) return n;
+    if (n.gasOnly && IS_CF) return null;
+    if (n.id.indexOf('g:') === 0) {
+      var gid = n.id.slice(2), g = setGroupDef(gid);
+      if (!SET_SHOWN[gid] || (g.gasOnly && IS_CF)) return null;
+      return { id: n.id, icon: g.icon, title: g.title, kw: g.sub + ' ' + SET_SHOWN[gid].map(function (r) { return r.key + ' ' + (r.note || ''); }).join(' ') };
+    }
+    return n;
+  }).filter(Boolean);
+}
+
+function buildSetNav() {
+  var host = document.getElementById('set-nav');
+  if (!host) return;
+  var items = setNavItems();
+  /* หัวหมวดที่ไม่มีหัวข้อตามหลัง (เช่น ระบบไม่มีค่าในหมวดนั้น) ไม่ต้องแสดง */
+  host.innerHTML = items.map(function (n, i) {
+    if (n.head) {
+      var next = items[i + 1];
+      return next && !next.head ? '<div class="sn-head" data-head="1">' + esc(n.head) + '</div>' : '';
+    }
+    return '<button type="button" class="sn-item" data-id="' + n.id + '" data-kw="' + esc((n.title + ' ' + (n.kw || '')).toLowerCase()) + '" onclick="setNavGo(\'' + n.id + '\')">' +
+      '<i class="fas ' + n.icon + '"></i><span>' + esc(n.title) + '</span>' +
+      (n.id === 't:users' && APP.pendingAccess ? '<span class="sn-badge">' + APP.pendingAccess + '</span>' : '') +
+      (n.id.indexOf('g:') === 0 ? '<span class="sn-dot" id="snd-' + n.id.slice(2) + '"></span>' : '') + '</button>';
+  }).join('');
+  var q = document.getElementById('set-q');
+  if (q && q.value) setNavFilter(q.value);
+}
+
+function setNavSaved() { try { return localStorage.getItem('khlangya.setNav') || ''; } catch (e) { return ''; } }
+
+/** เปิดหัวข้อหนึ่ง — กลุ่มตั้งค่าแสดงเฉพาะกลุ่มนั้น แผงอื่นโหลดข้อมูลของแผงนั้น */
+function setNavGo(id) {
+  var items = setNavItems();
+  if (!items.some(function (n) { return n.id === id; })) id = 'g:org';
+  SET_CUR = id;
+  try { localStorage.setItem('khlangya.setNav', id); } catch (e) { }
+  document.querySelectorAll('#set-nav .sn-item').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-id') === id); });
+  document.querySelectorAll('#pg-settings .set-tab').forEach(function (t) { t.style.display = 'none'; });
+  if (id.indexOf('g:') === 0) {
+    var gid = id.slice(2);
+    document.getElementById('tab-general').style.display = 'block';
+    document.querySelectorAll('#settings-form .set-group').forEach(function (el) {
+      el.style.display = el.getAttribute('data-group') === gid ? '' : 'none';
+    });
+  } else {
+    var tab = id.slice(2);
+    var el = document.getElementById('tab-' + tab);
+    if (el) el.style.display = 'block';
+    if (tab !== 'onboard') loadSettingsTab(tab);
+  }
+  /* จอเล็ก: เลื่อนให้หัวข้อที่เลือกอยู่ในสายตา */
+  var act = document.querySelector('#set-nav .sn-item.active');
+  if (act && act.scrollIntoView && window.innerWidth < 992) act.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+
+/** ค้นหา — กรองหัวข้อด้วยชื่อ คำอธิบาย และชื่อ/คำอธิบายของช่องตั้งค่าในหัวข้อนั้น */
+function setNavFilter(text) {
+  var q = String(text || '').trim().toLowerCase();
+  var shown = 0, first = '';
+  document.querySelectorAll('#set-nav .sn-item').forEach(function (b) {
+    var hit = !q || q.split(/\s+/).every(function (w) { return b.getAttribute('data-kw').indexOf(w) > -1; });
+    b.style.display = hit ? '' : 'none';
+    if (hit) { shown++; if (!first) first = b.getAttribute('data-id'); }
+  });
+  document.querySelectorAll('#set-nav .sn-head').forEach(function (h) {
+    var n = h.nextElementSibling, any = false;
+    while (n && !n.classList.contains('sn-head')) { if (n.style.display !== 'none') any = true; n = n.nextElementSibling; }
+    h.style.display = any ? '' : 'none';
+  });
+  var empty = document.getElementById('set-nav-empty');
+  if (!shown && q) {
+    if (!empty) { empty = document.createElement('div'); empty.id = 'set-nav-empty'; empty.className = 'hint p-2'; document.getElementById('set-nav').appendChild(empty); }
+    empty.textContent = 'ไม่พบหัวข้อที่ตรงกับ "' + text + '"';
+  } else if (empty) empty.remove();
+  /* ผลเหลือหัวข้อเดียว เปิดให้เลย */
+  if (q && shown === 1 && first !== SET_CUR) setNavGo(first);
+}
+
+function setMarkDirty(gid, on) {
+  var d = document.getElementById('sgd-' + gid), n = document.getElementById('snd-' + gid);
+  var v = on !== false;
+  if (d) d.classList.toggle('on', v);
+  if (n) n.classList.toggle('on', v);
+}
+
+/** บันทึกเฉพาะค่าของหัวข้อนี้ */
+function saveSettingsGroup(gid) {
+  var pairs = [];
+  document.querySelectorAll('#settings-form .set-group[data-group="' + gid + '"] [data-key]').forEach(function (el) {
+    pairs.push({ key: el.getAttribute('data-key'), value: el.value });
+    if (el.getAttribute('data-key') === 'สีไอคอนเมนู') { APP.cfg.menuIcons = el.value; applyMenuIcons(el.value); }
+  });
+  if (!pairs.length) return;
+  veil(true, 'กำลังบันทึก' + (setGroupDef(gid).title || 'การตั้งค่า'));
+  call('saveSettings', pairs, APP.user.username).then(function (msg) {
+    veil(false); toast(msg);
+    setMarkDirty(gid, false);
+    return call('getAppConfig').then(function (c) {
+      APP.cfg = c;
+      /* ภาพตัวอย่างเอกสารใช้ค่าล่าสุด */
+      var g = setGroupDef(gid), box = document.querySelector('#settings-form .set-group[data-group="' + gid + '"] .sg-prev');
+      if (g.preview && box) box.innerHTML = setPreview(g.preview);
+    });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/* ---------- สำรองข้อมูล (ระบบบน Cloudflare: ชีตสำรองดึงข้อมูลทุกคืนด้วยกุญแจ) ---------- */
+function stampAgeHours(s) {
+  var m = String(s || '').match(/^(\d{2})\/(\d{2})\/(\d{4})(?: (\d{2}):(\d{2}))?/);
+  if (!m) return null;
+  var t = new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)).getTime();
+  return (Date.now() - t) / 3600000;
+}
+
+function renderBackupCf(b) {
+  var sub = document.getElementById('backup-sub');
+  if (sub) sub.textContent = 'ชีตสำรองใน Google Drive ดึงข้อมูลจากระบบทุกคืน 02:00 น. — เก็บสำเนารายวัน 30 วัน รายเดือน 2 ปี และใช้กู้คืนระบบได้';
+  var last = b.last, key = b.key;
+  var age = last ? stampAgeHours(last.at) : null;
+  var late = age !== null && age > 36;
+  var html = '<div class="d-flex flex-wrap gap-2 mb-3">' +
+    '<span class="chip' + (key ? '' : ' text-danger') + '"><i class="fas fa-key"></i> ' +
+    (key ? 'เชื่อมชีตสำรองแล้ว · สร้างกุญแจ ' + esc(key.at) + ' โดย ' + esc(key.by) : 'ยังไม่ได้เชื่อมชีตสำรอง') + '</span>' +
+    (last ? '<span class="chip' + (late ? ' text-danger' : '') + '"><i class="fas fa-clock"></i> สำรองล่าสุด ' + esc(last.at) +
+      (last.rows ? ' · ' + nf(last.rows) + ' แถว' : '') + (late ? ' · เกิน 1 วันแล้ว' : '') + '</span>'
+      : '<span class="chip text-danger"><i class="fas fa-clock"></i> ยังไม่เคยสำรอง</span>') +
+    '</div>';
+  if (late) html += '<div class="note-box mb-3"><i class="fas fa-triangle-exclamation me-1"></i> สำรองครั้งล่าสุดนานเกิน 1 วัน — ' +
+    'เปิดชีตสำรอง ตรวจว่าเปิด "สำรองอัตโนมัติทุกคืน" ไว้ หรือกด "สำรองตอนนี้" (ถ้าเพิ่งสร้างกุญแจใหม่ ต้องใส่กุญแจใหม่ในชีตด้วย)</div>';
+  html += '<div class="d-flex gap-2 flex-wrap mb-3">' +
+    (last && last.folderUrl ? '<a class="btn btn-sm btn-teal" href="' + esc(last.folderUrl) + '" target="_blank"><i class="fas fa-folder-open me-1"></i> เปิดโฟลเดอร์สำเนารายวัน</a>' : '') +
+    '<button class="btn btn-sm btn-soft" onclick="createBackupKeyUi()"><i class="fas fa-key me-1"></i> ' + (key ? 'สร้างกุญแจใหม่' : 'สร้างกุญแจสำรองข้อมูล') + '</button>' +
+    '</div>' +
+    '<div class="info-box"><b>ตั้งชีตสำรอง (ทำครั้งเดียว)</b><ol class="mb-0 mt-1 ps-3">' +
+    '<li>กด <b>สร้างกุญแจสำรองข้อมูล</b> แล้วคัดลอกกุญแจ (แสดงครั้งเดียว)</li>' +
+    '<li>เปิดชีตสำรอง → เมนู <b>สำรองข้อมูล → ตั้งค่า</b> ใส่ที่อยู่ระบบ <code>' + esc(location.origin) + '</code> และกุญแจ</li>' +
+    '<li>เมนู <b>สำรองตอนนี้</b> แล้ว <b>เปิดสำรองอัตโนมัติทุกคืน</b></li></ol>' +
+    '<div class="hint mt-2">สร้างกุญแจใหม่เมื่อไร กุญแจเดิมใช้ไม่ได้ทันที — ต้องใส่กุญแจใหม่ในชีตสำรองด้วย · ' +
+    'กู้คืน: ดาวน์โหลดไฟล์สำรองเป็น Excel แล้วนำเข้าตามคู่มือ</div></div>';
+  document.getElementById('backup-panel').innerHTML = html;
+}
+
+function createBackupKeyUi() {
+  confirmBox('สร้างกุญแจสำรองข้อมูล?', 'กุญแจเดิม (ถ้ามี) จะใช้ไม่ได้ทันที — ต้องนำกุญแจใหม่ไปใส่ในชีตสำรอง', 'สร้างกุญแจ').then(function (ok) {
+    if (!ok) return;
+    veil(true, 'กำลังสร้างกุญแจ');
+    call('createBackupKey', APP.user.username).then(function (r) {
+      veil(false);
+      modal('กุญแจสำรองข้อมูล',
+        '<div class="note-box mb-3"><i class="fas fa-triangle-exclamation me-1"></i> ระบบแสดงกุญแจนี้ครั้งเดียว — คัดลอกไปใส่ในชีตสำรองตอนนี้</div>' +
+        '<label class="form-label">ที่อยู่ระบบ</label><div class="input-group mb-3"><input class="form-control" readonly value="' + esc(r.url || location.origin) + '">' +
+        '<button class="btn btn-soft" onclick="copyText(this.previousElementSibling.value).then(function(){toast(\'คัดลอกแล้ว\')})"><i class="fas fa-copy"></i></button></div>' +
+        '<label class="form-label">กุญแจสำรองข้อมูล</label><div class="input-group"><input class="form-control" readonly value="' + esc(r.key) + '" style="font-family:monospace">' +
+        '<button class="btn btn-soft" onclick="copyText(this.previousElementSibling.value).then(function(){toast(\'คัดลอกแล้ว\')})"><i class="fas fa-copy"></i></button></div>',
+        '<button class="btn btn-teal" data-bs-dismiss="modal">ใส่ในชีตสำรองแล้ว</button>', 'modal-md');
+      loadSettingsTab('backup');
+    }).catch(function (e) { veil(false); alertError(e); });
+  });
+}
+
+/* ---------- ที่อยู่ระบบ (ระบบบน Cloudflare: ที่อยู่ไม่เปลี่ยน ไม่มีชีตให้ซ่อม) ---------- */
+function renderInstallCf() {
+  var t = document.getElementById('install-title'), s = document.getElementById('install-sub');
+  if (t) t.innerHTML = '<i class="fas fa-screwdriver-wrench"></i> ที่อยู่ระบบ';
+  if (s) s.textContent = 'ที่อยู่สำหรับเปิดระบบ และที่ป้าย QR ทุกแผ่นชี้ไป';
+  document.getElementById('install-panel').innerHTML =
+    '<div class="info-box mb-3"><b>ที่อยู่ระบบ</b><br><code style="word-break:break-all">' + esc(location.origin) + '</code>' +
+    '<button class="btn btn-sm btn-soft ms-2" onclick="copyText(\'' + esc(location.origin) + '\').then(function(){toast(\'คัดลอกแล้ว\')})"><i class="fas fa-copy"></i></button>' +
+    '<div class="hint mt-1">เวอร์ชัน ' + esc((APP.cfg && APP.cfg.version) || '') + '</div></div>' +
+    '<div class="note-box"><i class="fas fa-circle-check me-1"></i> ระบบนี้ใช้ที่อยู่เดิมเสมอ อัปเดตระบบแล้ว QR ที่พิมพ์ไว้ใช้ได้ต่อ · ' +
+    'ข้อมูลเก็บในฐานข้อมูล ไม่มีชีตให้ซ่อม (Lot เลขที่เอกสาร และวันเวลาเก็บเป็นค่ามาตรฐานอยู่แล้ว)</div>';
+}
+
+/** ภาพจำลองว่าค่าที่กรอกไปโผล่ตรงไหนของเอกสาร */
+function setPreview(kind) {
+  var c = APP.cfg || {};
+  if (kind === 'org') {
+    return '<div class="pv"><div class="pv-cap">ตัวอย่างหัวเอกสารที่พิมพ์ออก</div>' +
+      '<div class="pv-doc"><div class="pv-t1">' + esc(c.orgName || 'ชื่อหน่วยบริการ') + '</div>' +
+      '<div class="pv-t2">' + esc(c.orgParent || 'สังกัด') + '</div>' +
+      '<div class="pv-t1" style="margin-top:7px">บัญชีคุมสินค้าคงคลัง (Stock Card)</div></div>' +
+      '<div class="pv-cap mt-2">ชื่อย่อใช้ที่แถบเมนูซ้ายและใบปะหน้า · หน่วยงานต้นสังกัดใช้เป็นปลายทางของใบเบิก</div></div>';
+  }
+  if (kind === 'rule') {
+    return '<div class="pv"><div class="pv-cap">ตัวอย่างผลของเกณฑ์</div>' +
+      '<div class="pv-doc pv-rule">' +
+      '<div><span class="pill p-warn">ใกล้หมดอายุ</span> เหลือ ≤ ' + nf(c.expireAlertDays || 90) + ' วัน</div>' +
+      '<div><span class="pill p-bad">ใกล้หมดอายุมาก</span> เหลือ ≤ ' + nf(c.expireCriticalDays || 30) + ' วัน</div>' +
+      '<div class="hint">รอบเบิกทุก ' + nf(c.roundMonths || 2) + ' เดือน · ปีงบ ' + esc(c.fiscalYear || '') + '</div>' +
+      '</div></div>';
+  }
+  if (kind === 'sign') {
+    var sg = (typeof signGet === 'function') ? signGet('stockcard') : {};
+    return '<div class="pv"><div class="pv-cap">ตัวอย่างช่องลงนามท้าย Stock Card และใบตัดจำหน่าย</div>' +
+      '<div class="pv-doc pv-sign">' +
+      '<div><div class="pv-role">ผู้จัดทำ / ผู้รับผิดชอบคลังยา</div>' +
+      '<div>ลงชื่อ ....................................</div>' +
+      '<div>( ' + esc(sg.leftName || '..............................') + ' )</div>' +
+      '<div>' + esc(sg.leftPos || '..............................') + '</div></div>' +
+      '<div><div class="pv-role">ผู้ตรวจสอบ / ผู้บริหาร</div>' +
+      '<div>ลงชื่อ ....................................</div>' +
+      '<div>( ' + esc(sg.rightName || '..............................') + ' )</div>' +
+      '<div>' + esc(sg.rightPos || '..............................') + '</div></div>' +
+      '</div>' +
+      '<div class="pv-cap mt-2">แก้เฉพาะใบใดใบหนึ่งได้ที่แผงผู้ลงนามเหนือเอกสารนั้น ๆ</div></div>';
+  }
+  if (kind === 'cover') {
+    return '<div class="pv"><div class="pv-cap">ตัวอย่างใบปะหน้าใบเบิก</div>' +
+      '<div class="pv-doc pv-cover">' +
+      '<div class="pv-t1">' + esc(setVal('ใบปะหน้า: หัวเรื่องบรรทัดที่ 1') || 'หัวเรื่องบรรทัดที่ 1') + '</div>' +
+      '<div class="pv-t2">' + esc(setVal('ใบปะหน้า: หัวเรื่องบรรทัดที่ 2') || 'หัวเรื่องบรรทัดที่ 2') + '</div>' +
+      '<div class="pv-row">ข้าพเจ้า <u>' + esc(setVal('ใบปะหน้า: ชื่อผู้เบิก') || '.................') + '</u>' +
+      ' อำเภอ <u>' + esc(setVal('ใบปะหน้า: อำเภอ') || '........') + '</u>' +
+      ' จังหวัด <u>' + esc(setVal('ใบปะหน้า: จังหวัด') || '........') + '</u></div>' +
+      '<div class="pv-signs">' +
+      '<div>( ' + esc(setVal('ใบปะหน้า: ชื่อผู้เบิก') || '..............') + ' )<br>ผู้เบิก</div>' +
+      '<div>( ' + esc(setVal('ใบปะหน้า: ชื่อผู้อนุมัติจ่าย') || '..............') + ' )<br>ผู้อนุมัติจ่าย</div>' +
+      '<div>( ' + esc(setVal('ใบปะหน้า: ชื่อผู้อนุมัติเบิก') || '..............') + ' )<br>ผู้อนุมัติเบิก</div>' +
+      '<div>( ' + esc(setVal('ใบปะหน้า: ชื่อผู้รับเวชภัณฑ์') || '..............') + ' )<br>ผู้รับเวชภัณฑ์</div>' +
+      '</div></div></div>';
+  }
+  return '';
+}
+
+/** อ่านค่าจากช่องกรอกที่กำลังแสดงอยู่ (ถ้ายังไม่ได้เรนเดอร์ก็คืนค่าว่าง) */
+function setVal(key) {
+  var el = document.querySelector('#settings-form [data-key="' + key.replace(/"/g, '') + '"]');
+  return el ? el.value : '';
+}
+
+
+/* ===================== แก้วันที่ทั้งชุดบันทึก ===================== */
+function openBatchDate(batchId) {
+  veil(true, 'กำลังเปิดชุดบันทึก', batchId);
+  call('previewBatchDateChange', batchId, '').then(function (d) {
+    veil(false);
+    if (!d.found) { alertError(new Error('ไม่พบรายการของชุดนี้')); return; }
+
+    modal('<i class="fas fa-calendar-day text-warning me-1"></i> แก้วันที่ทั้งชุด ' + esc(d.batchId),
+      '<div class="note-box mb-3"><i class="fas fa-circle-info me-1"></i> ' +
+      'ใช้เมื่อลงข้อมูลย้อนหลังแล้วลืมเปลี่ยนวันที่ในหัวฟอร์ม ข้อมูลเลยไปกองอยู่เดือนปัจจุบัน<br>' +
+      'เปลี่ยนเฉพาะ <b>วันที่ทำรายการ</b> เท่านั้น — จำนวน Lot วันหมดอายุ และราคา <b>ไม่ถูกแตะ</b></div>' +
+
+      '<div class="mv-head mb-3">' +
+      '<div><span class="k">ประเภท</span><b>' + esc(d.type || '-') + '</b></div>' +
+      '<div><span class="k">จำนวนแถว</span><b>' + nf(d.total) + '</b> แถว</div>' +
+      '<div><span class="k">วันที่ตอนนี้</span><b>' + esc(d.oldDate) + '</b>' +
+      '<span class="hint d-block">' + esc(d.oldMonth) + '</span></div>' +
+      '<div><span class="k">ผู้บันทึก</span>' + esc(d.operator || '-') + '</div>' +
+      '</div>' +
+
+      '<div class="tbl-wrap mb-3"><table class="tbl"><thead><tr>' +
+      '<th>รายการตัวอย่าง</th><th>Lot</th><th class="num">จำนวน</th></tr></thead><tbody>' +
+      d.parts.map(function (p) {
+        return p.sample.map(function (x) {
+          return '<tr><td>' + esc(x.name) + '</td><td>' + esc(x.lotNo) + '</td>' +
+            '<td class="num">' + nfq(x.qty) + '</td></tr>';
+        }).join('');
+      }).join('') + '</tbody></table></div>' +
+      (d.total > 5 ? '<div class="hint mb-3">แสดงตัวอย่าง 5 จาก ' + nf(d.total) + ' แถว — ทุกแถวในชุดจะถูกเปลี่ยนวันที่พร้อมกัน</div>' : '') +
+
+      '<div class="row g-3">' +
+      '<div class="col-md-5"><label class="form-label req" for="bd-new">วันที่ที่ถูกต้อง</label>' +
+      '<input type="date" class="form-control" id="bd-new" onchange="bdPreview()">' +
+      '<div class="hint mt-1" id="bd-prev">เลือกวันที่แล้วระบบจะบอกว่าย้ายไปเดือนไหน</div></div>' +
+      '<div class="col-md-7"><label class="form-label req" for="bd-reason">เหตุผลที่แก้</label>' +
+      '<input class="form-control" id="bd-reason" value="ลงข้อมูลย้อนหลัง แต่ลืมเปลี่ยนวันที่ในหัวฟอร์ม">' +
+      '<div class="hint mt-1">เก็บไว้ในหมายเหตุของทุกแถว พร้อมชื่อผู้แก้และเวลา</div></div>' +
+      '</div>',
+      '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+      '<button class="btn btn-grad-count" onclick="submitBatchDate(\'' + esc(d.batchId) + '\')">' +
+      '<i class="fas fa-calendar-check me-1"></i> ย้ายทั้งชุดไปวันที่นี้</button>', 'modal-lg');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/** บอกล่วงหน้าว่าจะย้ายไปเดือนไหน กันเลือกผิดปี */
+function bdPreview() {
+  var v = document.getElementById('bd-new').value;
+  var el = document.getElementById('bd-prev');
+  if (!v || !el) return;
+  var p = v.split('-');
+  var ce = Number(p[0]);
+  var th = ce + 543;
+  var months = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+    'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+  el.innerHTML = 'จะย้ายไปเป็นวันที่ <b>' + Number(p[2]) + ' ' + months[Number(p[1]) - 1] + ' ' + th + '</b>' +
+    ' (พ.ศ. ' + th + ' = ค.ศ. ' + ce + ')';
+}
+
+function submitBatchDate(batchId) {
+  var d = document.getElementById('bd-new').value;
+  var r = document.getElementById('bd-reason').value;
+  if (!d) { toast('กรุณาเลือกวันที่ที่ถูกต้อง', 'warn'); return; }
+  if (!r.trim()) { toast('กรุณาระบุเหตุผลที่แก้', 'warn'); return; }
+
+  veil(true, 'กำลังย้ายวันที่ทั้งชุด');
+  call('changeBatchDate', batchId, d, r, APP.user.username).then(function (res) {
+    veil(false);
+    closeModal();
+    Swal.fire({
+      icon: 'success', title: 'ย้ายวันที่เรียบร้อย',
+      html: esc(res.message) + '<div class="hint mt-2">ข้อมูลไปอยู่ที่ <b>' + esc(res.newMonth) +
+        '</b> แล้ว — รายงานรายเดือนและค่าแนะนำในใบเบิกจะคิดใหม่ให้เอง</div>',
+      confirmButtonColor: '#3b82f6'
+    });
+    loadSettingsTab('batches');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+
+/* ===================== บันทึก/แก้ไขอุณหภูมิรายเดือน (R8.30) =====================
+ * กราฟของเดือน (รูปแบบเดียวกับแบบฟอร์มที่พิมพ์) + ตารางวัน × รอบ
+ * กดช่องในตาราง หรือกดคอลัมน์บนกราฟ → กล่องบันทึก/แก้/ลบ · บันทึกแล้ววาดใหม่ทันทีและเลื่อนไปช่องถัดไป
+ */
+var TME = null;
+
+function loadTempMonthEditor(keepFocus) {
+  var pt = document.getElementById('tme-point'), mo = document.getElementById('tme-month');
+  var host = document.getElementById('tme-body');
+  if (!pt || !host) return;
+  if (!pt.value) { host.innerHTML = emptyBox('ยังไม่มีจุดวัด', 'fa-temperature-half'); return; }
+  if (!mo.value) mo.value = thisMonthISO();
+  host.innerHTML = '<div class="hint p-3"><i class="fas fa-spinner fa-spin me-1"></i> กำลังโหลด…</div>';
+  return call('getTempMonthEditor', mo.value, pt.value).then(function (d) {
+    TME = { d: d, p: d.points[0], focus: keepFocus || null };
+    renderTempMonthEditor();
+  }).catch(function (e) { host.innerHTML = ''; alertError(e); });
+}
+
+function renderTempMonthEditor() {
+  var d = TME.d, p = TME.p, host = document.getElementById('tme-body');
+  var room = tlIsRoom(p);
+  var svg = room ? tlRoomSvg(p, false) : tlGraphSvg(p, d, p.use2 ? 'both' : 'm1', false);
+  var head = '<div class="tme-sum">' +
+    '<span>บันทึกแล้ว <b>' + p.recorded + '</b> / ' + p.expected + ' รอบ</span>' +
+    '<span>ยังว่าง <b>' + p.missing + '</b></span>' +
+    (p.abnormal ? '<span class="text-danger">ผิดเกณฑ์ <b>' + p.abnormal + '</b></span>' : '') +
+    '<span class="hint">' + esc(p.sessions.map(function (s) { return s + ' ' + tlSesTime(p, s); }).join(' · ')) + '</span>' +
+    '</div>' +
+    (d.lock ? '<div class="alert alert-warning py-2 mb-2"><i class="fas fa-lock me-1"></i>' + esc(d.lock) + ' — ดูได้อย่างเดียว แก้ไขไม่ได้</div>'
+      : !d.canEdit ? '<div class="alert alert-secondary py-2 mb-2">ดูได้อย่างเดียว — การบันทึก/แก้ไขย้อนหลังทำได้เฉพาะ Editor และ Admin</div>' : '');
+  if (d.canEdit) head += TME.bulk ? tmeBulkBar() :
+    '<div class="tme-tools"><button class="btn btn-sm btn-teal" onclick="tmeBulk(true)"><i class="fas fa-table-cells me-1"></i> กรอกหลายช่อง</button>' +
+    '<span class="hint">กรอกจากทะเบียนมือทีละหลายวัน แล้วบันทึกครั้งเดียว · หรือกดช่องเดียวเพื่อแก้/ลบ</span></div>';
+  /* ตาราง: แถว = รอบ · คอลัมน์ = วัน */
+  var cols = p.days.map(function (day) {
+    return '<th class="' + (day.weekend ? 'tme-we' : '') + '">' + day.day + '<div class="tme-dow">' + esc(day.dow || '') + '</div></th>';
+  }).join('');
+  var rows = p.sessions.map(function (s, si) {
+    return '<tr><th class="tme-ses">' + esc(s) + '</th>' + p.days.map(function (day, di) {
+      var c = day.cells[si];
+      if (TME.bulk) return tmeBulkCell(day, di, si, c);
+      var bad = c && c.overall && c.overall !== 'ปกติ';
+      var cls = 'tme-c' + (c ? ' has' : '') + (bad ? ' bad' : '') + (d.canEdit ? ' can' : '') +
+        (TME.focus && TME.focus[0] === di && TME.focus[1] === si ? ' foc' : '');
+      return '<td class="' + cls + '" data-di="' + di + '" data-si="' + si + '" onclick="tmeOpen(' + di + ',' + si + ')"' +
+        (c ? ' title="' + esc((c.time || '') + ' น. · ' + (c.by || '')) + '"' : '') + '>' +
+        (c ? nfq(c.v1) + (p.use2 && c.v2 !== null ? '<div class="tme-v2">' + nfq(c.v2) + '</div>' : '') : (d.canEdit ? '<span class="tme-plus">+</span>' : '')) +
+        '</td>';
+    }).join('') + '</tr>';
+  }).join('');
+  host.innerHTML = head +
+    '<div class="tme-chart" id="tme-chart">' + svg + '</div>' +
+    '<div class="tbl-wrap tme-wrap"><table class="tme-tbl"><thead><tr><th class="tme-ses">รอบ / วันที่</th>' + cols + '</tr></thead>' +
+    '<tbody>' + rows + '</tbody></table></div>' +
+    '<div class="hint mt-2">ตัวเลขบน = ' + esc(p.m1Label) + (p.use2 ? ' · ตัวเลขล่าง = ' + esc(p.m2Label) : '') +
+    (TME.bulk ? ' · กด Enter ไปช่องถัดไป (เช้า → บ่าย → วันถัดไป) · ช่องสีเหลือง = แก้แล้วยังไม่บันทึก · ล้างช่องที่มีค่าเดิม = ไม่เปลี่ยน (ลบต้องกดทีละช่องในโหมดปกติ)'
+      : ' · ช่องแดง = ผิดเกณฑ์ · ช่อง + = ยังไม่บันทึก') + '</div>';
+  if (TME.bulk) { tmeBulkWire(host); return; }
+  /* กดบนกราฟ → หาวัน/รอบจากตำแหน่งคอลัมน์ */
+  var el = host.querySelector('#tme-chart svg');
+  if (el) el.addEventListener('click', function (ev) {
+    var vb = el.viewBox.baseVal, r = el.getBoundingClientRect();
+    var x = (ev.clientX - r.left) / r.width * vb.width;
+    var per = p.sessions.length, ncol = p.days.length * per;
+    var left = room ? 64 : 36, span = room ? 1000 - 64 : 900;
+    var col = Math.floor((x - left) / (span / ncol));
+    if (col < 0 || col >= ncol) return;
+    tmeOpen(Math.floor(col / per), col % per);
+  });
+  var f = host.querySelector('.tme-c.foc');
+  if (f && f.scrollIntoView) f.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+
+/* วันที่ของคอลัมน์ (yyyy-mm-dd) */
+function tmeIso(di) {
+  var m = TME.d.month.split('-');
+  return m[0] + '-' + m[1] + '-' + String(TME.p.days[di].day).padStart(2, '0');
+}
+
+function tmeOpen(di, si) {
+  if (!TME) return;
+  var d = TME.d, p = TME.p, day = p.days[di], s = p.sessions[si], c = day && day.cells[si];
+  if (!day) return;
+  if (!d.canEdit) { if (d.lock) toast(d.lock + ' — แก้ไขไม่ได้', 'warn'); return; }
+  var iso = tmeIso(di);
+  if (iso > todayISO()) { toast('ยังไม่ถึงวันนี้ — บันทึกล่วงหน้าไม่ได้', 'warn'); return; }
+  TME.cur = { di: di, si: si };
+  var t = c ? c.time : ((p.sessionTimes || {})[s] || '09:00');
+  var recOpts = '<option value="">' + esc(APP.user.name) + ' (ผู้ที่ล็อกอินอยู่)</option>' +
+    (APP.recorders || []).map(function (r) {
+      return '<option value="' + esc(r.recorderId) + '">' + esc(r.name) + '</option>';
+    }).join('') + '<option value="__other">พิมพ์ชื่อเอง…</option>';
+  modal('<i class="fas fa-pen-to-square me-1"></i> ' + (c ? 'แก้ไข' : 'บันทึกย้อนหลัง') + ' — ' + esc(p.name),
+    '<div class="info-box mb-3"><b>วันที่ ' + esc(day.dateText) + '</b> · ' + esc(s) +
+    ' · เกณฑ์ ' + esc(p.m1Label) + ' ' + nf(p.m1Min, 1) + '–' + nf(p.m1Max, 1) + ' ' + esc(p.m1Unit) +
+    (p.use2 ? ' · ' + esc(p.m2Label) + ' ' + nf(p.m2Min, 1) + '–' + nf(p.m2Max, 1) + ' ' + esc(p.m2Unit) : '') +
+    (c ? '<br><span class="hint">บันทึกเดิมโดย ' + esc(c.by || '-') + ' · ช่องทาง ' + esc(c.channel || '-') + '</span>' : '') + '</div>' +
+    '<div class="row g-3">' +
+    '<div class="col-md-4"><label class="form-label req" for="tme-time">เวลา</label>' +
+    '<input type="time" class="form-control" id="tme-time" value="' + esc(t) + '"></div>' +
+    '<div class="col-md-4"><label class="form-label req" for="tme-v1">' + esc(p.m1Label) + ' (' + esc(p.m1Unit) + ')</label>' +
+    numPadHtml('tme-v1', p.m1Min < 0) + '</div>' +
+    (p.use2 ? '<div class="col-md-4"><label class="form-label req" for="tme-v2">' + esc(p.m2Label) + ' (' + esc(p.m2Unit) + ')</label>' +
+      numPadHtml('tme-v2', p.m2Min < 0) + '</div>' : '') +
+    '<div class="col-md-6"><label class="form-label" for="tme-rec">ผู้บันทึก (ตามทะเบียนมือ)</label>' +
+    '<select class="form-select" id="tme-rec" onchange="document.getElementById(\'tme-recname\').classList.toggle(\'d-none\', this.value !== \'__other\')">' + recOpts + '</select>' +
+    '<input class="form-control mt-1 d-none" id="tme-recname" placeholder="ชื่อผู้บันทึก"></div>' +
+    '<div class="col-md-6"><label class="form-label" for="tme-note">หมายเหตุ / การแก้ไขที่ดำเนินการ</label>' +
+    '<input class="form-control" id="tme-note" placeholder="ถ้าค่าอยู่นอกเกณฑ์ ต้องระบุ" value="' + esc(c ? c.note || '' : '') + '"></div>' +
+    (c ? '<div class="col-12"><label class="form-label" for="tme-reason">เหตุผลที่แก้ไข/ลบ (เก็บในประวัติแก้ไข)</label>' +
+      '<input class="form-control" id="tme-reason" placeholder="เช่น คีย์ผิดจากทะเบียนมือ"></div>' : '') +
+    '</div>',
+    (c ? '<button class="btn btn-outline-danger me-auto" onclick="tmeDelete()"><i class="fas fa-trash me-1"></i> ลบ</button>' : '') +
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+    '<button class="btn btn-teal" onclick="tmeSave(true)">บันทึก แล้วไปช่องถัดไป</button>' +
+    '<button class="btn btn-teal" onclick="tmeSave(false)">บันทึก</button>', 'modal-lg');
+  if (c) {
+    numSet('tme-v1', c.v1);
+    if (p.use2) numSet('tme-v2', c.v2);
+    var rec = (APP.recorders || []).filter(function (r) { return r.name === c.by; })[0];
+    var sel = document.getElementById('tme-rec');
+    if (rec) sel.value = rec.recorderId;
+    else if (c.by && c.by !== APP.user.name) { sel.value = '__other'; document.getElementById('tme-recname').classList.remove('d-none'); document.getElementById('tme-recname').value = c.by; }
+  }
+  setTimeout(function () { var v = document.getElementById('tme-v1'); if (v) v.focus(); }, 300);
+}
+
+function numSet(id, v) {
+  var el = document.getElementById(id);
+  if (el && v !== null && v !== undefined) el.value = v;
+}
+
+/* ช่องถัดไป: รอบถัดไปของวันเดียวกัน แล้วค่อยวันถัดไป */
+function tmeNext(cur) {
+  var per = TME.p.sessions.length, di = cur.di, si = cur.si + 1;
+  if (si >= per) { si = 0; di++; }
+  return di < TME.p.days.length ? [di, si] : null;
+}
+
+function tmeForm() {
+  var p = TME.p, cur = TME.cur, day = p.days[cur.di], c = day.cells[cur.si];
+  var sel = document.getElementById('tme-rec').value;
+  return {
+    pointId: p.pointId, date: tmeIso(cur.di), session: p.sessions[cur.si],
+    time: document.getElementById('tme-time').value,
+    value1: numVal('tme-v1'), value2: p.use2 ? numVal('tme-v2') : '',
+    note: document.getElementById('tme-note').value,
+    recorderId: sel && sel !== '__other' ? sel : '',
+    recorderName: sel === '__other' ? document.getElementById('tme-recname').value : '',
+    reason: (document.getElementById('tme-reason') || {}).value || '',
+    row: c ? c.row : ''
+  };
+}
+
+function tmeSave(goNext) {
+  var f = tmeForm(), cur = TME.cur;
+  if (f.value1 === '' || f.value1 === null || isNaN(Number(f.value1))) { toast('กรุณากรอก' + TME.p.m1Label, 'warn'); return; }
+  veil(true, 'กำลังบันทึก');
+  call('saveTempEntry', f, APP.user.username).then(function (res) {
+    veil(false);
+    toast(res.message || 'บันทึกแล้ว', res.overall && res.overall !== 'ปกติ' ? 'warn' : 'success');
+    var nx = goNext ? tmeNext(cur) : null;
+    closeModal();
+    var reload = loadTempMonthEditor(nx || [cur.di, cur.si]);
+    if (nx && reload) reload.then(function () {
+      if (tmeIso(nx[0]) <= todayISO()) setTimeout(function () { tmeOpen(nx[0], nx[1]); }, 350);
+    });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function tmeDelete() {
+  var f = tmeForm();
+  confirmBox('ลบบันทึก' + f.session + ' วันที่ ' + TME.p.days[TME.cur.di].dateText + '?',
+    'ค่าที่ลบจะเก็บไว้ในประวัติแก้ไขข้อมูล').then(function (ok) {
+    if (!ok) return;
+    veil(true, 'กำลังลบ');
+    call('deleteTempEntry', f, APP.user.username).then(function (msg) {
+      veil(false); closeModal(); toast(msg);
+      loadTempMonthEditor([TME.cur.di, TME.cur.si]);
+    }).catch(function (e) { veil(false); alertError(e); });
+  });
+}
+
+/* ===================== โหมดกรอกหลายช่อง (R8.36) =====================
+ * ทุกช่องในตารางเป็นช่องกรอก · ส่งเฉพาะช่องที่เปลี่ยน/เพิ่มใหม่ ไปบันทึกในคำขอเดียว (saveTempEntries)
+ * เวลาใช้เวลาเดิมของช่องนั้น หรือเวลารอบของจุดวัด · ผู้บันทึกและหมายเหตุตั้งครั้งเดียวใช้กับทุกช่อง
+ */
+function tmeBulk(on) {
+  if (on === false && tmeBulkDirty() && !confirm('มีช่องที่กรอกแล้วยังไม่บันทึก — ออกจากโหมดกรอกหลายช่องเลยไหม?')) return;
+  TME.bulk = !!on;
+  renderTempMonthEditor();
+}
+
+function tmeBulkBar() {
+  var recOpts = '<option value="">' + esc(APP.user.name) + ' (ผู้ที่ล็อกอินอยู่)</option>' +
+    (APP.recorders || []).map(function (r) { return '<option value="' + esc(r.recorderId) + '">' + esc(r.name) + '</option>'; }).join('') +
+    '<option value="__other">พิมพ์ชื่อเอง…</option>';
+  return '<div class="tme-bulkbar">' +
+    '<div><label class="form-label mb-0" for="tme-b-rec">ผู้บันทึก (ใช้กับทุกช่อง)</label>' +
+    '<select class="form-select form-select-sm" id="tme-b-rec" onchange="document.getElementById(\'tme-b-name\').classList.toggle(\'d-none\', this.value !== \'__other\')">' + recOpts + '</select>' +
+    '<input class="form-control form-control-sm mt-1 d-none" id="tme-b-name" placeholder="ชื่อผู้บันทึกตามทะเบียนมือ"></div>' +
+    '<div class="flex-grow-1"><label class="form-label mb-0" for="tme-b-note">หมายเหตุ (ใช้กับค่าที่ผิดเกณฑ์)</label>' +
+    '<input class="form-control form-control-sm" id="tme-b-note" placeholder="จำเป็นถ้ามีค่านอกเกณฑ์ เช่น ปรับอุณหภูมิตู้แล้ว"></div>' +
+    '<div class="d-flex gap-2 align-items-end">' +
+    '<button class="btn btn-sm btn-soft" onclick="tmeBulk(false)">ออกจากโหมดนี้</button>' +
+    '<button class="btn btn-sm btn-teal" id="tme-b-save" onclick="tmeBulkSave()"><i class="fas fa-floppy-disk me-1"></i> บันทึกทั้งหมด <span id="tme-b-n">(0)</span></button>' +
+    '</div></div>';
+}
+
+function tmeBulkCell(day, di, si, c) {
+  var p = TME.p, per = p.sessions.length, iso = tmeIso(di), future = iso > todayISO();
+  var tab = di * per + si + 1;
+  function inp(k, v, cls) {
+    return '<input class="tme-in ' + cls + '" inputmode="decimal" autocomplete="off" data-di="' + di + '" data-si="' + si + '" data-k="' + k + '"' +
+      ' data-orig="' + (v === null || v === undefined ? '' : esc(v)) + '" value="' + (v === null || v === undefined ? '' : esc(v)) + '"' +
+      ' tabindex="' + (k === 'v1' ? tab : tab + 1000) + '"' + (future ? ' disabled' : '') + '>';
+  }
+  return '<td class="tme-c tme-bc' + (c ? ' has' : '') + (future ? ' fut' : '') + '">' +
+    inp('v1', c ? c.v1 : null, '') + (p.use2 ? inp('v2', c ? c.v2 : null, 'tme-in2') : '') + '</td>';
+}
+
+function tmeBulkWire(host) {
+  var ins = Array.prototype.slice.call(host.querySelectorAll('.tme-in:not([disabled])'));
+  ins.sort(function (a, b) { return a.tabIndex - b.tabIndex; });
+  ins.forEach(function (el, k) {
+    el.addEventListener('input', function () { el.value = el.value.replace(/[^0-9.\-]/g, ''); tmeBulkMark(el); });
+    el.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); var nx = ins[k + 1]; if (nx) { nx.focus(); nx.select(); } }
+    });
+  });
+  tmeBulkCount();
+}
+
+/** สีช่อง: เหลือง = แก้แล้ว · แดง = นอกเกณฑ์ */
+function tmeBulkMark(el) {
+  var p = TME.p, td = el.closest('td'), v = el.value.trim();
+  var lo = el.getAttribute('data-k') === 'v2' ? p.m2Min : p.m1Min, hi = el.getAttribute('data-k') === 'v2' ? p.m2Max : p.m1Max;
+  el.classList.toggle('chg', v !== el.getAttribute('data-orig'));
+  el.classList.toggle('bad', v !== '' && isFinite(Number(v)) && (Number(v) < lo || Number(v) > hi));
+  td.classList.toggle('dirty', !!td.querySelector('.tme-in.chg'));
+  tmeBulkCount();
+}
+
+/** รวบรวมช่องที่ต้องบันทึก: ช่องว่างที่กรอกใหม่ หรือช่องเดิมที่ค่าเปลี่ยน (ช่องที่ล้างค่าเดิม = ไม่เปลี่ยน) */
+function tmeBulkCollect() {
+  var p = TME.p, out = [], bad = [];
+  document.querySelectorAll('#tme-body td.dirty').forEach(function (td) {
+    var i1 = td.querySelector('[data-k="v1"]'), i2 = td.querySelector('[data-k="v2"]');
+    var di = +i1.getAttribute('data-di'), si = +i1.getAttribute('data-si'), c = p.days[di].cells[si];
+    var v1 = i1.value.trim(), v2 = i2 ? i2.value.trim() : '';
+    if (!c && v1 === '' && v2 === '') return;
+    if (c) { if (v1 === '') v1 = String(c.v1); if (i2 && v2 === '' && c.v2 !== null) v2 = String(c.v2); }
+    var label = p.days[di].dateText + ' ' + p.sessions[si];
+    if (v1 === '' || !isFinite(Number(v1)) || (p.use2 && (v2 === '' || !isFinite(Number(v2))))) { bad.push(label); return; }
+    out.push({ pointId: p.pointId, date: tmeIso(di), session: p.sessions[si],
+      time: c ? c.time : ((p.sessionTimes || {})[p.sessions[si]] || '09:00'),
+      value1: v1, value2: p.use2 ? v2 : '', note: c ? c.note || '' : '', row: c ? c.row : '', _l: label });
+  });
+  return { list: out, bad: bad };
+}
+function tmeBulkDirty() { return !!document.querySelector('#tme-body td.dirty'); }
+function tmeBulkCount() {
+  var n = document.querySelectorAll('#tme-body td.dirty').length, el = document.getElementById('tme-b-n');
+  if (el) el.textContent = '(' + n + ')';
+}
+
+function tmeBulkSave() {
+  var r = tmeBulkCollect();
+  if (r.bad.length) { toast('กรอกไม่ครบ: ' + r.bad.slice(0, 4).join(', ') + (r.bad.length > 4 ? ' …' : ''), 'warn'); return; }
+  if (!r.list.length) { toast('ยังไม่มีช่องที่เปลี่ยน', 'warn'); return; }
+  var sel = document.getElementById('tme-b-rec').value;
+  var opt = {
+    recorderId: sel && sel !== '__other' ? sel : '',
+    recorderName: sel === '__other' ? document.getElementById('tme-b-name').value : '',
+    note: document.getElementById('tme-b-note').value
+  };
+  var labels = r.list.map(function (x) { return x._l; });
+  r.list.forEach(function (x) { delete x._l; });
+  veil(true, 'กำลังบันทึก ' + r.list.length + ' ช่อง');
+  call('saveTempEntries', r.list, opt, APP.user.username).then(function (res) {
+    veil(false);
+    res.forEach(function (x, k) { x.label = labels[k] || (x.date + ' ' + x.session); });
+    var fail = res.filter(function (x) { return !x.ok; });
+    var ok = res.length - fail.length;
+    if (!fail.length) toast('บันทึกแล้ว ' + ok + ' ช่อง');
+    else Swal.fire({ icon: ok ? 'warning' : 'error', title: 'บันทึกได้ ' + ok + ' / ' + res.length + ' ช่อง',
+      html: '<div class="text-start small">' + fail.map(function (x) {
+        return '<div>• ' + esc(x.label) + ' — ' + esc(x.error) + '</div>';
+      }).join('') + '</div>' });
+    TME.bulk = fail.length > 0;      // ยังมีช่องที่ไม่ผ่าน ให้อยู่ในโหมดเดิมแก้ต่อ
+    loadTempMonthEditor();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+</script>

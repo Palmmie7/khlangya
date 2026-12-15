@@ -1,0 +1,688 @@
+<script>
+/* ===================== สติกเกอร์ Lot / EXP =====================
+ * ติดกล่อง/ขวดตอนรับของเข้าคลัง — หนึ่งดวงบอกชื่อรายการ Lot และวันหมดอายุตัวใหญ่
+ * ระบบเป็นเว็บแอป สั่งงานโปรแกรมของเครื่องพิมพ์โดยตรงไม่ได้ จึงมี 2 ทาง:
+ *   1) พิมพ์จากเบราว์เซอร์ — ตั้งขนาดหน้ากระดาษเท่าดวงสติกเกอร์ ใช้ได้กับเครื่องพิมพ์ฉลากความร้อน
+ *      (Xprinter · TSC · Zebra · Brother QL) และสติกเกอร์ A4 แบบแผ่น
+ *   2) ส่งออก CSV — ให้โปรแกรมออกแบบฉลาก (BarTender · ZebraDesigner · P-touch Editor) ดึงไปพิมพ์
+ * จำรูปแบบที่เลือกไว้ในเครื่อง ครั้งหน้าไม่ต้องตั้งใหม่
+ */
+var LABEL = { rows: [], q: '' };
+var LABEL_KEY = 'kakoa_label_v1';
+
+var LABEL_FORMATS = {
+  'roll-50x30': { name: 'สติกเกอร์ม้วน 50 × 30 มม.', roll: true, w: 50, h: 30 },
+  'roll-40x30': { name: 'สติกเกอร์ม้วน 40 × 30 มม.', roll: true, w: 40, h: 30 },
+  'roll-40x25': { name: 'สติกเกอร์ม้วน 40 × 25 มม.', roll: true, w: 40, h: 25 },
+  'roll-60x40': { name: 'สติกเกอร์ม้วน 60 × 40 มม.', roll: true, w: 60, h: 40 },
+  'roll-custom': { name: 'สติกเกอร์ม้วน — กำหนดขนาดเอง', roll: true, custom: true },
+  'a4-24': { name: 'A4 24 ดวง (3 × 8 · 70 × 37 มม.)', cols: 3, rows: 8, w: 70, h: 37, top: 0.5, left: 0, gx: 0, gy: 0 },
+  'a4-40': { name: 'A4 40 ดวง (4 × 10 · 52.5 × 29.7 มม.)', cols: 4, rows: 10, w: 52.5, h: 29.7, top: 0, left: 0, gx: 0, gy: 0 },
+  'a4-65': { name: 'A4 65 ดวง (5 × 13 · 38.1 × 21.2 มม.)', cols: 5, rows: 13, w: 38.1, h: 21.2, top: 10.7, left: 4.75, gx: 2.5, gy: 0 },
+  /* แผ่นสติกเกอร์ขาว A4 ไม่ไดคัท — วางดวงชิดกันเต็มแผ่น ตีกรอบไว้ตัดเอง ขนาดดวงกำหนดได้ */
+  'a4-plain': { name: 'A4 สติกเกอร์ขาวเต็มแผ่น — ตีกรอบตัดเอง', plain: true }
+};
+
+/* ขนาดดวงแนะนำของแผ่นขาว A4 — จำนวนดวงต่อแผ่นคิดตามขอบแผ่นที่ตั้งไว้ */
+var LABEL_PLAIN_SIZES = [
+  { w: 66, h: 38, use: 'ใหญ่ อ่านง่าย — กล่องใหญ่ ลังยา' },
+  { w: 50, h: 30, use: 'มาตรฐาน — กล่องยา (แนะนำ)' },
+  { w: 40, h: 25, use: 'กลาง — ขวดยาน้ำ แผงยา' },
+  { w: 33, h: 20, use: 'เล็ก — ขวดเล็ก vial หลอดยา' }
+];
+
+/** ตารางดวงของรูปแบบ A4 — แผ่นขาวคิดจำนวนแถว/คอลัมน์จากขนาดดวง แล้ววางกึ่งกลางแผ่น */
+function labelGrid() {
+  var o = labelOpt(), f = LABEL_FORMATS[o.fmt];
+  if (!f.plain) return f;
+  var sz = labelSize(), m = labelSheetMargin();
+  var cols = Math.max(1, Math.floor((210 - 2 * m) / sz.w)), rows = Math.max(1, Math.floor((297 - 2 * m) / sz.h));
+  return { cols: cols, rows: rows, w: sz.w, h: sz.h, gx: 0, gy: 0,
+    left: (210 - cols * sz.w) / 2, top: (297 - rows * sz.h) / 2 };
+}
+
+function labelDefaults() {
+  return { fmt: 'roll-50x30', cw: 50, ch: 30, yearBE: true, monthOnly: false, showOrg: true, showRecv: false, start: 1, dx: 0, dy: 0,
+    yearBand: true, cutLine: true, pad: 2, sheetM: 5, copyMode: 'qty' };
+}
+
+/* ระยะขอบในดวง (มม.) — เว้นข้อความ/แถบสีห่างจากขอบดวง กันหัวพิมพ์ตกขอบและตัดแล้วไม่ชิดเส้น */
+var LABEL_PADS = [
+  { v: 0.5, t: 'ชิดขอบ 0.5 มม.' }, { v: 1, t: '1 มม.' }, { v: 1.5, t: '1.5 มม.' },
+  { v: 2, t: '2 มม. (แนะนำ)' }, { v: 3, t: '3 มม.' }, { v: 4, t: '4 มม.' }
+];
+function labelPad() {
+  var sz = labelSize(), p = Number(labelOpt().pad);
+  if (isNaN(p)) p = 2;
+  /* ไม่ให้ขอบกินพื้นที่ดวงเกินไป — เหลือความสูงใช้งานอย่างน้อย 70% */
+  return Math.max(0, Math.min(p, sz.h * 0.15, sz.w * 0.15));
+}
+/** ขอบแผ่น A4 ขาวเต็มแผ่น (มม.) — เครื่องพิมพ์ทั่วไปพิมพ์ชิดขอบกระดาษไม่ได้ ราว 4–5 มม. */
+function labelSheetMargin() {
+  var m = Number(labelOpt().sheetM);
+  return isNaN(m) ? 5 : Math.max(3, Math.min(m, 30));
+}
+/** พิมพ์อย่างละ 1 ดวง หรือ ตามจำนวนที่ระบุในแต่ละแถว */
+function labelOneEach() { return labelOpt().copyMode === 'one'; }
+function labelCopies(r) { return labelOneEach() ? 1 : (Number(r.copies) || 0); }
+
+function labelOpt() {
+  if (LABEL.opt) return LABEL.opt;
+  var o = labelDefaults();
+  try { var s = JSON.parse(localStorage.getItem(LABEL_KEY) || '{}'); Object.keys(s).forEach(function (k) { o[k] = s[k]; }); } catch (e) { }
+  if (!LABEL_FORMATS[o.fmt]) o.fmt = 'roll-50x30';
+  LABEL.opt = o;
+  return o;
+}
+
+function saveLabelOpt() {
+  try { localStorage.setItem(LABEL_KEY, JSON.stringify(LABEL.opt)); } catch (e) { }
+}
+
+/** ขนาดดวงของรูปแบบที่เลือก (มม.) */
+function labelSize() {
+  var o = labelOpt(), f = LABEL_FORMATS[o.fmt];
+  if (f.custom || f.plain) return { w: Math.min(Math.max(Number(o.cw) || 50, 20), f.plain ? 200 : 150), h: Math.min(Math.max(Number(o.ch) || 30, 12), f.plain ? 287 : 150) };
+  return { w: f.w, h: f.h };
+}
+
+/* ---------- วันที่ ---------- */
+/** รับได้ทั้ง yyyy-MM-dd (ช่องกรอก) และ dd/MM/yyyy (รายงาน Lot) · ปีเป็น พ.ศ. หรือ ค.ศ. ก็ได้ */
+function labelDateParts(s) {
+  var t = String(s || '').trim(), m;
+  if ((m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return { d: +m[3], m: +m[2], y: +m[1] };
+  if ((m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/))) return { d: +m[1], m: +m[2], y: +m[3] };
+  return null;
+}
+
+function labelDate(s, monthOnly) {
+  var p = labelDateParts(s);
+  if (!p) return '';
+  var o = labelOpt();
+  var y = p.y;
+  if (o.yearBE && y < 2400) y += 543;
+  if (!o.yearBE && y > 2400) y -= 543;
+  var mm = String(p.m).padStart(2, '0');
+  return monthOnly ? mm + '/' + y : String(p.d).padStart(2, '0') + '/' + mm + '/' + y;
+}
+
+/* ---------- ที่มาของรายการ ---------- */
+/** แถวจากชุดรับเข้าที่เพิ่งบันทึก — Lot ว่างคือ Lot ที่ระบบออกให้ (NL-ปปดดวว ตามวันที่รับ) */
+function labelRowsFromBatch(rows, date) {
+  var p = labelDateParts(date) || {};
+  var auto = p.y ? 'NL-' + String(p.y > 2400 ? p.y - 543 : p.y).slice(2) + String(p.m).padStart(2, '0') + String(p.d).padStart(2, '0') : '';
+  return (rows || []).filter(function (r) { return r.itemId && Number(r.qty) > 0; }).map(function (r) {
+    var it = itemById(r.itemId) || {};
+    var e = labelDateParts(r.expDate);
+    return {
+      itemId: r.itemId, name: it.name || r.itemId,
+      lotNo: String(r.lotNo || '').trim() || auto,
+      /* ช่องกรอกวันที่ส่งมาเป็น ปปปป-ดด-วว — แสดงเป็น วว/ดด/ปปปป แบบเดียวกับที่อื่นในระบบ */
+      expDate: e ? String(e.d).padStart(2, '0') + '/' + String(e.m).padStart(2, '0') + '/' + e.y : '',
+      recv: date || '',
+      copies: Math.max(1, Math.ceil(Number(r.qty) || 1))
+    };
+  });
+}
+
+/** วันที่รับเข้าของ Lot จากข้อมูล Lot คงเหลือ (เซิร์ฟเวอร์ส่ง recvDate มากับ getAllAvailableLots) */
+function labelRecvOf(itemId, lotNo) {
+  var l = ((APP.lots || {})[itemId] || []).filter(function (x) { return String(x.lotNo) === String(lotNo); })[0];
+  return (l && l.recvDate) || '';
+}
+
+/** เปิดหน้าพิมพ์สติกเกอร์ — rows ส่งมาจากชุดรับเข้า หรือไม่ส่งก็เลือกจาก Lot ที่มีในคลัง */
+function openLabelPrinter(rows) {
+  if (rows && rows.length) LABEL.rows = rows.map(function (r) { return Object.assign({}, r); });
+  LABEL.q = '';
+  var ready = Promise.all([
+    APP.lots && Object.keys(APP.lots).length && LABEL.lotsFresh ? Promise.resolve() :
+      call('getAllAvailableLots').then(function (l) { APP.lots = l || {}; LABEL.lotsFresh = true; }).catch(function () { }),
+    /* สีประจำปีหมดอายุ ใช้ทำแถบสีบนดวง — สีเดียวกับแถบในตาราง Lot ทั้งระบบ */
+    (typeof EXPC !== 'undefined' && !EXPC.loaded && typeof loadExpColors === 'function') ? loadExpColors() : Promise.resolve()
+  ]);
+  veil(true, 'กำลังเตรียมหน้าพิมพ์สติกเกอร์');
+  ready.then(function () {
+    /* แถวที่ยังไม่มีวันที่รับ (เพิ่มไว้ก่อนหน้า) เติมจากข้อมูล Lot */
+    LABEL.rows.forEach(function (r) { if (!r.recv) r.recv = labelRecvOf(r.itemId, r.lotNo); });
+    veil(false); renderLabelModal();
+  });
+}
+
+function renderLabelModal() {
+  var o = labelOpt();
+  var fmtOpts = Object.keys(LABEL_FORMATS).map(function (k) {
+    return '<option value="' + k + '"' + (k === o.fmt ? ' selected' : '') + '>' + esc(LABEL_FORMATS[k].name) + '</option>';
+  }).join('');
+  var body =
+    '<div class="lbl-wrap">' +
+    '<div class="lbl-main">' +
+      '<div class="sec-title mb-2"><i class="fas fa-list-check"></i> รายการที่จะพิมพ์</div>' +
+      '<div class="lbl-add">' +
+        '<i class="fas fa-magnifying-glass"></i>' +
+        '<input class="form-control form-control-sm" id="lbl-q" placeholder="ค้นชื่อรายการ หรือเลข Lot เพื่อเพิ่ม" oninput="labelSearch(this.value)" autocomplete="off">' +
+        '<div class="lbl-hits" id="lbl-hits"></div>' +
+      '</div>' +
+      '<div class="lbl-bulk" id="lbl-bulk"></div>' +
+      '<div class="lbl-mode" id="lbl-mode"></div>' +
+      '<div id="lbl-rows"></div>' +
+    '</div>' +
+    '<div class="lbl-side">' +
+      '<div class="sec-title mb-2"><i class="fas fa-sliders"></i> รูปแบบสติกเกอร์</div>' +
+      '<label class="form-label form-label-sm" for="lbl-fmt">ขนาดกระดาษ</label>' +
+      '<select class="form-select form-select-sm mb-2" id="lbl-fmt" onchange="labelSet(\'fmt\',this.value)">' + fmtOpts + '</select>' +
+      '<div id="lbl-fmt-extra"></div>' +
+      '<label class="form-label form-label-sm" for="lbl-pad" title="ระยะจากขอบดวงถึงข้อความ — เพิ่มถ้าพิมพ์แล้วตัวอักษรตกขอบหรือชิดเส้นตัด">ระยะขอบในดวง</label>' +
+      '<select class="form-select form-select-sm mb-2" id="lbl-pad" onchange="labelSet(\'pad\',this.value)">' +
+        LABEL_PADS.map(function (p) { return '<option value="' + p.v + '"' + (Number(o.pad) === p.v ? ' selected' : '') + '>' + p.t + '</option>'; }).join('') +
+      '</select>' +
+      '<div class="lbl-checks">' +
+        labelCheck('yearBE', 'ปีเป็น พ.ศ.') +
+        labelCheck('monthOnly', 'วันหมดอายุแสดงแค่ เดือน/ปี') +
+        labelCheck('showOrg', 'แสดงชื่อหน่วยงานท้ายดวง') +
+        labelCheck('showRecv', 'แสดงวันที่รับเข้า') +
+        labelCheck('yearBand', 'แถบสีปีที่หมดอายุ (ข้างดวง)') +
+        '<span id="lbl-cut-wrap">' + labelCheck('cutLine', 'ตีกรอบสี่เหลี่ยมไว้ตัด') + '</span>' +
+      '</div>' +
+      '<div class="sec-title mt-3 mb-2"><i class="fas fa-eye"></i> ตัวอย่าง</div>' +
+      '<div class="lbl-preview" id="lbl-preview"></div>' +
+      '<div class="hint mt-2" id="lbl-sum"></div>' +
+    '</div>' +
+    '</div>';
+  modal('<i class="fas fa-tags me-1"></i> พิมพ์สติกเกอร์ Lot / EXP', body,
+    '<button class="btn btn-soft me-auto" onclick="labelHelp()"><i class="fas fa-circle-question me-1"></i> ตั้งค่าเครื่องพิมพ์</button>' +
+    '<button class="btn btn-soft" onclick="exportLabelCsv()"><i class="fas fa-file-csv me-1"></i> ส่งออก CSV</button>' +
+    '<button class="btn btn-soft" onclick="copyToStickerApp()" title="สำหรับไฟล์โปรแกรมพิมพ์สติกเกอร์ในเครื่อง"><i class="fas fa-copy me-1"></i> คัดลอกไปโปรแกรมในเครื่อง</button>' +
+    '<button class="btn btn-soft" onclick="printLabels()"><i class="fas fa-print me-1"></i> พิมพ์จากเบราว์เซอร์</button>' +
+    '<button class="btn btn-teal" onclick="sendToStickerApp()"><i class="fas fa-paper-plane me-1"></i> ส่งไปโปรแกรมพิมพ์สติกเกอร์</button>', 'modal-xl');
+  renderLabelExtra();
+  renderLabelBulk();
+  renderLabelRows();
+}
+
+/** ปุ่มเลือก พิมพ์อย่างละ 1 ดวง / ตามจำนวน — จำไว้ในเครื่อง */
+function renderLabelMode() {
+  var host = document.getElementById('lbl-mode');
+  if (!host) return;
+  var one = labelOneEach();
+  host.innerHTML = '<span class="hint"><i class="fas fa-copy me-1"></i> จำนวนที่พิมพ์:</span>' +
+    '<div class="btn-group btn-group-sm" role="group">' +
+      '<button type="button" class="btn ' + (one ? 'btn-soft' : 'btn-teal') + '" onclick="labelSetMode(\'qty\')"><i class="fas fa-list-ol me-1"></i> ตามจำนวนดวงที่ระบุ</button>' +
+      '<button type="button" class="btn ' + (one ? 'btn-teal' : 'btn-soft') + '" onclick="labelSetMode(\'one\')"><i class="fas fa-1 me-1"></i> อย่างละ 1 ดวง</button>' +
+    '</div>';
+}
+
+function labelSetMode(m) {
+  labelOpt().copyMode = m === 'one' ? 'one' : 'qty';
+  saveLabelOpt();
+  renderLabelRows();
+}
+
+/* ---------- เพิ่มทีละหลาย Lot ----------
+ * 1) ทุก Lot ที่แสดงอยู่ในหน้า Stock Card ตอนนี้ (ตามตัวกรองหมวด/รายการ/ช่วงวันที่ที่ค้นไว้)
+ * 2) ทุก Lot ที่ยังมีของในคลัง เลือกหมวดได้
+ * เพิ่มแล้วติ๊กเลือก/ไม่เลือกเป็นรายแถวได้ */
+function labelPageLots() {
+  var out = [], seen = {};
+  function add(id, name, lotNo, exp) {
+    var k = id + '|' + lotNo;
+    if (seen[k] || !id) return;
+    seen[k] = 1;
+    out.push({ itemId: id, name: name, lotNo: lotNo || '', expDate: exp || '', recv: labelRecvOf(id, lotNo), copies: 1, on: true });
+  }
+  var lotMode = typeof scMode === 'function' && scMode() === 'lot';
+  if (lotMode && typeof SC_LOTS !== 'undefined') {
+    SC_LOTS.forEach(function (l) { if (Number(l.remain) > 0) add(l.itemId, l.name, l.lotNo, l.expDate); });
+  } else if (typeof SC_ROWS !== 'undefined') {
+    SC_ROWS.forEach(function (m) { if (Number(m.lotRemainNow) > 0) add(m.itemId, m.name, m.lotNo, m.expDate); });
+  }
+  return out;
+}
+
+function labelStockLots(cat) {
+  var out = [];
+  (APP.items || []).forEach(function (it) {
+    if (cat && cat !== 'ALL' && it.category !== cat) return;
+    (APP.lots[it.itemId] || []).forEach(function (l) {
+      if (Number(l.remain) > 0) out.push({ itemId: it.itemId, name: it.name, lotNo: l.lotNo || '', expDate: l.expDate || '', recv: l.recvDate || '', copies: 1, on: true });
+    });
+  });
+  return out.sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'th'); });
+}
+
+function renderLabelBulk() {
+  var host = document.getElementById('lbl-bulk');
+  if (!host) return;
+  var page = labelPageLots().length;
+  var cats = ['<option value="ALL">ทุกหมวด</option>'].concat((APP.cfg.categories || []).map(function (c) {
+    return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
+  })).join('');
+  host.innerHTML = '<span class="hint"><i class="fas fa-layer-group me-1"></i> เพิ่มทั้งหมด:</span>' +
+    '<button type="button" class="btn btn-sm btn-soft" onclick="labelAddMany(labelPageLots())"' + (page ? '' : ' disabled') +
+      ' title="ทุก Lot ที่ยังมีของ ในผลค้นหาหน้า Stock Card ตอนนี้"><i class="fas fa-file-invoice me-1"></i> จากหน้า Stock Card (' + nf(page) + ' Lot)</button>' +
+    '<span class="lbl-bulk-cat"><select class="form-select form-select-sm" id="lbl-bulk-cat">' + cats + '</select>' +
+    '<button type="button" class="btn btn-sm btn-soft" onclick="labelAddMany(labelStockLots(document.getElementById(\'lbl-bulk-cat\').value))">' +
+    '<i class="fas fa-boxes-stacked me-1"></i> ทุก Lot คงเหลือ</button></span>';
+}
+
+function labelAddMany(list) {
+  var n = 0;
+  (list || []).forEach(function (x) {
+    if (LABEL.rows.some(function (r) { return r.itemId === x.itemId && r.lotNo === x.lotNo; })) return;
+    LABEL.rows.push(x); n++;
+  });
+  renderLabelRows();
+  toast(n ? 'เพิ่ม ' + nf(n) + ' Lot — ติ๊กออกแถวที่ไม่ต้องการพิมพ์ได้' : 'ทุก Lot อยู่ในรายการแล้ว', n ? 'success' : 'info');
+}
+
+function labelRowsOn() { return LABEL.rows.filter(function (r) { return r.on !== false && labelCopies(r) > 0; }); }
+
+function labelToggle(i, on) {
+  if (i === 'all') LABEL.rows.forEach(function (r) { r.on = on; });
+  else if (LABEL.rows[i]) LABEL.rows[i].on = on;
+  renderLabelRows();
+}
+
+function labelClearAll() { LABEL.rows = []; renderLabelRows(); }
+
+function labelCheck(key, text) {
+  return '<label class="form-check"><input type="checkbox" class="form-check-input"' + (labelOpt()[key] ? ' checked' : '') +
+    ' onchange="labelSet(\'' + key + '\',this.checked)"><span class="form-check-label">' + esc(text) + '</span></label>';
+}
+
+/** ช่องตั้งค่าเพิ่มตามรูปแบบ — ม้วนกำหนดเอง: กว้าง×สูง · A4: เริ่มดวงที่ และเลื่อนตำแหน่งปรับให้ตรงแผ่น */
+function renderLabelExtra() {
+  var o = labelOpt(), f = LABEL_FORMATS[o.fmt];
+  var html = '';
+  if (f.custom || f.plain) {
+    html += (f.plain ? '<div class="form-label form-label-sm mb-1">ขนาดแนะนำ</div><div class="lbl-sizes">' +
+      LABEL_PLAIN_SIZES.map(function (s) {
+        var sm = labelSheetMargin(), n = Math.floor((210 - 2 * sm) / s.w) * Math.floor((297 - 2 * sm) / s.h);
+        var on = Number(o.cw) === s.w && Number(o.ch) === s.h;
+        return '<button type="button" class="lbl-size' + (on ? ' on' : '') + '" onclick="labelPickSize(' + s.w + ',' + s.h + ')">' +
+          '<b>' + s.w + ' × ' + s.h + ' มม.</b><span>' + nf(n) + ' ดวง/แผ่น</span><small>' + esc(s.use) + '</small></button>';
+      }).join('') + '</div><div class="hint mb-1">หรือกำหนดเอง — ระบบจัดเต็มแผ่นให้</div>' +
+      '<div class="mb-2"><label class="form-label form-label-sm" title="ระยะจากขอบกระดาษ A4 ถึงดวงแรก — เครื่องพิมพ์ทั่วไปพิมพ์ชิดขอบกระดาษไม่ได้">ขอบแผ่นกระดาษ (มม.)</label>' +
+      '<input type="number" step="1" min="3" max="30" class="form-control form-control-sm" value="' + esc(labelSheetMargin()) + '" onchange="labelSet(\'sheetM\',this.value)"></div>' : '') +
+      '<div class="row g-2 mb-2"><div class="col-6"><label class="form-label form-label-sm">กว้าง (มม.)</label>' +
+      '<input type="number" class="form-control form-control-sm" value="' + esc(o.cw) + '" min="20" max="150" onchange="labelSet(\'cw\',this.value)"></div>' +
+      '<div class="col-6"><label class="form-label form-label-sm">สูง (มม.)</label>' +
+      '<input type="number" class="form-control form-control-sm" value="' + esc(o.ch) + '" min="12" max="150" onchange="labelSet(\'ch\',this.value)"></div></div>';
+  }
+  if (!f.roll) {
+    var g = labelGrid();
+    html += '<div class="row g-2 mb-2"><div class="col-4"><label class="form-label form-label-sm" title="แผ่นที่ใช้ไปบางดวงแล้ว ให้เริ่มพิมพ์ที่ดวงถัดไป">เริ่มดวงที่</label>' +
+      '<input type="number" class="form-control form-control-sm" value="' + esc(o.start) + '" min="1" max="' + (g.cols * g.rows) + '" onchange="labelSet(\'start\',this.value)"></div>' +
+      '<div class="col-4"><label class="form-label form-label-sm" title="พิมพ์แล้วเยื้องไปทางขวา ใส่ค่าติดลบ">เลื่อนซ้าย-ขวา</label>' +
+      '<input type="number" step="0.5" class="form-control form-control-sm" value="' + esc(o.dx) + '" onchange="labelSet(\'dx\',this.value)"></div>' +
+      '<div class="col-4"><label class="form-label form-label-sm" title="พิมพ์แล้วต่ำไป ใส่ค่าติดลบ">เลื่อนขึ้น-ลง</label>' +
+      '<input type="number" step="0.5" class="form-control form-control-sm" value="' + esc(o.dy) + '" onchange="labelSet(\'dy\',this.value)"></div></div>' +
+      '<div class="hint mb-2">ค่าเลื่อนเป็นมิลลิเมตร — ลองพิมพ์บนกระดาษธรรมดาก่อน แล้วทาบกับแผ่นสติกเกอร์</div>';
+  }
+  document.getElementById('lbl-fmt-extra').innerHTML = html;
+  /* กรอบตัดใช้กับ A4 เท่านั้น — ม้วนไดคัทมาแล้ว */
+  var cw = document.getElementById('lbl-cut-wrap');
+  if (cw) cw.style.display = f.roll ? 'none' : '';
+}
+
+function labelPickSize(w, h) {
+  var o = labelOpt();
+  o.cw = w; o.ch = h;
+  saveLabelOpt();
+  renderLabelExtra();
+  renderLabelPreview();
+}
+
+function labelSet(key, value) {
+  var o = labelOpt();
+  o[key] = (key === 'fmt') ? value : (typeof value === 'boolean' ? value : Number(value));
+  saveLabelOpt();
+  if (key === 'fmt' || ((key === 'cw' || key === 'ch' || key === 'sheetM') && LABEL_FORMATS[o.fmt].plain)) renderLabelExtra();
+  if (key === 'showRecv' || key === 'yearBE') { renderLabelRows(); return; }
+  renderLabelPreview();
+}
+
+/* ---------- ค้นหาและเพิ่ม Lot ---------- */
+function labelSearch(q) {
+  LABEL.q = q;
+  var host = document.getElementById('lbl-hits');
+  var t = String(q || '').trim().toLowerCase();
+  if (!t) { host.innerHTML = ''; host.classList.remove('on'); return; }
+  var hits = [];
+  var items = searchItems(APP.items.filter(function (i) { return (APP.lots[i.itemId] || []).length; }), q, 30);
+  items.forEach(function (i) {
+    (APP.lots[i.itemId] || []).forEach(function (l) { hits.push({ it: i, l: l }); });
+  });
+  /* ค้นด้วยเลข Lot ได้ด้วย */
+  Object.keys(APP.lots).forEach(function (id) {
+    (APP.lots[id] || []).forEach(function (l) {
+      if (String(l.lotNo).toLowerCase().indexOf(t) > -1 && !hits.some(function (h) { return h.l === l; })) {
+        var it = itemById(id); if (it) hits.push({ it: it, l: l });
+      }
+    });
+  });
+  hits = hits.slice(0, 12);
+  LABEL.hits = hits;
+  host.classList.add('on');
+  host.innerHTML = hits.length ? hits.map(function (h, k) {
+    var size = h.it.packSize || 1;
+    return '<button type="button" onclick="labelAddHit(' + k + ')"><b>' + esc(h.it.name) + '</b>' +
+      '<span>Lot ' + esc(h.l.lotNo) + ' · EXP ' + esc(h.l.expDate || '-') + ' · เหลือ ' + nfq(h.l.remain / size) + ' ' + esc(h.it.packUnit) + '</span></button>';
+  }).join('') : '<div class="hint p-2">ไม่พบ Lot ที่มีของคงเหลือ</div>';
+}
+
+function labelAddHit(k) {
+  var h = (LABEL.hits || [])[k];
+  if (!h) return;
+  var dup = LABEL.rows.some(function (r) { return r.itemId === h.it.itemId && r.lotNo === h.l.lotNo; });
+  if (!dup) LABEL.rows.push({ itemId: h.it.itemId, name: h.it.name, lotNo: h.l.lotNo, expDate: h.l.expDate || '', recv: h.l.recvDate || '', copies: 1, on: true });
+  document.getElementById('lbl-q').value = '';
+  labelSearch('');
+  renderLabelRows();
+}
+
+function labelRowSet(i, key, v) {
+  var r = LABEL.rows[i];
+  if (!r) return;
+  r[key] = key === 'copies' ? Math.max(0, Math.min(999, Math.floor(Number(v) || 0))) : v;
+  if (key !== 'copies') renderLabelPreview(); else renderLabelSummary();
+}
+
+function labelRowDel(i) { LABEL.rows.splice(i, 1); renderLabelRows(); }
+
+function renderLabelRows() {
+  var host = document.getElementById('lbl-rows');
+  if (!host) return;
+  var allOn = LABEL.rows.length && LABEL.rows.every(function (r) { return r.on !== false; });
+  var nOn = LABEL.rows.filter(function (r) { return r.on !== false; }).length;
+  var one = labelOneEach(), showRecv = !!labelOpt().showRecv;
+  renderLabelMode();
+  host.innerHTML = LABEL.rows.length ? (
+    '<div class="d-flex align-items-center gap-2 mb-1 flex-wrap"><span class="hint">เลือกพิมพ์ <b>' + nf(nOn) + '</b> จาก ' + nf(LABEL.rows.length) + ' Lot</span>' +
+    '<button type="button" class="btn btn-sm btn-link p-0 ms-auto" onclick="labelClearAll()"><i class="fas fa-trash-can me-1"></i>ล้างรายการทั้งหมด</button></div>' +
+    '<div class="tbl-wrap lbl-tbl"><table class="tbl tbl-compact"><thead><tr>' +
+    '<th style="width:30px"><input type="checkbox" class="form-check-input" title="เลือกทั้งหมด"' + (allOn ? ' checked' : '') +
+      ' onchange="labelToggle(\'all\',this.checked)"></th>' +
+    '<th>รายการ</th><th>Lot</th><th>วันหมดอายุ</th>' + (showRecv ? '<th>วันที่รับ</th>' : '') + '<th class="num" style="width:96px">จำนวนดวง</th><th></th>' +
+    '</tr></thead><tbody>' + LABEL.rows.map(function (r, i) {
+      var off = r.on === false;
+      return '<tr' + (off ? ' class="lbl-off"' : '') + '><td><input type="checkbox" class="form-check-input"' + (off ? '' : ' checked') +
+        ' onchange="labelToggle(' + i + ',this.checked)"></td>' +
+        '<td><b>' + (typeof expBand === 'function' ? expBand(r.expDate) : '') + esc(r.name) + '</b></td>' +
+        '<td><input class="grid-input" style="min-width:90px" value="' + esc(r.lotNo) + '" onchange="labelRowSet(' + i + ',\'lotNo\',this.value)"></td>' +
+        '<td><input class="grid-input" style="min-width:96px" value="' + esc(r.expDate) + '" placeholder="วว/ดด/ปปปป" onchange="labelRowSet(' + i + ',\'expDate\',this.value)"></td>' +
+        (showRecv ? '<td><input class="grid-input" style="min-width:96px" value="' + esc(labelDate(r.recv, false) || '') + '" placeholder="วว/ดด/ปปปป" onchange="labelRowSet(' + i + ',\'recv\',this.value)"></td>' : '') +
+        '<td class="num"><input type="number" min="0" max="999" class="grid-input num" value="' + esc(one ? 1 : r.copies) + '"' +
+          (one ? ' disabled title="โหมดอย่างละ 1 ดวง — กด ตามจำนวนดวงที่ระบุ เพื่อแก้จำนวน"' : '') +
+          ' oninput="labelRowSet(' + i + ',\'copies\',this.value)"></td>' +
+        '<td class="text-end"><button class="btn btn-sm btn-soft" onclick="labelRowDel(' + i + ')" title="เอาออก"><i class="fas fa-xmark"></i></button></td></tr>';
+    }).join('') + '</tbody></table></div>' +
+    '<div class="hint mt-2">' + (one ? 'โหมดอย่างละ 1 ดวง: ทุก Lot ที่ติ๊กไว้พิมพ์ 1 ดวง (จำนวนที่ระบุไว้ไม่หาย กลับไปโหมดตามจำนวนได้)' :
+      'จากชุดรับเข้า: จำนวนดวงตั้งเท่าจำนวนหน่วยที่รับ (1 กล่อง/ขวด = 1 ดวง) แก้ได้ทุกแถว') + '</div>'
+  ) : emptyBox('ยังไม่มีรายการ — ค้นชื่อหรือเลข Lot ด้านบนเพื่อเพิ่ม', 'fa-tags');
+  renderLabelPreview();
+}
+
+/* ---------- หน้าตาดวงสติกเกอร์ ---------- */
+/** CSS ของดวง — ขนาดตัวอักษรคิดจากความสูงดวง ใช้ร่วมกันทั้งตัวอย่างบนจอและตอนพิมพ์ */
+function labelCss(sz) {
+  /* ระยะขอบในดวง: ทั้งแถบสีและข้อความร่นเข้ามาจากขอบดวง — ขนาดตัวอักษรคิดจากความสูงที่เหลือ */
+  var edge = labelPad(), h = sz.h - 2 * edge;
+  var big = (h * 0.19).toFixed(2), name = (h * 0.125).toFixed(2), foot = (h * 0.085).toFixed(2), pad = Math.max(0.6, h * 0.04).toFixed(2);
+  var bw = labelBandW(sz);
+  return '.lb{box-sizing:border-box;width:' + sz.w + 'mm;height:' + sz.h + 'mm;overflow:hidden;display:flex;padding:' + edge.toFixed(2) + 'mm;' +
+    'font-family:' + PRINT_FAMILY + ';color:#000;background:#fff;line-height:1.05}' +
+    '.lb-body{flex:1 1 auto;min-width:0;box-sizing:border-box;padding:' + pad + 'mm ' + (Number(pad) + 0.6) + 'mm;' +
+    'display:flex;flex-direction:column;justify-content:space-between}' +
+    /* แถบสีปีหมดอายุ — วาดเป็น SVG ไม่ใช่พื้นหลัง จึงพิมพ์ออกแม้ปิด "กราฟิกพื้นหลัง" ในกล่องพิมพ์ */
+    '.lb-band{flex:0 0 ' + bw.toFixed(2) + 'mm;width:' + bw.toFixed(2) + 'mm;height:100%;line-height:0}' +
+    '.lb-band svg{display:block;width:100%;height:100%}' +
+    /* กรอบตัด — เส้นบางสีเทาเข้มรอบดวง ดวงติดกันใช้เส้นร่วมกัน */
+    '.lb.cut{border:0.25mm solid #444}' +
+    '.lb-name{font-size:' + name + 'mm;font-weight:700;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}' +
+    '.lb-row{display:flex;align-items:baseline;gap:1.2mm;white-space:nowrap;overflow:hidden}' +
+    '.lb-k{font-size:' + foot + 'mm;font-weight:700;border:0.25mm solid #000;border-radius:0.8mm;padding:0 0.8mm;line-height:1.2;flex:0 0 auto}' +
+    '.lb-v{font-size:' + big + 'mm;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis}' +
+    '.lb-foot{font-size:' + foot + 'mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}';
+}
+
+/** ความกว้างแถบสีปี (มม.) ตามความสูงดวง */
+function labelBandW(sz) { return Math.max(4.5, Math.min((sz.h - 2 * labelPad()) * 0.26, 9)); }
+
+/* สีแถบสำหรับพิมพ์ — สีอ่อนจัด (เหลือง/ฟ้าอ่อน) บนกระดาษขาวแทบมองไม่เห็น ให้เข้มขึ้นจนเห็นชัด
+ * คิดจากความสว่าง (relative luminance) ถ้าเกิน 0.45 ผสมดำทีละน้อยจนผ่าน */
+function labelInkColor(hex) {
+  var m = String(hex || '').trim().match(/^#?([0-9a-f]{6}|[0-9a-f]{3})$/i);
+  if (!m) return '#475569';
+  var s = m[1].length === 3 ? m[1].replace(/(.)/g, '$1$1') : m[1];
+  var rgb = [0, 2, 4].map(function (i) { return parseInt(s.substr(i, 2), 16); });
+  function lum(c) {
+    var v = c.map(function (x) { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  }
+  for (var k = 0; k < 8 && lum(rgb) > 0.45; k++) rgb = rgb.map(function (x) { return Math.round(x * 0.85); });
+  return '#' + rgb.map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+}
+
+/** แถบสีปี: สี่เหลี่ยมสีเต็มแถบ + ป้ายขาวกลางแถบ เลขปีตัวดำหนา — อ่านออกทุกสี และพิมพ์ขาวดำก็ยังอ่านได้ */
+function labelBandSvg(year, color, sz) {
+  var bw = labelBandW(sz), h = sz.h - 2 * labelPad();
+  var fs = Math.min(bw * 0.7, 5.6);
+  var txt = String(year);
+  var boxH = Math.min(h - 1.6, txt.length * fs * 0.6 + fs * 0.8), boxW = Math.min(bw - 1, fs * 1.25);
+  var cx = bw / 2, cy = h / 2;
+  var f = function (n) { return n.toFixed(2); };
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + f(bw) + ' ' + f(h) + '" preserveAspectRatio="none">' +
+    '<rect x="0" y="0" width="' + f(bw) + '" height="' + f(h) + '" fill="' + color + '"/>' +
+    '<rect x="' + f(cx - boxW / 2) + '" y="' + f(cy - boxH / 2) + '" width="' + f(boxW) + '" height="' + f(boxH) + '" rx="' + f(boxW * 0.28) +
+      '" fill="#fff" stroke="#000" stroke-width="0.2"/>' +
+    '<text x="0" y="0" transform="translate(' + f(cx) + ' ' + f(cy) + ') rotate(-90)" text-anchor="middle" dominant-baseline="central" ' +
+      'font-family="' + String(PRINT_FAMILY).replace(/"/g, "'") + '" font-size="' + f(fs) + '" font-weight="800" fill="#000">' + esc(txt) + '</text>' +
+    '</svg>';
+}
+
+function labelHtml(r, style) {
+  var o = labelOpt(), f = LABEL_FORMATS[o.fmt];
+  var foot = [];
+  if (o.showRecv && r.recv) foot.push('รับ ' + labelDate(r.recv, false));
+  if (o.showOrg) foot.push((APP.cfg && (APP.cfg.orgShort || APP.cfg.orgName)) || '');
+  var exp = labelDate(r.expDate, o.monthOnly) || '-';
+  var band = '';
+  if (o.yearBand && typeof expYearOf === 'function') {
+    var y = expYearOf(r.expDate);
+    if (y) band = '<div class="lb-band">' + labelBandSvg(o.yearBE ? y : y - 543, labelInkColor(expColorOf(r.expDate)), labelSize()) + '</div>';
+  }
+  var cut = !f.roll && o.cutLine;
+  return '<div class="lb' + (cut ? ' cut' : '') + '"' + (style ? ' style="' + style + '"' : '') + '>' + band +
+    '<div class="lb-body"><div class="lb-name">' + esc(r.name) + '</div>' +
+    '<div class="lb-row"><span class="lb-k">LOT</span><span class="lb-v">' + esc(r.lotNo || '-') + '</span></div>' +
+    '<div class="lb-row"><span class="lb-k">EXP</span><span class="lb-v">' + esc(exp) + '</span></div>' +
+    (foot.filter(Boolean).length ? '<div class="lb-foot">' + esc(foot.filter(Boolean).join(' · ')) + '</div>' : '') +
+    '</div></div>';
+}
+
+function renderLabelPreview() {
+  var host = document.getElementById('lbl-preview');
+  if (!host) return;
+  var sz = labelSize();
+  var r = LABEL.rows[0] || { name: 'ตัวอย่าง: ถุงมือยาง ไซซ์ M', lotNo: 'L2569-0123', expDate: '2028-03-31', recv: todayISO() };
+  /* ย่อให้พอดีกล่องตัวอย่าง (กว้างสุด ~260px) โดยคงสัดส่วนจริง */
+  var scale = Math.min(1.6, 260 / (sz.w * 3.78));
+  host.innerHTML = '<style>' + printFontFace() + labelCss(sz) + '</style>' +
+    '<div class="lbl-paper" style="width:' + (sz.w * 3.78 * scale) + 'px;height:' + (sz.h * 3.78 * scale) + 'px">' +
+    '<div style="transform:scale(' + scale + ');transform-origin:0 0">' + labelHtml(r) + '</div></div>' +
+    '<div class="hint mt-1 text-center">' + sz.w + ' × ' + sz.h + ' มม.</div>';
+  renderLabelSummary();
+}
+
+function labelTotal() { return labelRowsOn().reduce(function (s, r) { return s + labelCopies(r); }, 0); }
+
+function renderLabelSummary() {
+  var el = document.getElementById('lbl-sum');
+  if (!el) return;
+  var o = labelOpt(), f = LABEL_FORMATS[o.fmt], n = labelTotal();
+  if (!f.roll) {
+    var g = labelGrid(), per = g.cols * g.rows, skip = Math.max(0, (Number(o.start) || 1) - 1);
+    el.innerHTML = 'รวม <b>' + nf(n) + '</b> ดวง · ใช้กระดาษ A4 <b>' + nf(Math.ceil((n + skip) / per)) + '</b> แผ่น' +
+      (f.plain ? '<br>แผ่นละ ' + nf(per) + ' ดวง (' + g.cols + ' × ' + g.rows + ')' : '');
+  } else {
+    el.innerHTML = 'รวม <b>' + nf(n) + '</b> ดวง (หน้าละ 1 ดวง)' + (labelOneEach() ? ' · อย่างละ 1 ดวง' : '');
+  }
+}
+
+/* ---------- พิมพ์ ---------- */
+function printLabels() {
+  var list = [];
+  labelRowsOn().forEach(function (r) { for (var k = 0; k < labelCopies(r); k++) list.push(r); });
+  if (!list.length) { toast('ยังไม่มีดวงที่จะพิมพ์ — ติ๊กเลือกรายการและใส่จำนวนดวงอย่างน้อย 1', 'warning'); return; }
+  if (list.length > 2000) { toast('พิมพ์ได้ครั้งละไม่เกิน 2,000 ดวง', 'warning'); return; }
+  var o = labelOpt(), f = LABEL_FORMATS[o.fmt], sz = labelSize();
+  var css, html = '';
+  if (f.roll) {
+    /* ม้วน: หน้ากระดาษเท่าดวงพอดี ขอบ 0 — ไดรเวอร์เครื่องพิมพ์ฉลากตัดหน้าตามดวง */
+    css = '@page{size:' + sz.w + 'mm ' + sz.h + 'mm;margin:0}html,body{margin:0;padding:0}' +
+      '.lb{page-break-after:always;break-after:page}.lb:last-child{page-break-after:auto;break-after:auto}';
+    html = list.map(function (r) { return labelHtml(r); }).join('');
+  } else {
+    css = '@page{size:A4 portrait;margin:0}html,body{margin:0;padding:0}' +
+      '.sheet{position:relative;width:210mm;height:297mm;overflow:hidden;page-break-after:always;break-after:page}' +
+      '.sheet:last-child{page-break-after:auto;break-after:auto}.sheet .lb{position:absolute}';
+    var g = labelGrid();
+    var per = g.cols * g.rows, slot = Math.max(0, Math.min(per - 1, (Number(o.start) || 1) - 1));
+    var sheets = [], cur = [];
+    list.forEach(function (r) {
+      var c = slot % g.cols, rr = Math.floor(slot / g.cols);
+      var x = g.left + (Number(o.dx) || 0) + c * (g.w + g.gx), y = g.top + (Number(o.dy) || 0) + rr * (g.h + g.gy);
+      cur.push(labelHtml(r, 'left:' + x.toFixed(2) + 'mm;top:' + y.toFixed(2) + 'mm'));
+      slot++;
+      if (slot >= per) { sheets.push(cur); cur = []; slot = 0; }
+    });
+    if (cur.length) sheets.push(cur);
+    html = sheets.map(function (s) { return '<div class="sheet">' + s.join('') + '</div>'; }).join('');
+  }
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>สติกเกอร์ Lot/EXP ' + list.length + ' ดวง</title>' +
+    '<style>' + printFontFace() + css + labelCss(sz) + '</style></head><body>' + html + '</body></html>');
+  w.document.close();
+  printWhenReady(w, 300);
+}
+
+/* ---------- ส่งออก CSV สำหรับโปรแกรมพิมพ์ฉลาก ---------- */
+function exportLabelCsv() {
+  if (!labelRowsOn().length) { toast('ยังไม่มีรายการที่เลือก', 'warning'); return; }
+  var o = labelOpt();
+  var org = (APP.cfg && (APP.cfg.orgShort || APP.cfg.orgName)) || '';
+  var head = ['ชื่อรายการ', 'Lot', 'EXP', 'EXP_เดือนปี', 'จำนวนดวง', 'วันที่รับ', 'หน่วยงาน', 'รหัสรายการ'];
+  function q(v) { var s = String(v === null || v === undefined ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+  var lines = [head.join(',')].concat(labelRowsOn().map(function (r) {
+    return [r.name, r.lotNo, labelDate(r.expDate, false), labelDate(r.expDate, true), labelCopies(r),
+      r.recv ? labelDate(r.recv, false) : '', org, r.itemId].map(q).join(',');
+  }));
+  /* BOM ให้ Excel และโปรแกรมฉลากอ่านภาษาไทยถูก */
+  var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'สติกเกอร์LotEXP_' + todayISO() + '.csv';
+  document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  toast('ส่งออก CSV แล้ว — ในโปรแกรมฉลากให้ตั้ง "จำนวนพิมพ์" ดึงจากคอลัมน์ จำนวนดวง');
+}
+
+/* ---------- กดครั้งเดียว: เปิดโปรแกรมพิมพ์สติกเกอร์ในหน้าต่างใหม่ พร้อมรายการในคิว ----------
+ * โปรแกรมตัวเดียวกับไฟล์ในเครื่อง ฝังมากับระบบ (StickerApp.html) จึงไม่ต้องเปิดไฟล์หรือวางข้อความ
+ * ต้องเปิดหน้าต่างก่อนรอเซิร์ฟเวอร์ ไม่งั้นเบราว์เซอร์บล็อก pop-up */
+var STICKER_APP_HTML = null;
+function sendToStickerApp() {
+  var rows = labelRowsOn();
+  if (!rows.length) { toast('ยังไม่มีรายการที่เลือก — ติ๊กเลือกและใส่จำนวนดวงอย่างน้อย 1', 'warning'); return; }
+  var o = labelOpt();
+  var job = rows.map(function (r) {
+    return { name: String(r.name || ''), lot: String(r.lotNo || ''), exp: labelDate(r.expDate, o.monthOnly), copies: labelCopies(r) || 1 };
+  });
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warning'); return; }
+  w.document.write('<!DOCTYPE html><meta charset="utf-8"><title>กำลังเปิดโปรแกรม</title><p style="font:16px sans-serif;padding:24px">กำลังเปิดโปรแกรมพิมพ์สติกเกอร์…</p>');
+  var open = function (html) {
+    /* แทรกข้อมูลไว้ก่อนสคริปต์ของโปรแกรม · แปลง < กันข้อความในชื่อยาปิดแท็กสคริปต์ */
+    var data = '<script>window.STK_JOB=' + JSON.stringify(job).replace(/</g, '\\u003c') + ';<\/script>';
+    var at = html.indexOf('<head>');
+    w.document.open();
+    w.document.write(at < 0 ? data + html : html.slice(0, at + 6) + data + html.slice(at + 6));
+    w.document.close();
+    w.focus();
+  };
+  if (STICKER_APP_HTML) { open(STICKER_APP_HTML); return; }
+  call('getStickerAppHtml').then(function (html) {
+    STICKER_APP_HTML = html;
+    open(html);
+  }).catch(function (e) { try { w.close(); } catch (x) { } alertError(e); });
+}
+
+/* ---------- คัดลอกไปโปรแกรมในเครื่อง (ไฟล์ "โปรแกรมพิมพ์สติกเกอร์.html" ในเครื่อง) ----------
+ * เว็บแอปเปิดไฟล์ในเครื่องไม่ได้ จึงคัดลอกรายการเป็นข้อความคั่น Tab ให้ไปวางในแท็บ Lot/Exp ของโปรแกรม
+ * แถวแรกเป็นหัวตาราง โปรแกรมจับคอลัมน์จากชื่อหัว · วันหมดอายุใช้รูปแบบตามตัวเลือกด้านขวา */
+function stickerAppText() {
+  var o = labelOpt();
+  var rows = labelRowsOn();
+  var clean = function (s) { return String(s || '').replace(/[\t\r\n]+/g, ' ').trim(); };
+  return ['ชื่อรายการ\tLot\tEXP\tจำนวนดวง'].concat(rows.map(function (r) {
+    return [clean(r.name), clean(r.lotNo), labelDate(r.expDate, o.monthOnly), labelCopies(r) || 1].join('\t');
+  })).join('\n');
+}
+
+function copyText(text) {
+  /* iframe ของ Apps Script อาจไม่อนุญาต Clipboard API — สำรองด้วยวิธีเลือกข้อความแล้วสั่งคัดลอก */
+  function legacy() {
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta); ta.select();
+    var ok = false; try { ok = document.execCommand('copy'); } catch (e) { }
+    ta.remove();
+    return ok ? Promise.resolve() : Promise.reject(new Error('copy'));
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).catch(legacy);
+  return legacy();
+}
+
+function copyToStickerApp() {
+  var rows = labelRowsOn();
+  if (!rows.length) { toast('ยังไม่มีรายการที่เลือก — ติ๊กเลือกและใส่จำนวนดวงอย่างน้อย 1', 'warning'); return; }
+  var text = stickerAppText();
+  var n = rows.reduce(function (s, r) { return s + labelCopies(r); }, 0);
+  var steps = '<ol style="text-align:left;font-size:.92rem;line-height:1.8;margin:8px 0 0">' +
+    '<li>เปิดไฟล์ <b>โปรแกรมพิมพ์สติกเกอร์.html</b> ในเครื่อง</li>' +
+    '<li>ไปแท็บ <b>Lot / Exp</b> → เปิดหัวข้อ <b>รับรายการจากระบบคลังยาแบบวางข้อความ</b></li>' +
+    '<li>กด <b>Ctrl+V</b> วาง → <b>➕ เพิ่มทั้งหมดลงคิว</b> → <b>🖨️ พิมพ์คิว</b></li></ol>';
+  copyText(text).then(function () {
+    Swal.fire({ icon: 'success', title: 'คัดลอก ' + rows.length + ' รายการ (' + nf(n) + ' ดวง) แล้ว', html: steps,
+      confirmButtonColor: '#0d9488', confirmButtonText: 'เข้าใจแล้ว' });
+  }).catch(function () {
+    /* คัดลอกอัตโนมัติไม่ได้ — ให้ผู้ใช้กด Ctrl+C เองจากกล่องที่เลือกข้อความไว้แล้ว */
+    Swal.fire({ icon: 'info', title: 'กด Ctrl+C เพื่อคัดลอก', confirmButtonColor: '#0d9488',
+      html: '<textarea id="stk-copy" class="form-control" rows="6" style="font-size:.8rem" readonly>' + esc(text) + '</textarea>' + steps,
+      didOpen: function () { var t = document.getElementById('stk-copy'); t.focus(); t.select(); } });
+  });
+}
+
+function labelHelp() {
+  Swal.fire({
+    icon: 'info', title: 'ตั้งค่าเครื่องพิมพ์สติกเกอร์', width: 640, confirmButtonColor: '#0d9488', confirmButtonText: 'เข้าใจแล้ว',
+    html: '<div style="text-align:left;font-size:.9rem;line-height:1.75">' +
+      '<b>ย้ายการตั้งค่ากระดาษจากไฟล์ในเครื่อง (ทำครั้งเดียว)</b> — โปรแกรมที่เปิดจากปุ่มนี้จำค่าแยกจากไฟล์ในเครื่อง: เปิดไฟล์ในเครื่อง → จัดการรายการยา → <b>ส่งออกไฟล์</b> แล้วเปิดโปรแกรมจากระบบ → <b>นำเข้าไฟล์</b><br><br>' +
+      '<b>โปรแกรมพิมพ์สติกเกอร์ของ รพ.สต. (แนะนำ)</b> — กด <b>ส่งไปโปรแกรมพิมพ์สติกเกอร์</b> ' +
+      'แล้ววางในแท็บ Lot / Exp ของโปรแกรม ใช้ขนาดกระดาษและความเข้มตัวอักษรที่ตั้งไว้ในโปรแกรมได้เลย<br><br>' +
+      '<b>เครื่องพิมพ์ฉลากความร้อน (ม้วน)</b> — Xprinter, TSC, Zebra, Brother QL<br>' +
+      '1. ติดตั้งไดรเวอร์ของเครื่องใน Windows แล้วตั้งขนาดกระดาษในไดรเวอร์ให้ตรงกับม้วน (เช่น 50 × 30 มม.)<br>' +
+      '2. ในหน้านี้เลือกขนาดเดียวกัน แล้วกด <b>พิมพ์</b><br>' +
+      '3. ในกล่องพิมพ์ของเบราว์เซอร์: เลือกเครื่องพิมพ์ฉลาก · ขอบกระดาษ <b>ไม่มี (None)</b> · มาตราส่วน <b>100%</b> · ปิด <b>หัวกระดาษและท้ายกระดาษ</b><br><br>' +
+      '<b>สติกเกอร์ A4 แบบแผ่น</b> — ใช้เครื่องพิมพ์เลเซอร์/อิงก์เจ็ทธรรมดา<br>' +
+      'เลือกจำนวนดวงต่อแผ่นให้ตรงกับยี่ห้อที่ซื้อ · แผ่นที่ใช้ไปบางดวงแล้วตั้ง "เริ่มดวงที่" · ถ้าพิมพ์เยื้องปรับ "เลื่อน" ทีละ 0.5 มม.<br>' +
+      '<b>แผ่นขาวเต็มแผ่น (ไม่ไดคัท)</b> — เลือก "A4 สติกเกอร์ขาวเต็มแผ่น" ตั้งขนาดดวง ระบบจัดเต็มแผ่นพร้อมกรอบให้ตัดด้วยคัตเตอร์/กรรไกร<br>' +
+      'แถบสีปีหมดอายุพิมพ์ออกเสมอ (ไม่ต้องเปิดกราฟิกพื้นหลัง) — เลขปีอยู่ในป้ายขาวตัวดำ อ่านออกทุกสี เครื่องพิมพ์ขาวดำก็อ่านได้<br><br>' +
+      '<b>โปรแกรมออกแบบฉลาก</b> — BarTender, ZebraDesigner, P-touch Editor<br>' +
+      'กด <b>ส่งออก CSV</b> แล้วเชื่อมไฟล์เป็นฐานข้อมูลในโปรแกรม (Database / Merge) ' +
+      'ผูกช่องข้อความกับคอลัมน์ ชื่อรายการ · Lot · EXP และตั้งจำนวนพิมพ์จากคอลัมน์ "จำนวนดวง"</div>'
+  });
+}
+</script>

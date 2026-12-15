@@ -1,0 +1,434 @@
+<script>
+/* ===================== เอกสารเปล่า (R8.66) =====================
+ * แบบฟอร์มว่างไว้เขียนมือ รวมไว้ที่เดียว
+ *   PDF   = เปิดหน้าต่างพิมพ์ → เลือกเครื่องพิมพ์ หรือ "บันทึกเป็น PDF" (ตัวอักษรคมชัด ไม่ใช่ภาพ)
+ *   Excel = ไฟล์ .xlsx มีเส้นตาราง/ฟอนต์ TH SarabunPSK แก้ต่อเองได้ (เฉพาะเอกสารที่เป็นตาราง)
+ * สร้างในเบราว์เซอร์ทั้งหมด — ไม่เรียกเซิร์ฟเวอร์ ยกเว้นใบปะหน้าที่ดึงค่าตั้งต้นผู้ลงนาม
+ * สวิตช์ "ใส่ข้อมูลหน่วยงาน" ปิด = เส้นประทุกช่อง ใช้แจกหน่วยงานอื่นได้
+ */
+var BD_FILL_KEY = 'khlangya.blankFill';
+
+var BLANK_DOCS = [
+  { id: 'stockcard', icon: 'fa-file-invoice', tone: 't-sky', title: 'Stock Card (ทะเบียนควบคุมยาและเวชภัณฑ์)',
+    sub: 'แบบ รบ.301 · A4 แนวตั้ง · 1 แผ่นต่อ 1 รายการ · ช่องวันที่ รับจาก/จ่ายให้ รับ จ่าย คงเหลือ Lot Exp ลงชื่อ', xlsx: true },
+  { id: 'disposal', icon: 'fa-trash-can-arrow-up', tone: 't-rose', title: 'แบบรายงานขออนุมัติตัดจำหน่าย',
+    sub: 'A4 แนวตั้ง · ติ๊กประเภท หมดอายุ / ชำรุด / สูญหาย · ตาราง 14 รายการ · ช่องลงนามผู้เสนอและผู้อนุมัติ', xlsx: true },
+  { id: 'expreg', icon: 'fa-hourglass-half', tone: 't-amber', title: 'ทะเบียนยาและเวชภัณฑ์ใกล้หมดอายุ',
+    sub: 'A4 แนวนอน · ตาราง 12 รายการ · ช่องการจัดการ (เร่งใช้ / แลก / คืน / ตัดจำหน่าย) และผู้รับผิดชอบ', xlsx: true },
+  { id: 'cover', icon: 'fa-envelope-open-text', tone: 't-violet', title: 'ใบปะหน้าใบเบิก',
+    sub: 'A4 แนวตั้ง · หนังสือขอเบิกถึงโรงพยาบาลแม่ข่าย พร้อมช่องลงนาม 6 ช่อง · ชื่อผู้ลงนามใช้ค่าตั้งต้นของใบปะหน้า' },
+  { id: 'temp', icon: 'fa-temperature-half', tone: 't-cyan', title: 'แบบบันทึกอุณหภูมิ', drugOnly: true,
+    sub: 'A4 แนวนอน · 31 วัน รอบเช้า/บ่าย · เดือน ปี และชื่อห้อง/ตู้ เว้นไว้เขียนเอง',
+    variants: [['room', 'fa-warehouse', 'ห้องเก็บยา'], ['fridge', 'fa-snowflake', 'ตู้เย็น 2 ช่อง'], ['fridge1', 'fa-temperature-low', 'ตู้เย็นช่องเดียว']] },
+  { id: 'sticker', icon: 'fa-tags', tone: 't-emerald', title: 'โปรแกรมพิมพ์สติกเกอร์ (ไฟล์เก็บไว้ในเครื่อง)',
+    sub: 'ไฟล์เดียว .html เปิดด้วย Chrome หรือ Edge — พิมพ์สติกเกอร์ชื่อยา Lot/EXP วิธีใช้ยา ได้โดยไม่ต้องเข้าระบบ · รับรายการจากระบบได้ด้วยปุ่ม "คัดลอกไปโปรแกรมในเครื่อง" ในหน้าพิมพ์สติกเกอร์',
+    btns: '<button type="button" class="btn btn-sm btn-teal" onclick="bdStickerApp(true)"><i class="fas fa-download me-1"></i> ดาวน์โหลดโปรแกรม</button>' +
+      '<button type="button" class="btn btn-sm btn-soft" onclick="bdStickerApp(false)"><i class="fas fa-up-right-from-square me-1"></i> เปิดเลย</button>',
+    note: 'ดาวน์โหลดแล้วดับเบิลคลิกไฟล์เพื่อเปิด · มีรุ่นใหม่ให้ดาวน์โหลดทับไฟล์เดิม' }
+];
+
+/** โปรแกรมพิมพ์สติกเกอร์ — ตัวเดียวกับที่ฝังในระบบ (StickerApp.html) · true = ดาวน์โหลดเป็นไฟล์ · false = เปิดในหน้าต่างใหม่ */
+function bdStickerApp(download) {
+  var w = null;
+  if (!download) {
+    /* เปิดหน้าต่างก่อนรอเซิร์ฟเวอร์ ไม่งั้นเบราว์เซอร์บล็อก pop-up */
+    w = window.open('', '_blank');
+    if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+    w.document.write('<!DOCTYPE html><meta charset="utf-8"><title>กำลังเปิดโปรแกรม</title><p style="font:16px sans-serif;padding:24px">กำลังเปิดโปรแกรมพิมพ์สติกเกอร์…</p>');
+  } else veil(true, 'กำลังเตรียมไฟล์โปรแกรม');
+  var go = function (html) {
+    if (w) { w.document.open(); w.document.write(html); w.document.close(); w.focus(); return; }
+    veil(false);
+    var url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    var a = document.createElement('a');
+    a.href = url; a.download = 'โปรแกรมพิมพ์สติกเกอร์.html';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    toast('ดาวน์โหลดโปรแกรมพิมพ์สติกเกอร์แล้ว');
+  };
+  if (typeof STICKER_APP_HTML === 'string' && STICKER_APP_HTML) { go(STICKER_APP_HTML); return; }
+  call('getStickerAppHtml').then(function (html) {
+    STICKER_APP_HTML = html;
+    go(html);
+  }).catch(function (e) { veil(false); if (w) try { w.close(); } catch (x) { } alertError(e); });
+}
+
+function loadBlankDocsPage() {
+  var sw = document.getElementById('bd-fill');
+  if (sw) {
+    try { sw.checked = localStorage.getItem(BD_FILL_KEY) !== '0'; } catch (e) { }
+  }
+  var host = document.getElementById('bd-list');
+  if (!host) return;
+  host.innerHTML = BLANK_DOCS.map(function (d) {
+    var btns = d.btns ? d.btns : d.variants
+      ? d.variants.map(function (v) {
+          return '<button type="button" class="btn btn-sm btn-teal" onclick="printBlankTempForm(\'' + v[0] + '\')">' +
+            '<i class="fas ' + v[1] + ' me-1"></i> ' + v[2] + '</button>';
+        }).join('')
+      : '<button type="button" class="btn btn-sm btn-teal" onclick="bdPdf(\'' + d.id + '\')"><i class="fas fa-file-pdf me-1"></i> PDF / พิมพ์</button>' +
+        (d.xlsx ? '<button type="button" class="btn btn-sm btn-soft" onclick="bdExcel(\'' + d.id + '\')"><i class="fas fa-file-excel me-1"></i> Excel</button>' : '');
+    return '<div class="bd-card' + (d.drugOnly ? ' drug-only' : '') + '">' +
+      '<div class="bd-ic ' + d.tone + '"><i class="fas ' + d.icon + '"></i></div>' +
+      '<div class="bd-body"><div class="bd-t">' + esc(d.title) + '</div>' +
+      '<div class="bd-s">' + esc(d.sub) + '</div>' +
+      '<div class="bd-btns">' + btns + '</div>' +
+      (d.note ? '<div class="bd-note">' + esc(d.note) + '</div>' : '') +
+      (d.xlsx || d.variants || d.btns ? '' : '<div class="bd-note">ไม่มีแบบ Excel เพราะเป็นหนังสือ ไม่ใช่ตาราง</div>') +
+      (d.variants ? '<div class="bd-note">ไม่มีแบบ Excel เพราะเป็นตารางกราฟ</div>' : '') +
+      '</div></div>';
+  }).join('');
+}
+
+function bdFillChange(on) {
+  try { localStorage.setItem(BD_FILL_KEY, on ? '1' : '0'); } catch (e) { }
+}
+function bdFill() {
+  var el = document.getElementById('bd-fill');
+  return !el || el.checked;
+}
+/** ค่าจากตั้งค่า — ปิดสวิตช์แล้วได้ค่าว่างทุกช่อง */
+function bdV(v) { return bdFill() ? String(v === null || v === undefined ? '' : v).trim() : ''; }
+function bdDots(v, w) {
+  return v ? '<u class="bf">' + esc(v) + '</u>' : '<span class="bdots" style="min-width:' + (w || 120) + 'px"></span>';
+}
+function bdSigner(key) {
+  var g = signGet(key);
+  return { ln: bdV(g.leftName), lp: bdV(g.leftPos), rn: bdV(g.rightName), rp: bdV(g.rightPos) };
+}
+function bdOrg() {
+  var c = APP.cfg || {};
+  return { name: bdV(c.orgName), parent: bdV(c.orgParent), short: bdFill() ? scOrgShort() : '',
+    district: bdV(c.district), province: bdV(c.province) };
+}
+function bdItemLabel() {
+  return APP.cfg && APP.cfg.store && APP.cfg.store.key === 'sup' ? 'ชื่อรายการ' : 'ชื่อยา';
+}
+
+/** หน้าต่างพิมพ์ — ชื่อหน้าต่างเป็นชื่อไฟล์ตั้งต้นตอนบันทึกเป็น PDF */
+function bdOpen(title, page, css, body) {
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' +
+    '@page{' + page + '}' + printBaseCss() + pskCss(css) + '</style></head><body>' + body + '</body></html>');
+  w.document.close();
+  printWhenReady(w);
+}
+
+var BD_CSS =
+  'body{font-family:"Sarabun","TH SarabunPSK","Tahoma",sans-serif;color:#000;margin:0;font-size:14px}' +
+  '.bdots{display:inline-block;border-bottom:1px dotted #000;height:1em;vertical-align:baseline;margin:0 3px}' +
+  '.bf{text-decoration:none;border-bottom:1px dotted #000;padding:0 6px;font-weight:700}' +
+  'table.bt{width:100%;border-collapse:collapse;table-layout:fixed}' +
+  '.bt th,.bt td{border:1px solid #000;padding:2px 5px}' +
+  '.bt th{text-align:center;font-weight:700;vertical-align:middle;line-height:1.2}' +
+  'thead{display:table-header-group}tr{page-break-inside:avoid;break-inside:avoid}' +
+  '.c{text-align:center}.r{text-align:right}' +
+  '.sign-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px;margin-top:22px;text-align:center;font-size:14px;line-height:2;page-break-inside:avoid}' +
+  '.sign-grid .role{font-weight:700}' +
+  '.sign-line{display:inline-block;min-width:170px;border-bottom:1px dotted #000}';
+
+/** ช่องลงนาม 2 ช่อง — ชื่อ/ตำแหน่งว่างเป็นเส้นประ */
+function bdSigns(lRole, rRole, s) {
+  var box = function (role, name, pos) {
+    var dl = '&nbsp;.....................................................&nbsp;';
+    return '<div><div class="role">' + esc(role) + '</div>' +
+      '<div>ลงชื่อ <span class="sign-line"></span></div>' +
+      '<div>( ' + (name ? esc(name) : dl) + ' )</div>' +
+      '<div>' + (pos ? esc(pos) : 'ตำแหน่ง' + dl) + '</div>' +
+      '<div>วันที่ ......... / ......... / .........</div></div>';
+  };
+  return '<div class="sign-grid">' + box(lRole, s.ln, s.lp) + box(rRole, s.rn, s.rp) + '</div>';
+}
+
+function bdRows(n, cells, numbered) {
+  var out = '';
+  for (var i = 0; i < n; i++) {
+    out += '<tr>' + (numbered ? '<td class="c">' + (i + 1) + '</td>' : '');
+    for (var k = numbered ? 1 : 0; k < cells; k++) out += '<td></td>';
+    out += '</tr>';
+  }
+  return out;
+}
+
+function bdPdf(id) {
+  if (id === 'cover') { bdCoverPdf(); return; }
+  var o = bdOrg();
+  if (id === 'stockcard') {
+    bdOpen('Stock Card เปล่า', 'size:A4 portrait;margin:11mm 11mm', BD_CSS +
+      '.hd{text-align:center;margin-bottom:3mm}.t1{font-size:19px;font-weight:700}.t2{font-size:15.5px;margin-top:2px;line-height:1.75}' +
+      '.bt{font-size:13.5px}.bt td{height:7.6mm}.bt th{font-size:13.5px}' +
+      '.ft{font-size:13.5px;margin-top:2mm}.in{color:#dc2626}.out{color:#1d4ed8}' +
+      '.in,.out{-webkit-print-color-adjust:exact;print-color-adjust:exact}',
+      '<div class="hd">' +
+      '<div class="t1">ทะเบียนควบคุมยาและเวชภัณฑ์ ปี ' + bdDots('', 70) + '</div>' +
+      '<div class="t2">ศูนย์สุขภาพชุมชน / รพ.สต. ' + bdDots(o.short, 150) + ' อำเภอ' + bdDots(o.district, 110) + ' จังหวัด' + bdDots(o.province, 100) + '</div>' +
+      '<div class="t2">' + bdItemLabel() + ' ' + bdDots('', 230) + ' หน่วยนับ ' + bdDots('', 80) + ' ขนาดบรรจุ ' + bdDots('', 70) + ' รหัส ' + bdDots('', 60) + '</div>' +
+      '</div>' +
+      '<table class="bt"><colgroup><col style="width:11%"><col style="width:21%"><col style="width:9%"><col style="width:9%"><col style="width:10%">' +
+      '<col style="width:11%"><col style="width:10%"><col style="width:9%"><col style="width:10%"></colgroup><thead>' +
+      '<tr><th rowspan="2">วันที่</th><th rowspan="2">รับจาก / จ่ายให้</th><th colspan="3">จำนวน</th>' +
+      '<th rowspan="2">Lot no.</th><th rowspan="2">Exp.</th><th rowspan="2">ลงชื่อ</th><th rowspan="2">หมายเหตุ</th></tr>' +
+      '<tr><th class="in">รับ</th><th class="out">จ่าย</th><th>คงเหลือ</th></tr></thead>' +
+      '<tbody>' + bdRows(24, 9) + '</tbody></table>' +
+      '<div class="ft">หมายเหตุ : ลงรับ <b class="in">ปากกาสีแดง</b> // ลงจ่าย <b class="out">ปากกาสีน้ำเงิน</b></div>');
+    return;
+  }
+  if (id === 'disposal') {
+    var s = bdSigner('disposal');
+    bdOpen('แบบขออนุมัติตัดจำหน่าย เปล่า', 'size:A4 portrait;margin:13mm 14mm', BD_CSS +
+      '.hd{text-align:center;margin-bottom:10px;line-height:1.6}.t1{font-size:17px;font-weight:700}.t2{font-size:15px}' +
+      '.ln{line-height:2;font-size:15px}.box{display:inline-block;width:13px;height:13px;border:1px solid #000;vertical-align:-1px;margin:0 5px 0 14px}' +
+      '.full{display:block;border-bottom:1px dotted #000;height:1.7em}' +
+      '.bt{font-size:14px;margin-top:6px}.bt td{height:7.4mm}.tot td{font-weight:700}.sign-grid{margin-top:14px}' +
+      '.end{margin-top:14px;line-height:1.9;font-size:15px}',
+      '<div class="hd">' +
+      (o.name ? '<div class="t1">' + esc(o.name) + '</div>' : '<div class="t1">' + bdDots('', 260) + '</div>') +
+      (o.parent ? '<div class="t2">' + esc(o.parent) + '</div>' : '') +
+      '<div class="t1" style="margin-top:10px">แบบรายงานขออนุมัติตัดจำหน่ายยาและเวชภัณฑ์</div>' +
+      '<div class="t2">เลขที่ ' + bdDots('', 90) + ' วันที่ ' + bdDots('', 140) + '</div>' +
+      '</div>' +
+      '<div class="ln"><b>ประเภทการตัดจำหน่าย:</b><span class="box"></span>หมดอายุ<span class="box"></span>ชำรุด / เสื่อมสภาพ<span class="box"></span>สูญหาย</div>' +
+      '<div class="ln"><b>เหตุผล/รายละเอียด:</b></div><span class="full"></span><span class="full"></span>' +
+      '<table class="bt"><colgroup><col style="width:6%"><col style="width:30%"><col style="width:12%"><col style="width:12%">' +
+      '<col style="width:9%"><col style="width:9%"><col style="width:10%"><col style="width:12%"></colgroup><thead><tr>' +
+      '<th>ที่</th><th>รายการ</th><th>Lot No.</th><th>วันหมดอายุ</th><th>จำนวน</th><th>หน่วย</th><th>ราคาทุน/หน่วย</th><th>มูลค่า (บาท)</th>' +
+      '</tr></thead><tbody>' + bdRows(14, 8, true) +
+      '<tr class="tot"><td colspan="7" class="r">รวมทั้งสิ้น</td><td></td></tr></tbody></table>' +
+      '<div class="end">จึงเรียนมาเพื่อโปรดพิจารณาอนุมัติให้ตัดจำหน่ายยาและเวชภัณฑ์ตามรายการข้างต้นออกจากบัญชีคุมสินค้าคงคลัง</div>' +
+      bdSigns('ผู้เสนอ', 'ผู้อนุมัติ', s));
+    return;
+  }
+  if (id === 'expreg') {
+    var sx = bdSigner('expreg');
+    var org = o.name ? esc(o.name) + (o.parent ? ' · ' + esc(o.parent) : '') : bdDots('', 260);
+    bdOpen('ทะเบียนยาใกล้หมดอายุ เปล่า', 'size:A4 landscape;margin:9mm 10mm', XR_PRINT_CSS + BD_CSS +
+      '.xr-tbl td{height:7.2mm}.xr-tbl{table-layout:fixed}.sign-grid{margin-top:8px;line-height:1.5}',
+      '<section class="xr-page"><div class="xr-head">' +
+      '<div class="xr-org">' + org + '</div>' +
+      '<div class="xr-title">ทะเบียนยาและเวชภัณฑ์ใกล้หมดอายุ</div>' +
+      '<div class="xr-month">ตรวจ ณ วันที่ ' + bdDots('', 140) + ' หมวด ' + bdDots('', 140) + ' หมดอายุภายใน ' + bdDots('', 40) + ' เดือน</div>' +
+      '</div>' +
+      '<table class="xr-tbl"><colgroup><col style="width:4%"><col style="width:24%"><col style="width:10%"><col style="width:9%">' +
+      '<col style="width:8%"><col style="width:10%"><col style="width:9%"><col style="width:14%"><col style="width:12%"></colgroup><thead><tr>' +
+      '<th>ที่</th><th>รายการ</th><th>Lot</th><th>วันหมดอายุ</th><th>เหลือเวลา</th><th>คงเหลือ</th><th>มูลค่า (บาท)</th>' +
+      '<th>การจัดการ<div class="xr-sub">เร่งใช้ / แลก / คืน / ตัดจำหน่าย</div></th><th>ผู้รับผิดชอบ / วันที่</th>' +
+      '</tr></thead><tbody>' + bdRows(12, 9, true) +
+      '<tr class="xr-tot"><td colspan="6">รวมทั้งสิ้น</td><td></td><td colspan="2"></td></tr></tbody></table>' +
+      '<div class="xr-tip">แนวทาง: หมดอายุภายใน 3 เดือน ให้จ่ายก่อน (FEFO) หรือแลกเปลี่ยนกับหน่วยบริการอื่น · ' +
+      'หมดอายุแล้ว ให้แยกเก็บและทำใบตัดจำหน่าย</div>' +
+      bdSigns('ผู้จัดทำ / ผู้รับผิดชอบคลัง', 'ผู้ตรวจสอบ / ผู้บริหาร', sx) + '</section>');
+  }
+}
+
+/** ใบปะหน้าเปล่า — ใช้ตัวเดียวกับหน้าใบเบิก (coverSheetHtml) เว้นเลขที่ วันที่ มูลค่า จำนวนรายการ */
+function bdCoverPdf() {
+  var go = function (cover) {
+    var html = coverSheetHtml({ cover: cover, blank: true, docNo: '', fiscalYear: '', docDate: '', pickupDate: '' });
+    bdOpen('ใบปะหน้าใบเบิก เปล่า', 'size:A4 portrait;margin:16mm 18mm', CV_PRINT_CSS, html);
+  };
+  if (!bdFill()) { go({}); return; }
+  /* เปิดหน้าต่างหลังได้ข้อมูล — เบราว์เซอร์บางตัวบล็อก pop-up ที่เปิดช้า ถ้าบล็อกจะมีข้อความบอก */
+  veil(true, 'กำลังเตรียมใบปะหน้า');
+  call('getCoverSheet', '').then(function (d) {
+    veil(false);
+    go((d && d.cover) || {});
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/* ---------- Excel ----------
+ * ใช้ xlsx-js-style (SheetJS ที่ใส่เส้น/ฟอนต์ได้) โหลดเฉพาะตอนกด แล้วคืน XLSX ตัวเดิมของระบบไว้เหมือนเดิม */
+var BD_XL = null;
+function bdXlsxLib() {
+  if (BD_XL) return Promise.resolve(BD_XL);
+  return new Promise(function (resolve, reject) {
+    var old = window.XLSX;
+    var s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';
+    s.onload = function () {
+      BD_XL = window.XLSX;
+      window.XLSX = old;
+      if (BD_XL && BD_XL.utils) resolve(BD_XL); else reject(new Error('โหลดตัวช่วยสร้างไฟล์ Excel ไม่สำเร็จ'));
+    };
+    s.onerror = function () {
+      window.XLSX = old;
+      reject(new Error('โหลดตัวช่วยสร้างไฟล์ Excel ไม่สำเร็จ — ตรวจอินเทอร์เน็ตแล้วลองใหม่'));
+    };
+    document.head.appendChild(s);
+  });
+}
+
+var BD_FONT = 'TH SarabunPSK';
+function bdSt(o) {
+  var b = { style: 'thin', color: { rgb: '000000' } };
+  var st = { font: { name: BD_FONT, sz: o.sz || 14, bold: !!o.b },
+    alignment: { horizontal: o.al || 'left', vertical: o.va || 'center', wrapText: true } };
+  if (o.line) st.border = { top: b, bottom: b, left: b, right: b };
+  if (o.fill) st.fill = { patternType: 'solid', fgColor: { rgb: o.fill } };
+  if (o.color) st.font.color = { rgb: o.color };
+  if (o.fmt) st.numFmt = o.fmt;
+  return st;
+}
+
+/**
+ * แผ่นงานแบบฟอร์ม
+ * spec: { cols:[กว้าง], title:[{t,b,sz,al}], head:[[...]], merges:[[r1,c1,r2,c2] ในส่วนหัวตาราง],
+ *         rows:n, numbered, rowH, money:[คอลัมน์ตัวเลข], calc:fn(r)->{คอลัมน์:สูตร}, total:{label, col},
+ *         after:[ข้อความ], signs:[[บทบาท,ชื่อ,ตำแหน่ง],...], sheet, file }
+ */
+function bdXlsx(spec) {
+  veil(true, 'กำลังสร้างไฟล์ Excel');
+  bdXlsxLib().then(function (XL) {
+    var n = spec.cols.length, aoa = [], st = {}, merges = [], rowsH = [], fx = {};
+    var put = function (r, c, v, s) {
+      while (aoa.length <= r) aoa.push([]);
+      for (var k = 0; k < n; k++) if (aoa[r][k] === undefined) aoa[r][k] = '';
+      aoa[r][c] = v;
+      if (s) st[r + ',' + c] = s;
+    };
+    var mergeRow = function (r, c1, c2) { if (c2 > c1) merges.push({ s: { r: r, c: c1 }, e: { r: r, c: c2 } }); };
+    var r = 0;
+    spec.title.forEach(function (t) {
+      put(r, 0, t.t, bdSt({ sz: t.sz || 16, b: t.b, al: t.al || 'center' }));
+      mergeRow(r, 0, n - 1);
+      rowsH[r] = { hpt: Math.round((t.sz || 16) * 1.55) };
+      r++;
+    });
+    r++;
+    var h0 = r, head = bdSt({ b: true, al: 'center', line: true, fill: 'F1F5F9' });
+    spec.head.forEach(function (hr) {
+      for (var c = 0; c < n; c++) put(r, c, hr[c] === undefined || hr[c] === null ? '' : hr[c], head);
+      rowsH[r] = { hpt: 26 };
+      r++;
+    });
+    (spec.merges || []).forEach(function (m) { merges.push({ s: { r: h0 + m[0], c: m[1] }, e: { r: h0 + m[2], c: m[3] } }); });
+    var b0 = r, cell = bdSt({ line: true }), cellC = bdSt({ line: true, al: 'center' }),
+      cellN = bdSt({ line: true, al: 'right', fmt: '#,##0.00' });
+    for (var i = 0; i < spec.rows; i++) {
+      for (var c = 0; c < n; c++) {
+        var isNum = (spec.money || []).indexOf(c) !== -1;
+        put(r, c, spec.numbered && c === 0 ? i + 1 : '', spec.numbered && c === 0 ? cellC : (isNum ? cellN : cell));
+      }
+      if (spec.calc) {
+        var f = spec.calc(r + 1);
+        Object.keys(f).forEach(function (c) { fx[r + ',' + c] = f[c]; });
+      }
+      rowsH[r] = { hpt: spec.rowH || 22 };
+      r++;
+    }
+    if (spec.total) {
+      var tb = bdSt({ line: true, b: true, al: 'right' });
+      for (var c2 = 0; c2 < n; c2++) put(r, c2, '', tb);
+      put(r, 0, spec.total.label, tb);
+      mergeRow(r, 0, spec.total.col - 1);
+      var col = XL.utils.encode_col(spec.total.col);
+      fx[r + ',' + spec.total.col] = 'SUM(' + col + (b0 + 1) + ':' + col + r + ')';
+      st[r + ',' + spec.total.col] = bdSt({ line: true, b: true, al: 'right', fmt: '#,##0.00' });
+      rowsH[r] = { hpt: 24 };
+      r++;
+    }
+    (spec.after || []).forEach(function (t) {
+      put(r, 0, t, bdSt({ sz: 13 }));
+      mergeRow(r, 0, n - 1);
+      rowsH[r] = { hpt: 22 };
+      r++;
+    });
+    if (spec.signs) {
+      r++;
+      var half = Math.floor(n / 2), cs = bdSt({ al: 'center' });
+      var lines = function (s) {
+        var dl = '..............................................';
+        return ['ลงชื่อ ' + dl + ' ' + s[0], '( ' + (s[1] || dl) + ' )', s[2] || 'ตำแหน่ง ' + dl, 'วันที่ ........ / ........ / ........'];
+      };
+      var L = lines(spec.signs[0]), R = lines(spec.signs[1]);
+      for (var j = 0; j < L.length; j++) {
+        put(r, 0, L[j], cs); mergeRow(r, 0, half - 1);
+        put(r, half, R[j], cs); mergeRow(r, half, n - 1);
+        rowsH[r] = { hpt: 24 };
+        r++;
+      }
+    }
+    var ws = XL.utils.aoa_to_sheet(aoa);
+    Object.keys(st).forEach(function (k) {
+      var p = k.split(','), a = XL.utils.encode_cell({ r: +p[0], c: +p[1] });
+      if (!ws[a]) ws[a] = { t: 's', v: '' };
+      ws[a].s = st[k];
+    });
+    Object.keys(fx).forEach(function (k) {
+      var p = k.split(','), a = XL.utils.encode_cell({ r: +p[0], c: +p[1] });
+      ws[a] = { t: 'n', f: fx[k], s: (ws[a] && ws[a].s) || cellN };
+    });
+    ws['!merges'] = merges;
+    ws['!cols'] = spec.cols.map(function (w) { return { wch: w }; });
+    ws['!rows'] = rowsH;
+    ws['!margins'] = { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 };
+    var wb = XL.utils.book_new();
+    XL.utils.book_append_sheet(wb, ws, spec.sheet);
+    XL.writeFile(wb, spec.file);
+    veil(false);
+    toast('ดาวน์โหลดไฟล์ Excel แล้ว');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function bdExcel(id) {
+  var o = bdOrg(), dl = function (v, n) { return v || '.'.repeat(n || 30); };
+  if (id === 'stockcard') {
+    bdXlsx({
+      sheet: 'Stock Card', file: 'StockCard_เปล่า.xlsx',
+      cols: [11, 26, 10, 10, 11, 13, 11, 12, 14],
+      title: [
+        { t: 'ทะเบียนควบคุมยาและเวชภัณฑ์ ปี ' + dl('', 16), b: true, sz: 18 },
+        { t: 'ศูนย์สุขภาพชุมชน / รพ.สต. ' + dl(o.short, 30) + '  อำเภอ ' + dl(o.district, 24) + '  จังหวัด ' + dl(o.province, 24) },
+        { t: bdItemLabel() + ' ' + '.'.repeat(50) + '  หน่วยนับ ' + '.'.repeat(18) + '  ขนาดบรรจุ ' + '.'.repeat(14) + '  รหัส ' + '.'.repeat(12) }
+      ],
+      head: [['วันที่', 'รับจาก / จ่ายให้', 'จำนวน', '', '', 'Lot no.', 'Exp.', 'ลงชื่อ', 'หมายเหตุ'],
+             ['', '', 'รับ', 'จ่าย', 'คงเหลือ', '', '', '', '']],
+      merges: [[0, 0, 1, 0], [0, 1, 1, 1], [0, 2, 0, 4], [0, 5, 1, 5], [0, 6, 1, 6], [0, 7, 1, 7], [0, 8, 1, 8]],
+      rows: 30, rowH: 22,
+      after: ['หมายเหตุ : ลงรับ ปากกาสีแดง // ลงจ่าย ปากกาสีน้ำเงิน']
+    });
+    return;
+  }
+  if (id === 'disposal') {
+    var s = bdSigner('disposal');
+    bdXlsx({
+      sheet: 'ขออนุมัติตัดจำหน่าย', file: 'แบบขออนุมัติตัดจำหน่าย_เปล่า.xlsx',
+      cols: [6, 34, 13, 13, 10, 10, 13, 14],
+      title: [
+        { t: dl(o.name, 60), b: true },
+        { t: o.parent || '', sz: 14 },
+        { t: 'แบบรายงานขออนุมัติตัดจำหน่ายยาและเวชภัณฑ์', b: true, sz: 18 },
+        { t: 'เลขที่ ' + '.'.repeat(20) + '  วันที่ ' + '.'.repeat(30) },
+        { t: 'ประเภทการตัดจำหน่าย   ☐ หมดอายุ   ☐ ชำรุด / เสื่อมสภาพ   ☐ สูญหาย', al: 'left' },
+        { t: 'เหตุผล/รายละเอียด ' + '.'.repeat(120), al: 'left' }
+      ],
+      head: [['ที่', 'รายการ', 'Lot No.', 'วันหมดอายุ', 'จำนวน', 'หน่วย', 'ราคาทุน/หน่วย', 'มูลค่า (บาท)']],
+      rows: 15, numbered: true, money: [6, 7],
+      /* มูลค่า = จำนวน × ราคาทุน คิดให้เองเมื่อกรอกครบสองช่อง */
+      calc: function (row) { return { 7: 'IF(AND(E' + row + '<>"",G' + row + '<>""),E' + row + '*G' + row + ',"")' }; },
+      total: { label: 'รวมทั้งสิ้น', col: 7 },
+      after: ['จึงเรียนมาเพื่อโปรดพิจารณาอนุมัติให้ตัดจำหน่ายยาและเวชภัณฑ์ตามรายการข้างต้นออกจากบัญชีคุมสินค้าคงคลัง'],
+      signs: [['ผู้เสนอ', s.ln, s.lp], ['ผู้อนุมัติ', s.rn, s.rp]]
+    });
+    return;
+  }
+  if (id === 'expreg') {
+    var sx = bdSigner('expreg');
+    bdXlsx({
+      sheet: 'ใกล้หมดอายุ', file: 'ทะเบียนยาใกล้หมดอายุ_เปล่า.xlsx',
+      cols: [5, 32, 13, 12, 11, 11, 9, 13, 22, 18],
+      title: [
+        { t: o.name ? o.name + (o.parent ? ' · ' + o.parent : '') : '.'.repeat(60), sz: 14 },
+        { t: 'ทะเบียนยาและเวชภัณฑ์ใกล้หมดอายุ', b: true, sz: 18 },
+        { t: 'ตรวจ ณ วันที่ ' + '.'.repeat(30) + '  หมวด ' + '.'.repeat(30) + '  หมดอายุภายใน ' + '.'.repeat(8) + ' เดือน', sz: 14 }
+      ],
+      head: [['ที่', 'รายการ', 'Lot', 'วันหมดอายุ', 'เหลือเวลา', 'คงเหลือ', 'หน่วย', 'มูลค่า (บาท)',
+        'การจัดการ (เร่งใช้ / แลก / คืน / ตัดจำหน่าย)', 'ผู้รับผิดชอบ / วันที่']],
+      rows: 20, numbered: true, money: [7],
+      total: { label: 'รวมทั้งสิ้น', col: 7 },
+      after: ['แนวทาง: หมดอายุภายใน 3 เดือน ให้จ่ายก่อน (FEFO) หรือแลกเปลี่ยนกับหน่วยบริการอื่น · หมดอายุแล้ว ให้แยกเก็บและทำใบตัดจำหน่าย'],
+      signs: [['ผู้จัดทำ / ผู้รับผิดชอบคลัง', sx.ln, sx.lp], ['ผู้ตรวจสอบ / ผู้บริหาร', sx.rn, sx.rp]]
+    });
+  }
+}
+</script>

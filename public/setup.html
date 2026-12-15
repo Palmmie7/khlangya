@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>ตั้งระบบครั้งแรก — ระบบคลังยา</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f9;color:#0f172a;font:16px/1.6 "Noto Sans Thai","Leelawadee UI",Tahoma,sans-serif}
+main{max-width:520px;margin:32px auto;padding:0 16px}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px}
+h1{font-size:1.35rem;margin:0 0 4px}h2{font-size:1rem;margin:22px 0 4px}
+p{margin:0 0 12px;color:#475569;font-size:.92rem}
+label{display:block;font-weight:600;font-size:.9rem;margin:12px 0 4px}
+input{width:100%;font:inherit;padding:10px 12px;border:1px solid #94a3b8;border-radius:10px;background:#fff;color:inherit}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #93c5fd;outline-offset:1px}
+small{color:#64748b}
+button,a.btn{display:block;width:100%;margin-top:22px;padding:12px;border:0;border-radius:10px;background:#0f766e;color:#fff;font:inherit;font-weight:700;text-align:center;text-decoration:none;cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}
+#err{margin-top:14px;padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <div class="card" id="msg"><h1 id="msg-h">กำลังตรวจสอบ</h1><p id="msg-p">กรุณารอสักครู่</p><a class="btn" href="/" id="msg-a" hidden>ไปหน้าเข้าสู่ระบบ</a></div>
+  <form class="card" id="f" hidden>
+    <h1>ตั้งระบบครั้งแรก</h1>
+    <p>กรอกครั้งเดียว แก้ไขทีหลังได้ในหน้าตั้งค่าระบบ</p>
+    <h2>หน่วยงาน</h2>
+    <label for="org">ชื่อหน่วยบริการ</label>
+    <input id="org" required maxlength="120" placeholder="โรงพยาบาลส่งเสริมสุขภาพตำบล...">
+    <label for="short">ชื่อย่อ <small>(เว้นว่างได้)</small></label>
+    <input id="short" maxlength="60" placeholder="รพ.สต....">
+    <h2>ผู้ดูแลระบบ</h2>
+    <label for="name">ชื่อ-สกุล</label>
+    <input id="name" required maxlength="80" autocomplete="name">
+    <label for="user">ชื่อผู้ใช้ <small>(ภาษาอังกฤษหรือตัวเลข 3–20 ตัว)</small></label>
+    <input id="user" required pattern="[A-Za-z0-9_.]{3,20}" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false">
+    <label for="p1">รหัสผ่าน <small>(อย่างน้อย 8 ตัว)</small></label>
+    <input id="p1" type="password" required minlength="8" autocomplete="new-password">
+    <label for="p2">รหัสผ่านอีกครั้ง</label>
+    <input id="p2" type="password" required minlength="8" autocomplete="new-password">
+    <div id="err" role="alert" hidden></div>
+    <button id="go">เริ่มใช้งาน</button>
+  </form>
+</main>
+<script>
+/* หน้าสร้างผู้ดูแลคนแรก — ตัวติดตั้งเปิดให้พร้อมกุญแจตั้งระบบใน # (ส่วนหลัง # ไม่ถูกส่งไปกับที่อยู่เว็บ) */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var m = /[#&]k=([A-Za-z0-9_-]{8,})/.exec(location.hash);
+  var key = m ? m[1] : '';
+  if (key) history.replaceState(null, '', location.pathname);   // ไม่ทิ้งกุญแจไว้ในประวัติเบราว์เซอร์
+
+  function api(fn, args, token) {
+    return fetch('/api', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ fn: fn, args: args || [], token: token || '' })
+    }).then(function (r) { return r.json(); }).then(function (r) {
+      if (!r.ok) throw new Error(r.error || 'เกิดข้อผิดพลาด');
+      return r.data;
+    });
+  }
+  function msg(h, p, link) {
+    $('f').hidden = true; $('msg').hidden = false;
+    $('msg-h').textContent = h; $('msg-p').textContent = p; $('msg-a').hidden = !link;
+  }
+  function fiscalYear() {
+    var d = new Date();
+    return String(d.getFullYear() + 543 + (d.getMonth() >= 9 ? 1 : 0));
+  }
+
+  api('isInstalled').then(function (done) {
+    if (done) return msg('ตั้งระบบเรียบร้อยแล้ว', 'เข้าสู่ระบบด้วยบัญชีที่มีอยู่ได้เลย', true);
+    if (!key) return msg('ต้องเปิดจากตัวติดตั้ง', 'เปิดไฟล์ "ติดตั้งระบบคลังยา" อีกครั้ง ระบบจะทำต่อจากเดิมและเปิดหน้านี้ให้เอง', false);
+    $('msg').hidden = true; $('f').hidden = false; $('org').focus();
+  }).catch(function () { msg('เชื่อมต่อระบบไม่ได้', 'ตรวจอินเทอร์เน็ตแล้วรีเฟรชหน้านี้ หรือเปิดตัวติดตั้งอีกครั้ง', false); });
+
+  $('f').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var fail = function (t) { $('err').textContent = t; $('err').hidden = false; $('go').disabled = false; $('go').textContent = 'เริ่มใช้งาน'; };
+    $('err').hidden = true;
+    if ($('p1').value !== $('p2').value) return fail('รหัสผ่านทั้งสองช่องไม่ตรงกัน');
+    $('go').disabled = true; $('go').textContent = 'กำลังตั้งระบบ';
+    api('setupFirstAdmin', [key, { username: $('user').value.trim(), password: $('p1').value, name: $('name').value.trim() }])
+      .then(function (u) {
+        return api('saveOnboardOrg', [{
+          orgName: $('org').value.trim(), orgShort: $('short').value.trim() || $('org').value.trim().replace('โรงพยาบาลส่งเสริมสุขภาพตำบล', 'รพ.สต.'), fiscalYear: fiscalYear(),
+          keeperPosition: 'เจ้าพนักงานเภสัชกรรม', directorPosition: 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล'
+        }], u.session).catch(function () { /* บัญชีสร้างแล้ว — กรอกชื่อหน่วยงานต่อในตัวช่วยตั้งระบบได้ */ }).then(function () {
+          try { localStorage.setItem('kakoa_session_v1', u.session); } catch (x) { /* ล็อกอินเองได้ */ }
+          location.replace('/');
+        });
+      }).catch(function (x) { fail(x.message); });
+  });
+})();
+</script>
+</body>
+</html>

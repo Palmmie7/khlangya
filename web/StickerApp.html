@@ -1,0 +1,1394 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>โปรแกรมพิมพ์สติกเกอร์ รพ.สต.</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style id="pageStyle"></style>
+<style>
+:root{
+  --pri:#0d7a5f; --pri-d:#08604a; --pri-l:#14a07f; --pri2:#e8f6f1; --pri3:#c6e8db;
+  --bg:#eef3f1; --card:#fff; --tx:#16302a; --mut:#61756f; --bd:#dde7e3; --red:#c0392b; --red2:#fdeeec;
+  --shadow:0 1px 2px rgba(16,40,34,.05),0 8px 24px -12px rgba(16,40,34,.18);
+  --lw:80mm; --lh:50mm; --fs:1; --fw:600; --fwb:800; --stroke:0.15px;
+}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;color:var(--tx);font-family:'Sarabun','Leelawadee UI','Tahoma',sans-serif;font-size:15px;
+  background:radial-gradient(900px 380px at 8% -120px,#cfeadf 0,transparent 70%),radial-gradient(700px 300px at 100% 0,#e3efe9 0,transparent 70%),var(--bg)}
+::selection{background:var(--pri3)}
+.recv{background:var(--pri2);border:1px solid var(--pri3);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.recv .bar{margin:8px 0 0}
+.recv-paste{margin:10px 0 4px;font-size:14px}.recv-paste>summary{cursor:pointer;font-weight:600;color:var(--pri-d)}
+/* ---------- แถบหัว ---------- */
+header{background:linear-gradient(120deg,#0a654f 0%,#0d7a5f 45%,#17a382 100%);color:#fff;padding:14px 22px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;box-shadow:0 6px 22px -10px #0a654f;position:relative;overflow:hidden}
+header::after{content:'';position:absolute;right:-60px;top:-80px;width:260px;height:260px;border-radius:50%;background:#ffffff12;pointer-events:none}
+.brand{display:flex;gap:12px;align-items:center}
+.logo{width:46px;height:46px;border-radius:14px;background:#ffffff26;display:grid;place-items:center;font-size:25px;box-shadow:inset 0 0 0 1px #ffffff45}
+header h1{font-size:20px;margin:0;letter-spacing:.2px;line-height:1.2}
+header .sub{font-size:12.5px;opacity:.85;margin-top:1px}
+header .sp{flex:1}
+.facbox{display:flex;gap:8px;flex-wrap:wrap;position:relative;z-index:1}
+.facbox label{display:flex;align-items:center;gap:6px;background:#ffffff1f;border:1px solid #ffffff3a;border-radius:12px;padding:4px 4px 4px 10px;font-size:13px;white-space:nowrap}
+.facbox input{border:0;border-radius:8px;padding:7px 10px;font:inherit;width:190px;background:#fff;color:var(--tx)}
+.facbox input:focus{outline:3px solid #ffffff70}
+#tel{width:135px}
+header button{background:#ffffff1f;color:#fff;border:1px solid #ffffff4a;border-radius:12px;position:relative;z-index:1}
+header button:hover{background:#ffffff33;box-shadow:none}
+/* ---------- โครงหน้า ---------- */
+.wrap{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:18px;padding:18px;max-width:1500px;margin:auto;align-items:start}
+.side{position:sticky;top:14px;max-height:calc(100vh - 28px);overflow:auto;padding:0 4px 4px 0;margin-right:-4px}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr);padding:12px;gap:12px}.side{position:static;max-height:none;overflow:visible}}
+@media(max-width:520px){.g{grid-template-columns:minmax(0,1fr)}.g .w2{grid-column:auto}header{padding:12px 14px}.facbox input{width:100%}}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:16px 18px;margin-bottom:16px;box-shadow:var(--shadow)}
+.card h3{margin:0 0 12px;font-size:16.5px;color:var(--tx);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* การตั้งค่ากระดาษแบบพับเก็บได้ */
+details.pcard>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:700;font-size:16.5px}
+details.pcard>summary::-webkit-details-marker{display:none}
+details.pcard>summary::after{content:'▾';margin-left:auto;color:var(--mut);transition:transform .2s}
+details.pcard:not([open])>summary::after{transform:rotate(-90deg)}
+details.pcard[open]>summary{margin-bottom:10px}
+.pill{display:inline-block;font-size:12.5px;font-weight:600;background:var(--pri2);color:var(--pri-d);border:1px solid var(--pri3);border-radius:999px;padding:2px 10px}
+/* ---------- แท็บ ---------- */
+.tabs{display:flex;gap:4px;padding:5px;margin-bottom:12px;flex-wrap:wrap;background:var(--card);border:1px solid var(--bd);border-radius:16px;box-shadow:var(--shadow)}
+.tab{flex:1 1 auto;text-align:center;padding:10px 14px;border-radius:12px;cursor:pointer;font-weight:700;color:var(--mut);white-space:nowrap;transition:background .15s,color .15s,box-shadow .15s;user-select:none}
+.tab:hover{background:var(--pri2);color:var(--pri-d)}
+.tab.on{background:linear-gradient(135deg,var(--pri),var(--pri-l));color:#fff;box-shadow:0 6px 14px -6px #0d7a5fb0}
+.pane{display:none}.pane.on{display:block;animation:fade .2s ease}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+/* ---------- ฟอร์ม ---------- */
+.g{display:grid;gap:10px 12px;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));margin-bottom:10px}
+.g .w2{grid-column:span 2}.g .full{grid-column:1/-1}
+.f label{display:block;font-size:12.5px;font-weight:600;color:var(--mut);margin-bottom:3px}
+input,select,textarea{font:inherit;padding:8px 10px;border:1px solid var(--bd);border-radius:10px;width:100%;background:#fbfdfc;color:var(--tx);transition:border-color .15s,box-shadow .15s,background .15s}
+input:hover,select:hover,textarea:hover{border-color:#c3d6cf}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--pri);background:#fff;box-shadow:0 0 0 3px #0d7a5f22}
+input[readonly]{color:var(--mut)}
+input[type=checkbox]{width:17px;height:17px;accent-color:var(--pri);cursor:pointer;margin:0}
+textarea{resize:vertical}
+.chk{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px}
+.chk label{display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--tx)}
+.chk input{width:17px}
+/* ---------- ปุ่ม ---------- */
+button{font:inherit;font-weight:600;padding:8px 15px;border-radius:10px;border:1px solid var(--bd);background:#fff;cursor:pointer;color:var(--tx);transition:transform .1s,box-shadow .15s,background .15s,border-color .15s}
+button:hover{border-color:#c3d6cf;box-shadow:0 4px 12px -6px #10282240;transform:translateY(-1px)}
+button:active{transform:translateY(0);box-shadow:none}
+.btn-p{background:linear-gradient(135deg,var(--pri),var(--pri-l));color:#fff;border-color:transparent;box-shadow:0 6px 14px -7px #0d7a5fc0}
+.btn-p:hover{border-color:transparent;box-shadow:0 8px 18px -7px #0d7a5fd0}
+.btn-o{background:var(--pri2);color:var(--pri-d);border-color:var(--pri3)}
+.btn-o:hover{background:#dcf1e9;border-color:#a9dcc9}
+.btn-d{color:var(--red);border-color:#f2cdc8;background:#fff}
+.btn-d:hover{background:var(--red2);border-color:#eab4ad}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.sec{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;color:var(--pri-d);margin:16px 0 8px}
+.sec:first-child{margin-top:2px}
+.sec::before{content:'';width:4px;height:16px;border-radius:3px;background:linear-gradient(var(--pri-l),var(--pri))}
+.sec::after{content:'';flex:1;height:1px;background:var(--bd)}
+.hint{font-size:12.5px;color:var(--mut);line-height:1.5}
+/* ---------- ตัวอย่าง / คิว ---------- */
+#preview{display:flex;justify-content:center;align-items:center;padding:22px 16px;min-height:180px;overflow:auto;border-radius:12px;border:1px dashed var(--pri3);background:radial-gradient(#cfe0d9 1px,transparent 1.2px) 0 0/14px 14px,#f5faf8}
+#preview .label{box-shadow:0 14px 28px -14px #0006,0 2px 6px #00000014;border:0;border-radius:3px}
+/* ตัวอย่างแบบทั้งแผ่น */
+#preview.pv-sheet{display:block;max-height:68vh}
+.pv-sum{text-align:center;font-size:13px;font-weight:700;color:var(--pri-d);margin-bottom:10px}
+.sheet-wrap{display:flex;flex-direction:column;align-items:center;gap:4px;margin-bottom:14px}
+.sheet-cap{font-size:12.5px;font-weight:600;color:var(--mut)}
+.sheet-wrap .roll-page,.sheet-wrap .a4-page{background:#e9eeeb;overflow:hidden;box-shadow:0 10px 22px -12px #0006,0 1px 4px #0000001f;flex:none}
+.sheet-wrap .a4-page{width:210mm;height:296.5mm;position:relative}
+.sheet-wrap .a4-grid{position:absolute;display:grid}
+#preview .sheet-wrap .label{box-shadow:none;border-radius:0}
+.sheet-wrap .slot{background:#fff;opacity:.55}
+#queue{max-height:320px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.qi{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--bd);border-radius:12px;background:#fbfdfc;font-size:14px;transition:border-color .15s,background .15s}
+.qi:hover{border-color:var(--pri3);background:#fff}
+.qi .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qi .tag{font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--pri2);color:var(--pri-d);white-space:nowrap}
+.qi .tag.warn,.nomatch{background:var(--red2);color:var(--red)}
+.ok43{color:var(--pri)}.nomatch{padding:0 4px;border-radius:4px}
+.qi input{width:58px;padding:4px 6px;border-radius:8px}
+.qi button{padding:4px 9px;border-radius:8px}
+.empty{color:var(--mut);text-align:center;padding:22px 16px;font-size:14px;border:1px dashed var(--bd);border-radius:12px;background:#fbfdfc}
+.qcount{font-size:12.5px;font-weight:600;color:var(--mut)}
+/* ---------- กล่องช่วยคำนวณ / ยาน้ำ ---------- */
+.ped{border:1px solid var(--pri3);background:linear-gradient(180deg,#f1faf6,var(--pri2));border-radius:12px;padding:12px 14px;margin:6px 0 12px}
+.ped-h{font-weight:700;color:var(--pri-d)}
+.ped-res{font-size:15px;margin:6px 0}
+.ped-res b{color:var(--pri)}
+.ped-warn{color:var(--red);font-size:13.5px;margin-top:4px}
+.ped .bar{margin-top:8px}
+.seg{display:inline-flex;border:1px solid var(--pri3);border-radius:10px;overflow:hidden;background:#fff}
+.seg button{border:0;border-radius:0;padding:5px 14px;background:#fff;color:var(--mut);box-shadow:none;transform:none}
+.seg button.on{background:var(--pri);color:#fff}
+#liqBtns button{min-width:68px;padding:6px 10px;line-height:1.2}
+#liqBtns button.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+#liqBtns small{display:block;font-size:11px;font-weight:500;opacity:.8}
+/* ---------- หน้าต่างย่อย ---------- */
+.modal{position:fixed;inset:0;background:#0b1f1a80;backdrop-filter:blur(3px);display:none;align-items:flex-start;justify-content:center;z-index:50;overflow:auto;padding:36px 12px}
+.modal.on{display:flex;animation:fade .2s ease}
+.modal .box{background:#fff;border-radius:18px;padding:20px 22px;max-width:860px;width:100%;box-shadow:0 30px 60px -20px #0006}
+.modal h3{font-size:18px}
+.modal table{width:100%;border-collapse:collapse;font-size:14px}
+.modal td,.modal th{border-bottom:1px solid #eef3f1;padding:7px 6px;text-align:left}
+.modal th{background:var(--pri2);color:var(--pri-d);position:sticky;top:0}
+.modal tr:hover td{background:#fafdfc}
+.tblwrap{max-height:55vh;overflow:auto;margin:10px 0;border:1px solid var(--bd);border-radius:12px}
+.toast{position:fixed;bottom:24px;left:50%;transform:translate(-50%,10px);background:#16302a;color:#fff;padding:10px 20px;border-radius:12px;box-shadow:0 12px 28px -10px #0008;opacity:0;transition:.25s;pointer-events:none;z-index:99}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+footer{text-align:center;color:var(--mut);font-size:12.5px;padding:4px 16px 22px}
+/* แถบเลื่อนบาง */
+*{scrollbar-width:thin;scrollbar-color:#c3d6cf transparent}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#c3d6cf;border-radius:8px}
+
+/* ================= LABEL ================= */
+.label{width:var(--lw);height:var(--lh);padding:1.6mm 2.2mm;overflow:hidden;background:#fff;color:#000;
+  font-family:'Sarabun','Leelawadee UI','Tahoma',sans-serif;font-size:calc(var(--lh) * 0.072 * var(--fs));line-height:1.22;
+  display:flex;flex-direction:column;position:relative}
+.label.bordered{border:0.25mm dashed #888!important}
+.label{font-weight:var(--fw);-webkit-text-stroke:var(--stroke) currentColor}
+.label b,.label .nm,.label .tt,.tm .t.on,.tm .ml,.label .alg{font-weight:var(--fwb)}
+.label svg.ic{-webkit-text-stroke:0}
+.label .hd{display:flex;justify-content:space-between;gap:2mm;font-size:.82em;border-bottom:0.3mm solid #000;padding-bottom:.4mm;margin-bottom:.6mm}
+.label .hd b{font-size:1.05em}
+.label .row{display:flex;justify-content:space-between;gap:2mm;flex-wrap:wrap}
+.ld .dn{display:flex;justify-content:space-between;align-items:baseline;gap:2mm;font-size:1.12em;margin-top:.3mm}
+.ld .dn b{font-size:1.08em}
+.ld .ind{font-size:.92em}
+.ld .dir{font-size:1.12em;margin-top:.4mm}
+.ld .tm{display:flex;flex-wrap:wrap;gap:.8mm 1.2mm;align-items:center;margin-top:.5mm}
+.tm .t,.tm .ml{display:inline-flex;align-items:center;gap:.4mm;padding:.15mm .9mm;border:0.25mm solid #000;border-radius:1mm;font-size:.86em;line-height:1.15;white-space:nowrap}
+.tm .t.on,.tm .ml{background:#000;color:#fff;font-weight:700}
+.tm .t:not(.on){border-style:dashed;color:#555}
+.label .ic{width:1.25em;height:1.25em;flex:none}
+.ld .wn{font-size:.85em;border-top:0.2mm solid #000;padding-top:.3mm}
+.label>.blk[data-k="wn"]{margin-top:auto}
+.label.custom{display:block}
+.label.custom>.blk{position:absolute}
+.ld .nt{font-size:.92em}
+.lp{justify-content:space-between}
+.lp .sm{font-size:.78em;display:flex;justify-content:space-between}
+.lp .nm{font-size:1.4em;font-weight:700;line-height:1.15}
+.label .alg{background:#000;color:#fff;font-weight:700;padding:0 1.2mm;border-radius:.6mm;font-size:.95em}
+.label>.blk[data-k="bc"]{flex:1 1 auto;min-height:3.5mm;max-height:40%;display:flex;margin-top:.5mm}
+.bc{width:100%;height:100%;display:flex;justify-content:center}
+/* หน้าจัดตำแหน่งข้อความ */
+.lywrap{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:14px;align-items:start}
+@media(max-width:800px){.lywrap{grid-template-columns:minmax(0,1fr)}}
+#lyStage{position:relative;padding:10px;background:repeating-conic-gradient(#eef2f1 0 25%,#f8faf9 0 50%) 0 0/16px 16px;border-radius:8px;overflow:hidden;user-select:none}
+#lyStage .label{box-shadow:0 2px 10px #0003}
+.blk.ed{outline:1px dashed #0f7b5f99;cursor:move;touch-action:none}
+.blk.ed:hover{background:#0f7b5f0d}
+.blk.sel{outline:2px solid #0f7b5f;background:#0f7b5f14}
+.blk.hid{opacity:.25}
+.rh{position:absolute;right:-1.3mm;bottom:-1.3mm;width:2.6mm;height:2.6mm;background:#0f7b5f;border:0.3mm solid #fff;border-radius:50%;cursor:nwse-resize;display:none}
+.blk.sel .rh{display:block}
+.lyrow{display:flex;gap:6px;align-items:center;padding:5px 6px;border-radius:6px;cursor:pointer;font-size:14px}
+.lyrow:hover{background:#f3f6f5}.lyrow.sel{background:var(--pri2)}
+.lyrow span{flex:1}.lyrow input{width:auto}.lyrow select{width:auto;padding:2px 4px}
+.wsug{background:var(--pri2);border:1px solid #b8ddd0;border-radius:8px;padding:8px 10px;margin-bottom:6px}
+#d_warn details{margin-top:4px}#d_warn summary{cursor:pointer;color:var(--pri);font-size:14px;margin-bottom:4px}
+.bc svg{width:92%;height:100%}
+.lg{justify-content:center;gap:.4mm}
+.lg .tt{font-weight:700;line-height:1.15}
+.lg .sm{font-size:.78em;display:flex;justify-content:space-between}
+/* Lot/Exp ดวงเล็ก: เริ่มตัวใหญ่แล้วย่ออัตโนมัติให้พอดี */
+/* เว้นขอบด้านใน 2.4 มม. ให้ข้อความอยู่ภายในกรอบสีฟ้าที่พิมพ์มากับม้วน (กรอบร่นจากขอบดวงประมาณ 1.5 มม.) */
+.label.ll{justify-content:center;text-align:center;line-height:1.1;padding:2.4mm 2.6mm;font-size:calc(var(--lh) * 0.25 * var(--fs))}
+.ll .lnm{font-size:.78em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+#printArea{display:none}
+@media print{
+  body{background:#fff;margin:0}
+  body>*:not(#printArea){display:none!important}
+  #printArea{display:block}
+  .roll-page{width:var(--lw);height:var(--lh);overflow:hidden;break-after:page}
+  .a4-page{width:210mm;height:296.5mm;position:relative;overflow:hidden;break-after:page}
+  .roll-page:last-child,.a4-page:last-child{break-after:auto}
+  .a4-grid{position:absolute;display:grid}
+  .label{box-shadow:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="logo">🏷️</div>
+    <div><h1>โปรแกรมพิมพ์สติกเกอร์</h1><div class="sub">ฉลากยา • ชื่อผู้ป่วย • Lot/Exp — ทำงานในเครื่อง ใช้ได้แม้ไม่มีอินเทอร์เน็ต</div></div>
+  </div>
+  <div class="sp"></div>
+  <div class="facbox">
+    <label title="ชื่อหน่วยบริการ">🏥<input id="fac" placeholder="ชื่อหน่วยบริการ"></label>
+    <label title="เบอร์โทร">📞<input id="tel" placeholder="เบอร์โทร"></label>
+  </div>
+  <button onclick="openModal('help')">❓ วิธีใช้</button>
+</header>
+
+<div class="wrap">
+<!-- ============ LEFT: FORMS ============ -->
+<div>
+  <div class="tabs">
+    <div class="tab on" data-t="drug">💊 ฉลากยา</div>
+    <div class="tab" data-t="pt">🧑 สติกเกอร์ชื่อผู้ป่วย</div>
+    <div class="tab" data-t="gen">📝 สติกเกอร์ทั่วไป</div>
+    <div class="tab" data-t="lot">🏷️ Lot / Exp</div>
+  </div>
+  <div class="card tabcard">
+
+  <!-- ---------- DRUG ---------- -->
+  <div class="pane on" id="p-drug">
+    <div class="sec">ผู้ป่วย</div>
+    <div class="g">
+      <div class="f w2"><label>ชื่อ-สกุล</label><input id="d_name" placeholder="นาย/นาง/ด.ช. ..."></div>
+      <div class="f"><label>HN</label><input id="d_hn"></div>
+      <div class="f"><label>วันที่จ่ายยา</label><input id="d_date" type="date"></div>
+      <div class="f w2"><label>⚠ แพ้ยา (แสดงบนฉลาก)</label><input id="d_alg" placeholder="เว้นว่างถ้าไม่แพ้"></div>
+    </div>
+    <div class="sec">ยา</div>
+    <div class="g">
+      <div class="f full"><label>🔍 ค้นหายาจากรายการ (พิมพ์ชื่อแล้วเลือก)</label><input id="d_search" list="drugList" placeholder="เช่น para, amox, metformin, ฟ้าทะลายโจร..."></div>
+      <div class="f w2"><label>ชื่อยา</label><input id="d_drug"></div>
+      <div class="f"><label>ความแรง</label><input id="d_str"></div>
+      <div class="f"><label>จำนวนที่จ่าย</label><input id="d_qty" placeholder="เช่น 20 เม็ด"></div>
+      <div class="f w2"><label>ข้อบ่งใช้ / สรรพคุณ</label><input id="d_ind"></div>
+      <div class="f"><label>วิธีใช้</label><input id="d_method" list="methodList"></div>
+      <div class="f"><label>ครั้งละ</label><input id="d_dose" placeholder="1"></div>
+      <div class="f"><label>หน่วย</label><input id="d_unit" list="unitList"></div>
+      <div class="f"><label>ความถี่</label>
+        <select id="d_ftype">
+          <option value="day">วันละ ... ครั้ง</option>
+          <option value="hour">ทุก ... ชั่วโมง</option>
+          <option value="hourprn">ทุก ... ชม. เมื่อมีอาการ</option>
+          <option value="dayprn">วันละ ... ครั้ง เมื่อมีอาการ</option>
+          <option value="prn">เมื่อมีอาการ</option>
+          <option value="once">ครั้งเดียว</option>
+          <option value="none">(ไม่ระบุ)</option>
+        </select></div>
+      <div class="f"><label>จำนวน (ครั้ง/ชม.)</label><input id="d_freq"></div>
+      <div class="f"><label>เวลาอาหาร</label>
+        <select id="d_meal">
+          <option value="">(ไม่ระบุ)</option><option>ก่อนอาหาร</option><option>ก่อนอาหาร 30 นาที</option>
+          <option>หลังอาหาร</option><option>หลังอาหารทันที</option><option>พร้อมอาหาร</option>
+        </select></div>
+    </div>
+    <div id="liqBox" class="ped" style="display:none">
+      <div class="ped-h" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">🥄 ปริมาณยาน้ำต่อครั้ง <span class="hint">(1 ช้อนชา = 5 ซีซี)</span><span style="flex:1"></span>
+        <span class="seg"><button type="button" data-m="tsp" onclick="liqMode('tsp')">ช้อนชา</button><button type="button" data-m="cc" onclick="liqMode('cc')">ซีซี</button></span></div>
+      <div class="bar" id="liqBtns"></div>
+    </div>
+    <div id="pedBox" class="ped" style="display:none">
+      <div class="ped-h">🧮 คำนวณขนาดยาเด็ก <span class="hint">อ้างอิง: ขนาดยาที่ใช้ในเด็ก กลุ่มงานเภสัชกรรม รพ.อ่างทอง</span></div>
+      <div class="g" style="margin:6px 0">
+        <div class="f"><label>น้ำหนัก (กก.)</label><input id="ped_w" type="number" step="0.1" min="0" placeholder="เช่น 12"></div>
+        <div class="f"><label>อายุ (ปี)</label><input id="ped_age" type="number" step="0.5" min="0" placeholder="เช่น 3"></div>
+      </div>
+      <div id="pedRule" class="hint"></div>
+      <div id="pedOut"></div>
+    </div>
+    <div class="f"><label>ช่วงเวลา</label>
+      <div class="chk" id="d_times">
+        <label><input type="checkbox" value="เช้า">เช้า</label>
+        <label><input type="checkbox" value="กลางวัน">กลางวัน</label>
+        <label><input type="checkbox" value="เย็น">เย็น</label>
+        <label><input type="checkbox" value="ก่อนนอน">ก่อนนอน</label>
+      </div></div>
+    <div class="f" style="margin-top:8px"><label>คำเตือน (เลือกได้หลายข้อ)</label><div class="chk" id="d_warn"></div></div>
+    <div class="g" style="margin-top:8px">
+      <div class="f full"><label>หมายเหตุ / คำแนะนำเพิ่มเติม</label><input id="d_note" placeholder="เช่น Exp. 10/70, ยาเดิมต่อเนื่อง"></div>
+      <div class="f"><label>จำนวนดวง</label><input id="d_copies" type="number" min="1" value="1"></div>
+    </div>
+    <div class="bar">
+      <button class="btn-p" onclick="addQueue('drug')">➕ เพิ่มลงคิวพิมพ์</button>
+      <button class="btn-o" onclick="printNow('drug')">🖨️ พิมพ์ดวงนี้ทันที</button>
+      <button onclick="saveDrugDefault()">💾 บันทึกเป็นค่าเริ่มต้นของยานี้</button>
+      <button onclick="openDrugMgr()">📋 จัดการรายการยา</button>
+      <button onclick="clearDrug()">ล้างช่องยา</button>
+    </div>
+    <p class="hint">เคล็ดลับ: กรอกชื่อผู้ป่วยครั้งเดียว แล้วค้นหายา → เพิ่มลงคิว ทีละรายการ ชื่อผู้ป่วยจะคงไว้ให้ แล้วกด "พิมพ์คิวทั้งหมด"</p>
+  </div>
+
+  <!-- ---------- PATIENT ---------- -->
+  <div class="pane" id="p-pt">
+    <div class="g">
+      <div class="f w2"><label>ชื่อ-สกุล</label><input id="p_name"></div>
+      <div class="f"><label>HN</label><input id="p_hn"></div>
+      <div class="f"><label>เลขบัตรประชาชน</label><input id="p_cid" maxlength="17"></div>
+      <div class="f"><label>วันเกิด (คำนวณอายุอัตโนมัติ)</label><input id="p_dob" type="date"></div>
+      <div class="f"><label>อายุ</label><input id="p_age" placeholder="เช่น 45 ปี"></div>
+      <div class="f"><label>เพศ</label><select id="p_sex"><option value="">-</option><option>ชาย</option><option>หญิง</option></select></div>
+      <div class="f"><label>สิทธิการรักษา</label><input id="p_right" list="rightList"></div>
+      <div class="f w2"><label>⚠ แพ้ยา (แสดงแถบดำเด่น)</label><input id="p_alg" placeholder="เว้นว่างถ้าไม่แพ้"></div>
+      <div class="f w2"><label>ข้อความเพิ่ม (เช่น ที่อยู่, คลินิก)</label><input id="p_extra"></div>
+      <div class="f"><label>บาร์โค้ด</label><select id="p_bc"><option value="hn">HN</option><option value="cid">เลขบัตรประชาชน</option><option value="">ไม่แสดง</option></select></div>
+      <div class="f"><label>จำนวนดวง</label><input id="p_copies" type="number" min="1" value="1"></div>
+    </div>
+    <div class="chk"><label><input type="checkbox" id="p_showfac" checked>แสดงชื่อหน่วยบริการ</label><label><input type="checkbox" id="p_showdate" checked>แสดงวันที่</label></div>
+    <div class="bar">
+      <button class="btn-p" onclick="addQueue('pt')">➕ เพิ่มลงคิวพิมพ์</button>
+      <button class="btn-o" onclick="printNow('pt')">🖨️ พิมพ์ทันที</button>
+      <button onclick="clearForm('p_')">ล้างฟอร์ม</button>
+    </div>
+    <div class="sec">พิมพ์หลายคนพร้อมกัน (วางรายชื่อ)</div>
+    <p class="hint" style="margin-top:0">วางจาก Excel / HOSxP ได้เลย 1 บรรทัด = 1 คน เรียงคอลัมน์: <b>ชื่อ-สกุล, HN, เลขบัตร, อายุ, สิทธิ</b> (คั่นด้วย Tab หรือจุลภาค ไม่ต้องครบทุกช่อง) ใช้การตั้งค่าบาร์โค้ด/จำนวนดวงจากด้านบน</p>
+    <textarea id="p_batch" rows="4" placeholder="นายสมชาย ใจดี	000123	1234567890123	45 ปี	UC&#10;นางสมศรี มีสุข	000456"></textarea>
+    <div class="bar"><button class="btn-o" onclick="addBatch()">➕ เพิ่มทั้งหมดลงคิว</button></div>
+  </div>
+
+  <!-- ---------- GENERAL ---------- -->
+  <div class="pane" id="p-gen">
+    <div class="g">
+      <div class="f w2"><label>แบบสำเร็จรูป</label>
+        <select id="g_preset"></select></div>
+      <div class="f"><label>จัดข้อความ</label><select id="g_align"><option value="center">กึ่งกลาง</option><option value="left">ชิดซ้าย</option></select></div>
+      <div class="f"><label>ขนาดหัวเรื่อง</label><select id="g_tsize"><option value="1.2">ปกติ</option><option value="1.6" selected>ใหญ่</option><option value="2.2">ใหญ่มาก</option><option value="3">ใหญ่พิเศษ</option></select></div>
+      <div class="f full"><label>หัวเรื่อง (ตัวใหญ่)</label><input id="g_title"></div>
+      <div class="f full"><label>บรรทัดที่ 1</label><input id="g_l1"></div>
+      <div class="f full"><label>บรรทัดที่ 2</label><input id="g_l2"></div>
+      <div class="f full"><label>บรรทัดที่ 3</label><input id="g_l3"></div>
+      <div class="f full"><label>บรรทัดที่ 4</label><input id="g_l4"></div>
+      <div class="f w2"><label>ข้อความบาร์โค้ด (ไม่บังคับ, ภาษาอังกฤษ/ตัวเลข)</label><input id="g_bc"></div>
+      <div class="f"><label>จำนวนดวง</label><input id="g_copies" type="number" min="1" value="1"></div>
+    </div>
+    <div class="chk"><label><input type="checkbox" id="g_showfac">แสดงชื่อหน่วยบริการ</label><label><input type="checkbox" id="g_showdate">แสดงวันที่</label></div>
+    <div class="bar">
+      <button class="btn-p" onclick="addQueue('gen')">➕ เพิ่มลงคิวพิมพ์</button>
+      <button class="btn-o" onclick="printNow('gen')">🖨️ พิมพ์ทันที</button>
+    </div>
+    <p class="hint">ทุกช่องแก้ไขได้อิสระ บรรทัดที่เว้นว่างจะไม่ถูกพิมพ์ ใช้ <b>**ข้อความ**</b> เพื่อทำตัวหนา</p>
+  </div>
+
+  <!-- ---------- LOT / EXP ---------- -->
+  <div class="pane" id="p-lot">
+    <div id="l_recv" class="recv" style="display:none"></div>
+    <div class="g">
+      <div class="f full"><label>ชื่อยา (ไม่บังคับ — ค้นจากรายการยาได้)</label><input id="l_name" list="drugList" placeholder="เว้นว่างได้ ถ้าต้องการให้ Lot/Exp ตัวใหญ่"></div>
+      <div class="f"><label>Lot No.</label><input id="l_lot" placeholder="เช่น A12345"></div>
+      <div class="f"><label>Exp. (วันหมดอายุ)</label><input id="l_exp" placeholder="เช่น 12/2027"></div>
+      <div class="f"><label>หรือเลือกจากปฏิทิน</label><input id="l_expd" type="month"></div>
+      <div class="f"><label>จำนวนดวง</label><input id="l_copies" type="number" min="1" value="6"></div>
+    </div>
+    <div class="chk"><label><input type="checkbox" id="l_mfgshow">แสดงวันผลิต (Mfg.)</label><label><input type="checkbox" id="l_packshow">แสดงวันที่บรรจุ</label></div>
+    <div class="g" id="l_mfgbox" style="display:none;margin-top:6px"><div class="f"><label>Mfg. (วันผลิต)</label><input id="l_mfg" placeholder="เช่น 01/2025"></div></div>
+    <div class="g" id="l_packbox" style="display:none;margin-top:6px"><div class="f"><label>วันที่บรรจุ</label><input id="l_pack" placeholder="เช่น 04/11/2026"></div><div class="f"><label>หรือเลือกจากปฏิทิน</label><input id="l_packd" type="date"></div></div>
+    <div class="bar">
+      <button class="btn-p" onclick="addQueue('lot')">➕ เพิ่มลงคิวพิมพ์</button>
+      <button class="btn-o" onclick="printNow('lot')">🖨️ พิมพ์ทันที</button>
+    </div>
+    <details class="recv-paste"><summary>รับรายการจากระบบคลังยาแบบวางข้อความ</summary>
+      <p class="hint" style="margin-top:6px">ใช้เมื่อเปิดโปรแกรมนี้จากไฟล์ในเครื่อง: ในระบบกด <b>คัดลอกไปโปรแกรมในเครื่อง</b> แล้วกด <b>Ctrl+V</b> ในช่องนี้ หรือเลือกไฟล์ CSV ที่ส่งออกจากระบบ · วางจาก Excel ก็ได้ เรียงคอลัมน์: <b>ชื่อ, Lot, Exp, จำนวนดวง</b></p>
+      <textarea id="l_batch" rows="4" style="width:100%" placeholder="ชื่อรายการ&#9;Lot&#9;EXP&#9;จำนวนดวง&#10;Amoxicillin 250 mg/5 ml&#9;B2455&#9;28/02/2571&#9;6"></textarea>
+      <div class="bar">
+        <button class="btn-p" onclick="addLotBatch()">➕ เพิ่มทั้งหมดลงคิว</button>
+        <button class="btn-o" onclick="$('#l_file').click()">📂 เลือกไฟล์ CSV</button>
+        <input type="file" id="l_file" accept=".csv,.tsv,.txt" style="display:none" onchange="readLotFile(this)">
+      </div>
+    </details>
+    <p class="hint">สำหรับติดกล่องยา/ขวดยาแบ่งบรรจุ ใช้กระดาษม้วน <b>Lot/Exp 2×3 ดวง (แผ่น 89×52 มม.)</b> — ใส่จำนวนดวงเป็น 6, 12, 18 … จะใช้กระดาษเต็มแผ่นพอดี</p>
+  </div>
+  </div>
+</div>
+
+<!-- ============ RIGHT: PREVIEW / QUEUE / PAPER ============ -->
+<div class="side">
+  <div class="card">
+    <h3 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">👁️ ตัวอย่าง <span id="lyTag" class="hint" style="font-weight:400"></span><span style="flex:1"></span><span class="seg" id="pvSeg" style="display:none"><button type="button" data-m="one" onclick="setPv('one')">ดวงเดียว</button><button type="button" data-m="sheet" onclick="setPv('sheet')">ทั้งแผ่น</button></span><button onclick="openLayout()">✏️ จัดตำแหน่งข้อความ</button></h3>
+    <div id="preview"></div>
+  </div>
+
+  <div class="card">
+    <h3>🗂️ คิวพิมพ์ <span id="qcount" class="qcount"></span></h3>
+    <div id="queue"></div>
+    <div class="bar">
+      <button class="btn-p" onclick="printQueue()">🖨️ พิมพ์คิว (เฉพาะแท็บนี้)</button>
+      <button onclick="previewQueueSheets()">👁️ ดูคิวเป็นแผ่น</button>
+      <button class="btn-d" onclick="clearQueue()">🗑️ ล้างคิว</button>
+    </div>
+  </div>
+
+  <details class="card pcard" id="pcard">
+    <summary>📐 ขนาดกระดาษ: <span id="ptype"></span> <span id="psum" class="pill"></span></summary>
+    <p class="hint" style="margin-top:-4px">แต่ละแท็บจำขนาดของตัวเอง เปลี่ยนแท็บแล้วขนาดจะเปลี่ยนตามอัตโนมัติ</p>
+    <div class="g">
+      <div class="f"><label>ชนิด</label><select id="s_mode"><option value="roll">ม้วน / เครื่องพิมพ์สติกเกอร์</option><option value="a4">แผ่น A4 (หลายดวง)</option></select></div>
+      <div class="f w2"><label>ขนาดสำเร็จรูป</label><select id="s_preset"></select></div>
+      <div class="f"><label>กว้าง (มม.)</label><input id="s_w" type="number" step="0.1"></div>
+      <div class="f"><label>สูง (มม.)</label><input id="s_h" type="number" step="0.1"></div>
+      <div class="f"><label>ความเข้มตัวอักษร</label><select id="s_ink"><option value="normal">ปกติ (บาง)</option><option value="bold">หนา</option><option value="heavy">หนามาก (เครื่องพิมพ์ความร้อน)</option></select></div>
+      <div class="f"><label>ขนาดตัวอักษร</label><select id="s_fs"><option value="0.8">เล็ก 80%</option><option value="0.9">90%</option><option value="1" selected>ปกติ</option><option value="1.1">110%</option><option value="1.2">120%</option><option value="1.35">ใหญ่ 135%</option></select></div>
+    </div>
+    <div class="g rollonly">
+      <div class="f"><label>ดวงต่อแถว (คอลัมน์)</label><input id="s_rcols" type="number" min="1" max="4"></div>
+      <div class="f"><label>แถวต่อแผ่น</label><input id="s_rrows" type="number" min="1" max="10"></div>
+      <div class="f rmulti"><label>ช่องว่างระหว่างคอลัมน์ (มม.)</label><input id="s_rgx" type="number" step="0.5"></div>
+      <div class="f rmulti"><label>ช่องว่างระหว่างแถว (มม.)</label><input id="s_rgy" type="number" step="0.5"></div>
+      <div class="f rmulti"><label>ขอบแผ่นซ้าย-ขวา (มม.)</label><input id="s_rmx" type="number" step="0.5"></div>
+      <div class="f rmulti"><label>ขอบแผ่นบน-ล่าง (มม.)</label><input id="s_rmy" type="number" step="0.5"></div>
+      <div class="f rmulti"><label>ขนาดแผ่น (ตั้งในไดรเวอร์)</label><input id="s_rpage" readonly style="background:#f3f6f5"></div>
+      <div class="f"><label>ลดความยาวหน้า กันแผ่นว่าง (มม.)</label><input id="s_rtrim" type="number" step="0.5" min="0" max="5"></div>
+    </div>
+    <div class="g a4only">
+      <div class="f"><label>คอลัมน์</label><input id="s_cols" type="number" min="1"></div>
+      <div class="f"><label>แถว</label><input id="s_rows" type="number" min="1"></div>
+      <div class="f"><label>ระยะห่างแนวนอน (มม.)</label><input id="s_gx" type="number" step="0.1"></div>
+      <div class="f"><label>ระยะห่างแนวตั้ง (มม.)</label><input id="s_gy" type="number" step="0.1"></div>
+      <div class="f"><label>เริ่มพิมพ์ที่ดวงที่</label><input id="s_start" type="number" min="1" value="1"></div>
+    </div>
+    <div class="g">
+      <div class="f"><label>เลื่อนภาพ ซ้าย(−) / ขวา(+) มม.</label><input id="s_ox" type="number" step="0.5" value="0"></div>
+      <div class="f"><label>เลื่อนภาพ ขึ้น(−) / ลง(+) มม.</label><input id="s_oy" type="number" step="0.5" value="0"></div>
+    </div>
+    <div class="chk"><label><input type="checkbox" id="s_border">พิมพ์เส้นขอบ (ใช้ทดสอบตำแหน่ง)</label></div>
+    <div class="bar rollonly" style="align-items:center"><button onclick="printTestPage()">🧪 พิมพ์หน้าทดสอบตำแหน่ง</button><label class="hint" style="display:flex;align-items:center;gap:6px">จำนวน <input id="s_tpn" type="number" min="1" max="5" value="3" style="width:64px"> แผ่นต่อเนื่อง</label>
+      <span class="hint">ไม้บรรทัด (มม.) + ขอบหน้า + ช่องดวง ใช้ดูว่าเครื่องวางภาพคลาดไปเท่าไหร่ และคลาดสะสมทีละแผ่นหรือไม่</span></div>
+  </details>
+</div>
+</div>
+
+<footer>โปรแกรมพิมพ์สติกเกอร์ สำหรับ รพ.สต. • ข้อมูลทั้งหมดเก็บในเครื่องนี้เท่านั้น</footer>
+
+<!-- ============ MODALS ============ -->
+<div class="modal" id="m-drugs"><div class="box">
+  <h3 style="margin-top:0">📋 รายการยา (<span id="dcount"></span> รายการ)</h3>
+  <input id="dfilter" placeholder="ค้นหา...">
+  <div class="tblwrap"><table><thead><tr><th>ชื่อยา</th><th>ความแรง</th><th>วิธีใช้</th><th></th></tr></thead><tbody id="dtbody"></tbody></table></div>
+  <div class="bar">
+    <button onclick="exportDrugs()">⬇️ ส่งออกไฟล์ (สำรอง/ย้ายเครื่อง)</button>
+    <button onclick="$('#dimport').click()">⬆️ นำเข้าไฟล์</button>
+    <input type="file" id="dimport" accept=".json" style="display:none">
+    <button class="btn-d" onclick="resetDrugs()">คืนค่ารายการเริ่มต้น</button>
+    <span style="flex:1"></span><button class="btn-p" onclick="closeModal()">ปิด</button>
+  </div>
+  <p class="hint">เพิ่มยาใหม่: กรอกข้อมูลในแท็บ "ฉลากยา" แล้วกด "💾 บันทึกเป็นค่าเริ่มต้นของยานี้" — ข้อมูลเก็บไว้ในเบราว์เซอร์เครื่องนี้ ควรกดส่งออกไฟล์สำรองไว้เป็นระยะ</p>
+</div></div>
+
+<div class="modal" id="m-layout"><div class="box" style="max-width:1150px">
+  <h3 style="margin-top:0">✏️ จัดตำแหน่งข้อความ — <span id="lyType"></span></h3>
+  <p class="hint" style="margin-top:0">ลากกล่องข้อความเพื่อย้าย • ลากจุดกลมมุมขวาล่างเพื่อปรับความกว้าง • คลิกเลือกแล้วกดลูกศรบนคีย์บอร์ดเพื่อขยับทีละนิด (กด Shift ค้างเพื่อขยับมากขึ้น) • ติ๊กออกเพื่อซ่อน • แสดงข้อมูลตัวอย่างในช่องที่ยังว่าง เพื่อให้เห็นครบทุกส่วน</p>
+  <div class="lywrap"><div id="lyStage"></div><div><div class="hint" style="margin-bottom:4px">แสดง / ชื่อส่วน / ขนาดตัวอักษร</div><div id="lyList"></div></div></div>
+  <div class="bar"><button class="btn-d" onclick="edReset()">↺ กลับเป็นการจัดวางอัตโนมัติ</button><span style="flex:1"></span><button onclick="closeModal()">ยกเลิก</button><button class="btn-p" onclick="edSave()">💾 บันทึกตำแหน่ง</button></div>
+</div></div>
+
+<div class="modal" id="m-help"><div class="box">
+  <h3 style="margin-top:0">❓ วิธีใช้งาน</h3>
+  <ol style="line-height:1.7">
+    <li><b>ตั้งชื่อหน่วยบริการ/เบอร์โทร</b> ที่แถบด้านบนครั้งเดียว ระบบจำไว้ให้</li>
+    <li><b>เลือกขนาดสติกเกอร์</b> ให้ตรงกับกระดาษที่ใช้ (ม้วน 80×50 สำหรับฉลากยามาตรฐาน หรือแผ่น A4 แบบหลายดวง)</li>
+    <li>กรอกข้อมูล → <b>เพิ่มลงคิว</b> (ทำได้หลายรายการ) → <b>พิมพ์คิวทั้งหมด</b></li>
+    <li>ในหน้าต่างพิมพ์ของ Chrome/Edge ให้ตั้งค่า:
+      <ul>
+        <li>ขนาดกระดาษ (Paper size): ให้ตรงกับขนาดสติกเกอร์ หรือ A4</li>
+        <li>ระยะขอบ (Margins): <b>ไม่มี (None)</b></li>
+        <li>มาตราส่วน (Scale): <b>100% / ค่าเริ่มต้น</b></li>
+        <li>ยกเลิกติ๊ก <b>ส่วนหัวและส่วนท้าย (Headers and footers)</b></li>
+      </ul></li>
+    <li><b>เครื่องพิมพ์สติกเกอร์ความร้อน (Xprinter, TSC, Zebra ฯลฯ)</b>: ตั้งขนาดกระดาษในไดรเวอร์เครื่องพิมพ์ให้ตรงกับขนาดดวงด้วย</li>
+    <li><b>กระดาษ A4 ที่ใช้ไปบางส่วน</b>: ใส่ "เริ่มพิมพ์ที่ดวงที่" เพื่อข้ามดวงที่ใช้แล้ว ถ้าพิมพ์เหลื่อม ให้ปรับ "เลื่อนซ้าย-ขวา/บน-ล่าง" และติ๊ก "พิมพ์เส้นขอบ" เพื่อทดสอบบนกระดาษธรรมดาก่อน</li>
+    <li><b>จัดตำแหน่งข้อความเอง</b>: กด "✏️ จัดตำแหน่งข้อความ" ที่กรอบตัวอย่าง แล้วลากย้าย ปรับความกว้าง ปรับขนาดตัวอักษร หรือซ่อนแต่ละส่วน แยกตามประเภทสติกเกอร์ กด "กลับเป็นการจัดวางอัตโนมัติ" เพื่อเริ่มใหม่</li>
+    <li>ข้อมูลทั้งหมดเก็บในเครื่องนี้เท่านั้น ไม่ส่งออกอินเทอร์เน็ต ใช้งานได้แม้ไม่มีเน็ต</li>
+  </ol>
+  <div class="bar"><span style="flex:1"></span><button class="btn-p" onclick="closeModal()">ปิด</button></div>
+</div></div>
+
+<datalist id="drugList"></datalist>
+<datalist id="methodList"><option>รับประทาน</option><option>เคี้ยว</option><option>อม</option><option>ละลายน้ำดื่ม</option><option>ทาบริเวณที่เป็น</option><option>ทาบางๆ บริเวณที่เป็น</option><option>หยอดตา</option><option>หยอดหู</option><option>พ่นจมูก</option><option>สูดพ่น</option><option>เหน็บทวาร</option><option>ทาแผล</option></datalist>
+<datalist id="unitList"><option>เม็ด</option><option>แคปซูล</option><option>ช้อนชา</option><option>ช้อนโต๊ะ</option><option>ซีซี</option><option>ซอง</option><option>หยด</option><option>กด</option><option>ครึ่งเม็ด</option></datalist>
+<datalist id="rightList"><option>UC (บัตรทอง)</option><option>ข้าราชการ</option><option>ประกันสังคม</option><option>อปท.</option><option>ชำระเงินเอง</option><option>ต่างด้าว</option></datalist>
+
+<div id="printArea"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=s=>esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+function load(k,d){try{const v=localStorage.getItem('stk_'+k);return v?JSON.parse(v):d}catch(e){return d}}
+function save(k,v){try{localStorage.setItem('stk_'+k,JSON.stringify(v))}catch(e){}}
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),1800)}
+const todayISO=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,10)};
+const thDate=iso=>{if(!iso)return'';const d=new Date(iso+'T00:00:00');return isNaN(d)?iso:d.toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'2-digit'})};
+const fmtCid=c=>{const d=String(c).replace(/\D/g,'');return d.length===13?`${d[0]}-${d.slice(1,5)}-${d.slice(5,10)}-${d.slice(10,12)}-${d[12]}`:c};
+
+/* ================= CODE128-B BARCODE (offline) ================= */
+const C128=["212222","222122","222221","121223","121322","131222","122213","122312","132212","221213","221312","231212","112232","122132","122231","113222","123122","123221","223211","221132","221231","213212","223112","312131","311222","321122","321221","312212","322112","322211","212123","212321","232121","111323","131123","131321","112313","132113","132311","211313","231113","231311","112133","112331","132131","113123","113321","133121","313121","211331","231131","213113","213311","213131","311123","311321","331121","312113","312311","332111","314111","221411","431111","111224","111422","121124","121421","141122","141221","112214","112412","122114","122411","142112","142211","241211","221114","413111","241112","134111","111242","121142","121241","114212","124112","124211","411212","421112","421211","212141","214121","412121","111143","111341","131141","114113","114311","411113","411311","113141","114131","311141","411131","211412","211214","211232","2331112"];
+function barcodeSVG(text){
+  text=String(text).replace(/[^\x20-\x7e]/g,'');if(!text)return'';
+  const codes=[104];let sum=104;
+  [...text].forEach((ch,i)=>{const v=ch.charCodeAt(0)-32;codes.push(v);sum+=v*(i+1)});
+  codes.push(sum%103,106);
+  let x=10,rects='';
+  codes.forEach(c=>{const p=C128[c];for(let i=0;i<p.length;i++){const w=+p[i];if(i%2===0)rects+=`<rect x="${x}" y="0" width="${w}" height="10"/>`;x+=w}});
+  return `<svg viewBox="0 0 ${x+10} 10" preserveAspectRatio="none" shape-rendering="crispEdges"><g fill="#000">${rects}</g></svg>`;
+}
+
+/* ================= DRUG DATABASE ================= */
+const WARNS=['รับประทานยาติดต่อกันจนหมด','ยานี้อาจทำให้ง่วงนอน หลีกเลี่ยงการขับขี่','เขย่าขวดก่อนใช้','ยาใช้ภายนอก ห้ามรับประทาน','ดื่มน้ำตามมากๆ','ห้ามใช้เกินขนาดที่กำหนด','หยุดยาและพบเจ้าหน้าที่ทันทีหากมีผื่นหรือแพ้ยา','เก็บในตู้เย็น (2-8 °C)','เก็บให้พ้นแสงและความชื้น','รับประทานต่อเนื่องทุกวัน ห้ามหยุดยาเอง','ละลายน้ำต้มสุก 1 แก้ว จิบบ่อยๆ ใช้ให้หมดภายใน 24 ชม.','อาจระคายเคืองกระเพาะอาหาร','ผสมน้ำต้มสุกที่เย็นแล้วถึงขีดก่อนใช้','หากใจสั่น เหงื่อออก หน้ามืด ให้ดื่มน้ำหวานทันที','อาจทำให้อุจจาระมีสีดำ ไม่เป็นอันตราย','หลีกเลี่ยงการดื่มเครื่องดื่มที่มีแอลกอฮอล์',
+ 'อาจทำให้ปัสสาวะบ่อย ไม่ควรรับประทานก่อนนอน','อาจเวียนศีรษะ ควรเปลี่ยนท่าทางช้าๆ','หากปวดเมื่อยกล้ามเนื้อผิดปกติ ให้หยุดยาและพบเจ้าหน้าที่','อาจทำให้ไอแห้ง หากไอมากให้แจ้งเจ้าหน้าที่','ห้ามใช้ในหญิงตั้งครรภ์','ยานี้อาจทำให้เวียนศีรษะ','หากมีไข้ เจ็บคอ ให้รีบพบแพทย์','บ้วนปากด้วยน้ำสะอาดหลังพ่นยาทุกครั้ง','ไม่ควรใช้ติดต่อกันเป็นเวลานาน','ห้ามแบ่งยาให้ผู้อื่น','ยาใช้เฉพาะตา ห้ามใช้ร่วมกับผู้อื่น หลังเปิดใช้ไม่ควรเกิน 1 เดือน','ห้ามกลืน','ล้างมือก่อนและหลังใช้ยา','ห้ามรับประทานพร้อมนม ยาลดกรด หรือธาตุเหล็ก ควรห่างกัน 2 ชม.','หลีกเลี่ยงการอยู่กลางแดดเป็นเวลานาน','ดื่มน้ำตาม 1 แก้ว และไม่นอนราบทันทีหลังรับประทาน','หยุดยาหากมีอาการท้องเสีย','หากไม่ดีขึ้นใน 5 นาที อมซ้ำได้ (ไม่เกิน 3 เม็ด) และรีบไปโรงพยาบาล','ละลายน้ำต้มสุกตามปริมาณที่ระบุข้างซอง จิบบ่อยๆ ใช้ให้หมดภายใน 24 ชม.','ระวังอย่าให้เข้าตา ใบหน้า หรือแผลเปิด','ซักเสื้อผ้า ผ้าปูที่นอน ปลอกหมอนด้วยน้ำร้อน','รับประทานทุกวันเวลาเดียวกัน หากลืมให้รับประทานทันทีที่นึกได้','ทดสอบความร้อนก่อนประคบ ระวังผิวไหม้','กลืนทั้งเม็ด ห้ามหัก บด หรือเคี้ยว',
+ 'อาจทำให้ตาแห้ง มองเห็นไม่ชัด','เคี้ยวยาให้ละเอียดก่อนกลืน','ไม่ควรใช้ในเด็กอายุต่ำกว่า 2 ปี','ห้ามใช้ระหว่างให้นมบุตร','ห้ามรับประทานเกิน 4,000 มก. ต่อวัน อาจเป็นอันตรายต่อตับ','ยาน้ำหมดอายุภายใน 1 เดือนหลังเปิดใช้','หลังผสมยา เก็บในตู้เย็นช่องธรรมดา ใช้ได้ 7 วัน','หากใช้ติดต่อกัน 3 วันแล้วไม่ดีขึ้น ให้ปรึกษาแพทย์','รับประทานห่างจากยาอื่นอย่างน้อย 1-2 ชั่วโมง','ห้ามหยุดยาเอง ต้องค่อยๆ ลดขนาดตามแพทย์สั่ง','ไม่ควรใช้ในเด็ก','ห้ามใช้ในผู้ป่วยโรคไตหรือโรคหัวใจ'];
+// รายการยาจาก "รายการเบิกยา 69.xlsx" (ไม่รวมยาฉีด น้ำเกลือ วัคซีน วัสดุ และรายการที่ใช้ในหน่วยบริการ)
+// ข้อบ่งใช้/คำเตือนปรับตาม "สรรพคุณและคำเตือนของยา (ใช้พิมพ์ในฉลากยา)" และ "คำแนะนำพิเศษการใช้ยา" (pharutth.net)
+// ขนาดยาตรวจกับ "ขนาดยาโรคเรื้อรังสูงสุดที่สามารถจ่ายให้ผู้ป่วยได้" (pharutth.net) — ต้องให้เภสัชกร/แพทย์ตรวจสอบก่อนใช้งานจริง
+// ยาที่ขนาดขึ้นกับน้ำหนักตัว (ยาน้ำเด็ก) หรือขนาดยาเปลี่ยนตามแพทย์สั่ง จะเว้น "ครั้งละ" ไว้ให้กรอกทุกครั้ง
+// [ชื่อ, ความแรง, หน่วย, วิธีใช้, ครั้งละ, ชนิดความถี่, ความถี่, อาหาร, เวลา(MNEB), จำนวน, ข้อบ่งใช้, [คำเตือน]]
+const DRUG_SEED=[
+ // ---------- ยาเม็ด / แคปซูล ----------
+ ['ACYCLOVIR','800 mg','เม็ด','รับประทาน','1','day','5','','','','ต้านไวรัส รักษางูสวัด',[0,4]],
+ ['ALBENDAZOLE','200 mg','เม็ด','เคี้ยว','2','once','','หลังอาหาร','','','รักษาโรคพยาธิ',[20]],
+ ['ALLOPURINOL','100 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาและป้องกันโรคเกาต์ ลดกรดยูริก',[4,9,6]],
+ ['AMITRIPTYLINE','10 mg','เม็ด','รับประทาน','1','day','1','','B','','รักษาอาการปวดปลายประสาท ภาวะซึมเศร้า',[1,30]],
+ ['AMITRIPTYLINE','25 mg','เม็ด','รับประทาน','1','day','1','','B','','รักษาอาการปวดปลายประสาท ภาวะซึมเศร้า',[1,30]],
+ ['AMLODIPINE','10 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาโรคความดันโลหิตสูง และอาการเจ็บหน้าอก',[9,17,15]],
+ ['AMOXICILLIN','250 mg','แคปซูล','รับประทาน','2','day','3','หลังอาหาร','MNE','','รักษาโรคติดเชื้อแบคทีเรีย',[0,6]],
+ ['AMOXICILLIN','500 mg','แคปซูล','รับประทาน','1','day','3','หลังอาหาร','MNE','','รักษาโรคติดเชื้อแบคทีเรีย',[0,6]],
+ ['ANTACID','','เม็ด','เคี้ยว','1-2','day','4','หลังอาหาร','MNEB','','ลดกรด แก้ปวดท้อง จุกเสียด',[41,48]],
+ ['ASPIRIN (ASA)','81 mg','เม็ด','รับประทาน','1','day','1','หลังอาหารทันที','M','','ป้องกันหลอดเลือดอุดตัน',[9,39,29,15]],
+ ['ATENOLOL','50 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาโรคความดันโลหิตสูง ป้องกันอาการเจ็บหน้าอก',[9,17,15]],
+ ['ATORVASTATIN','40 mg','เม็ด','รับประทาน','1','day','1','','B','','ลดไขมันในเลือด',[9,18]],
+ ['AMOXICILLIN+CLAVULANATE (AUGMENTIN)','1 g','เม็ด','รับประทาน','1','day','2','หลังอาหารทันที','ME','','รักษาโรคติดเชื้อแบคทีเรีย',[0,6,11]],
+ ['BACLOFEN','10 mg','เม็ด','รับประทาน','1','day','3','หลังอาหาร','MNE','','คลายกล้ามเนื้อ',[1]],
+ ['BETAHISTINE','6 mg','เม็ด','รับประทาน','1-2','day','3','หลังอาหาร','MNE','','บรรเทาอาการเวียนศีรษะ บ้านหมุน',[]],
+ ['BROMHEXINE','8 mg','เม็ด','รับประทาน','1','day','3','หลังอาหาร','MNE','','รักษาอาการมีเสมหะ ละลายเสมหะ',[4]],
+ ['CALCIUM CARBONATE','1 g','เม็ด','รับประทาน','1','day','1','หลังอาหารทันที','M','','เสริมแคลเซียม',[48,4]],
+ ['CAPTOPRIL','25 mg','เม็ด','รับประทาน','1','day','2','ก่อนอาหาร','ME','','รักษาโรคความดันโลหิตสูง',[9,19]],
+ ['CARVEDILOL','12.5 mg','เม็ด','รับประทาน','1','day','2','หลังอาหาร','ME','','รักษาโรคความดันโลหิตสูง โรคหัวใจ',[9,17]],
+ ['CEPHALEXIN','250 mg','แคปซูล','รับประทาน','2','day','4','หลังอาหาร','MNEB','','รักษาโรคติดเชื้อแบคทีเรีย',[0,6]],
+ ['CETIRIZINE','10 mg','เม็ด','รับประทาน','1','day','1','','B','','แก้แพ้ ผื่นคัน ลดน้ำมูก',[1]],
+ ['CHLORPHENIRAMINE (CPM)','4 mg','เม็ด','รับประทาน','1','day','3','หลังอาหาร','MNE','','บรรเทาอาการแพ้ และหวัด',[1,40,42]],
+ ['CIPROFLOXACIN','500 mg','เม็ด','รับประทาน','1','day','2','หลังอาหาร','ME','','รักษาโรคติดเชื้อแบคทีเรีย',[0,4,29,30]],
+ ['CLINDAMYCIN','300 mg','แคปซูล','รับประทาน','1','day','3','หลังอาหาร','MNE','','รักษาโรคติดเชื้อแบคทีเรีย ช่องปาก ผิวหนัง',[0,31,6]],
+ ['CLOPIDOGREL','75 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','ป้องกันหลอดเลือดอุดตัน',[9]],
+ ['COLCHICINE','0.6 mg','เม็ด','รับประทาน','1','day','2','หลังอาหาร','ME','','ป้องกันและบรรเทาอาการปวดบวมข้อจากโรคเกาต์',[32,15]],
+ ['CO-TRIMOXAZOLE','400+80 mg','เม็ด','รับประทาน','2','day','2','หลังอาหาร','ME','','รักษาโรคติดเชื้อแบคทีเรีย',[0,4,30,6]],
+ ['CYPROHEPTADINE','4 mg','เม็ด','รับประทาน','1','day','3','หลังอาหาร','MNE','','แก้แพ้ ช่วยเจริญอาหาร',[1]],
+ ['CYTISINICLINE (ยาช่วยเลิกบุหรี่)','1.5 mg','เม็ด','','','none','','','','','ช่วยเลิกบุหรี่ (รับประทานตามตารางที่เจ้าหน้าที่แนะนำ)',[]],
+ ['DEXTROMETHORPHAN','15 mg','เม็ด','รับประทาน','1-2','day','3','หลังอาหาร','MNE','','บรรเทาอาการไอจากหวัด',[42]],
+ ['DEANXIT','','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','คลายเครียด วิตกกังวล',[9,25]],
+ ['DIAZEPAM','2 mg','เม็ด','รับประทาน','1','day','1','','B','','บรรเทาอาการวิตกกังวล คลายกล้ามเนื้อ',[1,17,15,25]],
+ ['DIAZEPAM','5 mg','เม็ด','รับประทาน','1','day','1','','B','','บรรเทาอาการวิตกกังวล คลายกล้ามเนื้อ',[1,17,15,25]],
+ ['DICLOFENAC','25 mg','เม็ด','รับประทาน','1','day','3','หลังอาหารทันที','MNE','','บรรเทาปวด บวม อักเสบของข้อ ปวดประจำเดือน',[11]],
+ ['DICLOXACILLIN','250 mg','แคปซูล','รับประทาน','2','day','4','ก่อนอาหาร','MNEB','','รักษาโรคติดเชื้อแบคทีเรีย',[0,6]],
+ ['DILTIAZEM','120 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาโรคความดันโลหิตสูง ควบคุมชีพจร',[9,39]],
+ ['DIMENHYDRINATE','50 mg','เม็ด','รับประทาน','1','hourprn','6','','','','ป้องกันและรักษาอาการคลื่นไส้ อาเจียน เมารถ บ้านหมุน',[1,15]],
+ ['DOMPERIDONE','10 mg','เม็ด','รับประทาน','1','day','3','ก่อนอาหาร 30 นาที','MNE','','บรรเทาอาการคลื่นไส้อาเจียน ท้องอืด อาหารไม่ย่อย',[]],
+ ['DOXAZOSIN','2 mg','เม็ด','รับประทาน','1','day','1','','B','','รักษาภาวะต่อมลูกหมากโต และโรคความดันโลหิตสูง',[17,1,15]],
+ ['DOXYCYCLINE','100 mg','แคปซูล','รับประทาน','1','day','2','หลังอาหาร','ME','','รักษาโรคติดเชื้อแบคทีเรีย',[0,29,30,20,31]],
+ ['DROTAVERINE','40 mg','เม็ด','รับประทาน','1-2','dayprn','3','','','','แก้ปวดเกร็งท้อง',[]],
+ ['ENALAPRIL','5 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาโรคความดันโลหิตสูง และภาวะหัวใจวาย',[9,19,21,15]],
+ ['ENALAPRIL','20 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาโรคความดันโลหิตสูง และภาวะหัวใจวาย',[9,19,21,15]],
+ ['FENOFIBRATE','160 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','ลดไขมันไตรกลีเซอไรด์',[9,18]],
+ ['FERROUS FUMARATE','200 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาหรือป้องกันโลหิตจางจากการขาดธาตุเหล็ก',[14,29,15]],
+ ['FLUOXETINE','20 mg','แคปซูล','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาภาวะซึมเศร้า',[9,25]],
+ ['FOLIC ACID','5 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาหรือป้องกันภาวะขาดกรดโฟลิก โลหิตจาง',[]],
+ ['FUROSEMIDE','40 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','ขับปัสสาวะ ลดอาการบวม',[16,17,30,15]],
+ ['GABAPENTIN','300 mg','แคปซูล','รับประทาน','1','day','1','','B','','บรรเทาปวดปลายประสาท',[1,21]],
+ ['GEMFIBROZIL','300 mg','แคปซูล','รับประทาน','1','day','2','ก่อนอาหาร 30 นาที','ME','','ลดคอเลสเตอรอลและไตรกลีเซอไรด์ในเลือด',[9,15]],
+ ['GLIPIZIDE','5 mg','เม็ด','รับประทาน','1','day','1','ก่อนอาหาร 30 นาที','M','','รักษาโรคเบาหวานชนิดที่ 2',[9,13]],
+ ['GRISEOFULVIN','500 mg','เม็ด','รับประทาน','1','day','1','หลังอาหารทันที','M','','รักษาเชื้อราที่ผิวหนัง เส้นผม เล็บ',[0,20,15]],
+ ['HALOPERIDOL','2 mg','เม็ด','รับประทาน','1','day','1','','B','','ควบคุมอาการทางจิต',[1,9,25]],
+ ['HYDRALAZINE','25 mg','เม็ด','รับประทาน','1','day','4','หลังอาหาร','MNEB','','รักษาโรคความดันโลหิตสูง',[9]],
+ ['HYDROCHLOROTHIAZIDE (HCTZ)','50 mg','เม็ด','รับประทาน','½','day','1','หลังอาหาร','M','','ขับปัสสาวะ รักษาโรคความดันโลหิตสูง',[16,17,15]],
+ ['HYDROXYZINE','10 mg','เม็ด','รับประทาน','1','dayprn','3','','','','รักษาอาการแพ้ ผื่นคัน',[1,15,40]],
+ ['IBUPROFEN','400 mg','เม็ด','รับประทาน','1','day','3','หลังอาหารทันที','MNE','','แก้ปวด ลดไข้ ปวดประจำเดือน ข้ออักเสบ',[11,4]],
+ ['ISOSORBIDE DINITRATE (ISDN)','5 mg','เม็ด','อมใต้ลิ้น','1','prn','','','','','บรรเทาอาการเจ็บแน่นหน้าอก',[33,17]],
+ ['LERCANIDIPINE','20 mg','เม็ด','รับประทาน','1','day','1','ก่อนอาหาร','M','','รักษาโรคความดันโลหิตสูง',[9]],
+ ['LORATADINE','10 mg','เม็ด','รับประทาน','1','day','1','','M','','แก้แพ้ ลดน้ำมูก',[]],
+ ['LORAZEPAM','0.5 mg','เม็ด','รับประทาน','1','day','1','','B','','บรรเทาอาการวิตกกังวล นอนไม่หลับ',[1,15,25]],
+ ['LOSARTAN','50 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาโรคความดันโลหิตสูง',[9,17,15]],
+ ['MECOBALAMIN','0.5 mg','เม็ด','รับประทาน','1','day','3','หลังอาหาร','MNE','','บำรุงปลายประสาท',[]],
+ ['MANIDIPINE (MADIPLOT)','20 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาโรคความดันโลหิตสูง',[9]],
+ ['MEFENAMIC ACID','500 mg','เม็ด','รับประทาน','1','dayprn','3','หลังอาหารทันที','','','บรรเทาอาการปวดประจำเดือน และอาการปวดอื่นๆ',[11,4]],
+ ['METFORMIN','500 mg','เม็ด','รับประทาน','1','day','2','หลังอาหารทันที','ME','','รักษาโรคเบาหวานชนิดที่ 2',[9]],
+ ['METHIMAZOLE','5 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาภาวะไทรอยด์เป็นพิษ',[9,22]],
+ ['METRONIDAZOLE','200 mg','เม็ด','รับประทาน','2','day','3','หลังอาหาร','MNE','','รักษาการติดเชื้อ',[0,15,30]],
+ ['MODURETIC','','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','ขับปัสสาวะ รักษาโรคความดันโลหิตสูง',[16,9]],
+ ['METOPROLOL','100 mg','เม็ด','รับประทาน','½','day','2','หลังอาหาร','ME','','รักษาโรคความดันโลหิตสูง ควบคุมชีพจร',[9,21]],
+ ['MOLNUPIRAVIR','200 mg','แคปซูล','รับประทาน','4','day','2','','ME','','รักษาโรคโควิด-19',[0,20]],
+ ['MULTIVITAMINS','','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','วิตามินรวม บำรุงร่างกาย',[]],
+ ['NAPROXEN','250 mg','เม็ด','รับประทาน','1','day','2','หลังอาหารทันที','ME','','บรรเทาปวด ลดอักเสบ',[11,4]],
+ ['NORFLOXACIN','400 mg','เม็ด','รับประทาน','1','day','2','ก่อนอาหาร','ME','','รักษาโรคติดเชื้อแบคทีเรีย ทางเดินปัสสาวะ',[0,4,29,30]],
+ ['OMEPRAZOLE','20 mg','แคปซูล','รับประทาน','1','day','1','ก่อนอาหาร 30 นาที','M','','รักษาแผลในกระเพาะอาหาร กรดไหลย้อน',[39]],
+ ['OSELTAMIVIR (TAMIFLU)','75 mg','แคปซูล','รับประทาน','1','day','2','หลังอาหาร','ME','','รักษาไข้หวัดใหญ่',[0]],
+ ['PARACETAMOL','325 mg','เม็ด','รับประทาน','1-2','hourprn','4-6','','','','ลดไข้ บรรเทาปวด',[44]],
+ ['PARACETAMOL','500 mg','เม็ด','รับประทาน','1-2','hourprn','4-6','','','','ลดไข้ บรรเทาปวด',[44]],
+ ['PENICILLIN V','250 mg','เม็ด','รับประทาน','2','day','4','ก่อนอาหาร','MNEB','','รักษาโรคติดเชื้อแบคทีเรีย',[0,4]],
+ ['PIOGLITAZONE','30 mg','เม็ด','รับประทาน','1','day','1','','M','','รักษาโรคเบาหวานชนิดที่ 2',[9,43]],
+ ['PREDNISOLONE','5 mg','เม็ด','','','none','','หลังอาหารทันที','','','ลดการอักเสบ หอบหืด ภูมิแพ้ (ขนาดยาตามแพทย์สั่ง)',[11,49]],
+ ['PROPRANOLOL','10 mg','เม็ด','รับประทาน','1','day','3','หลังอาหาร','MNE','','ความดันโลหิตสูง ใจสั่น ป้องกันไมเกรน มือสั่น',[9,21,15]],
+ ['PROPYLTHIOURACIL (PTU)','50 mg','เม็ด','รับประทาน','1','day','3','หลังอาหาร','MNE','','รักษาภาวะไทรอยด์เป็นพิษ',[9,22]],
+ ['ROXITHROMYCIN','150 mg','เม็ด','รับประทาน','1','day','2','ก่อนอาหาร','ME','','รักษาโรคติดเชื้อแบคทีเรีย',[0,21]],
+ ['SENNOSIDE','7.5 mg','เม็ด','รับประทาน','2','day','1','','B','','ยาระบาย แก้ท้องผูก',[]],
+ ['SERTRALINE','50 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','รักษาภาวะซึมเศร้า วิตกกังวล',[9,25]],
+ ['SIMETHICONE','80 mg','เม็ด','เคี้ยว','1','day','3','หลังอาหาร','MNE','','รักษาอาการท้องอืด ท้องเฟ้อ แน่นท้อง',[41]],
+ ['SIMVASTATIN','20 mg','เม็ด','รับประทาน','1','day','1','','B','','ลดระดับคอเลสเตอรอลในเลือด',[9,18,43,15]],
+ ['SODIUM BICARBONATE','300 mg','เม็ด','รับประทาน','1','day','3','หลังอาหาร','MNE','','ปรับสมดุลกรด-ด่างในร่างกาย',[9]],
+ ['SPIRONOLACTONE','25 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','ขับปัสสาวะ ลดบวม',[16,9]],
+ ['SALBUTAMOL','2 mg','เม็ด','รับประทาน','1','day','3','หลังอาหาร','MNE','','ขยายหลอดลม',[]],
+ ['THEOPHYLLINE SR (DURALYN)','200 mg','เม็ด','รับประทาน','1','day','2','หลังอาหาร','ME','','ขยายหลอดลม',[9,39]],
+ ['LEVOTHYROXINE (THYROXINE)','100 mcg','เม็ด','รับประทาน','1','day','1','ก่อนอาหาร 30 นาที','M','','รักษาภาวะต่อมไทรอยด์ทำงานน้อย',[9]],
+ ['TOLPERISONE','50 mg','เม็ด','รับประทาน','1','day','3','หลังอาหาร','MNE','','คลายกล้ามเนื้อที่เกร็งตัว',[]],
+ ['TRAMADOL','50 mg','แคปซูล','รับประทาน','1','hourprn','6','','','','บรรเทาปวดระดับปานกลางถึงรุนแรง',[1,15,25]],
+ ['TRANEXAMIC ACID','250 mg','แคปซูล','รับประทาน','2','day','3','หลังอาหาร','MNE','','ช่วยห้ามเลือด',[]],
+ ['TRIFERDINE','','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','วิตามินและธาตุเหล็กสำหรับหญิงตั้งครรภ์',[14]],
+ ['VITAMIN B COMPLEX','','เม็ด','รับประทาน','1','day','3','หลังอาหาร','MNE','','วิตามินบำรุงร่างกาย',[]],
+ ['VITAMIN C','100 mg','เม็ด','รับประทาน','1','day','1','หลังอาหาร','M','','วิตามินซี',[]],
+ ['ยาเม็ดคุมกำเนิด','','เม็ด','รับประทาน','1','day','1','','B','','คุมกำเนิด',[37]],
+ // ---------- ยาน้ำ (ยาน้ำเด็ก: กรอกขนาดตามน้ำหนักตัวทุกครั้ง) ----------
+ ['ALBENDAZOLE SUSPENSION','200 mg/5 ml','ซีซี','รับประทาน','10','once','','หลังอาหาร','','','รักษาโรคพยาธิ',[2,20]],
+ ['AMOXICILLIN DRY SYRUP','125 mg/5 ml','ช้อนชา','รับประทาน','','day','3','หลังอาหาร','MNE','','รักษาโรคติดเชื้อแบคทีเรีย',[12,2,0,46]],
+ ['AMOXICILLIN+CLAVULANATE (AUGMENTIN) SUSP.','457 mg/5 ml','ซีซี','รับประทาน','','day','2','หลังอาหารทันที','ME','','รักษาโรคติดเชื้อแบคทีเรีย',[12,2,0,46]],
+ ['ANTACID SUSPENSION','240 ml','ช้อนโต๊ะ','รับประทาน','1-2','day','4','หลังอาหาร','MNEB','','ลดกรด แก้ปวดท้อง จุกเสียด',[2,48]],
+ ['BROMHEXINE SYRUP','4 mg/5 ml','ช้อนชา','รับประทาน','','day','3','หลังอาหาร','MNE','','ละลายเสมหะ',[2,45]],
+ ['CETIRIZINE SYRUP','1 mg/ml','ช้อนชา','รับประทาน','','day','1','','B','','แก้แพ้ ผื่นคัน ลดน้ำมูก',[1,45]],
+ ['CHLORPHENIRAMINE SYRUP','2 mg/5 ml','ช้อนชา','รับประทาน','','day','3','หลังอาหาร','MNE','','บรรเทาอาการแพ้ และหวัด',[1,42,45]],
+ ['CO-TRIMOXAZOLE SUSPENSION','200+40 mg/5 ml','ช้อนชา','รับประทาน','','day','2','หลังอาหาร','ME','','รักษาโรคติดเชื้อแบคทีเรีย',[2,0,4,6]],
+ ['DICLOXACILLIN DRY SYRUP','62.5 mg/5 ml','ช้อนชา','รับประทาน','','day','4','ก่อนอาหาร','MNEB','','รักษาโรคติดเชื้อแบคทีเรีย',[12,2,0,46]],
+ ['DOMPERIDONE SUSPENSION','1 mg/ml','ซีซี','รับประทาน','','day','3','ก่อนอาหาร','MNE','','บรรเทาอาการคลื่นไส้อาเจียน',[2,45]],
+ ['ORS ผู้ใหญ่ (ELECTROLYTE)','6.975 g','ซอง','ละลายน้ำดื่ม','1','prn','','','','','ทดแทนน้ำและเกลือแร่จากท้องเสีย อาเจียน',[34]],
+ ['ORS เด็ก รสส้ม','3 g','ซอง','ละลายน้ำดื่ม','1','prn','','','','','ทดแทนน้ำและเกลือแร่จากท้องเสีย อาเจียน',[34]],
+ ['ERYTHROMYCIN SYRUP','125 mg/5 ml','ช้อนชา','รับประทาน','','day','4','หลังอาหาร','MNEB','','รักษาโรคติดเชื้อแบคทีเรีย',[12,2,0,46]],
+ ['GLYCERYL GUAIACOLATE (GUAIFENESIN) SYRUP','60 ml','ช้อนชา','รับประทาน','','day','3','หลังอาหาร','MNE','','ขับเสมหะ บรรเทาอาการไอมีเสมหะ',[2,4,1]],
+ ['IBUPROFEN SUSPENSION','100 mg/5 ml','ช้อนชา','รับประทาน','','hourprn','6-8','หลังอาหารทันที','','','ลดไข้ บรรเทาปวด',[2,11,45]],
+ ['M. CARMINATIVE (ยาขับลม)','180 ml','ช้อนโต๊ะ','รับประทาน','1','day','3','หลังอาหาร','MNE','','ขับลม บรรเทาอาการท้องอืดท้องเฟ้อ',[2,50]],
+ ['M. TUSSIS (ยาน้ำแก้ไอ)','60 ml','ช้อนชา','รับประทาน','1-2','day','3','หลังอาหาร','MNE','','บรรเทาอาการไอ ขับเสมหะ',[2,1]],
+ ['MILK OF MAGNESIA (MOM)','60 ml','ช้อนโต๊ะ','รับประทาน','1-2','day','1','','B','','ยาระบาย',[2,42,51]],
+ ['MULTIVITAMIN SYRUP','60 ml','ช้อนชา','รับประทาน','','day','1','หลังอาหาร','M','','วิตามินรวม บำรุงร่างกาย',[45]],
+ ['NYSTATIN ORAL SUSPENSION','60 ml','ซีซี','อมกลั้วในปากแล้วกลืน','','day','4','หลังอาหาร','MNEB','','รักษาเชื้อราในช่องปาก',[2]],
+ ['PARACETAMOL SYRUP','120 mg/5 ml','ช้อนชา','รับประทาน','','hourprn','4-6','','','','ลดไข้ บรรเทาปวด',[2,5,45]],
+ ['FER-IN-SOL (FERDEX) DROPS','50 mg/0.6 ml','ซีซี','รับประทาน','','day','1','หลังอาหาร','M','','บำรุงเลือดสำหรับเด็ก',[14]],
+ ['SALBUTAMOL SYRUP (VENTOLIN)','2 mg/5 ml','ช้อนชา','รับประทาน','','day','3','หลังอาหาร','MNE','','ขยายหลอดลม',[45]],
+ ['SIMETHICONE DROPS','40 mg/0.6 ml','ซีซี','รับประทาน','','day','3','หลังอาหาร','MNE','','ลดอาการท้องอืดในเด็ก',[2]],
+ // ---------- ยาภายนอก ----------
+ ['ACYCLOVIR CREAM','5% 5 g','','ทาบริเวณที่เป็น','','day','5','','','','ต้านไวรัส รักษาเริม',[3,28]],
+ ['ANALGESIC BALM','25 g','','ทาและนวดเบาๆ บริเวณที่ปวด','','day','3','','','','บรรเทาปวดเมื่อยกล้ามเนื้อ เคล็ด ขัดยอก',[3,35]],
+ ['AROMATIC SPIRIT OF AMMONIA (แอมโมเนียหอม)','','','ดมเมื่อมีอาการ','','prn','','','','','บรรเทาอาการหน้ามืด เป็นลม',[3]],
+ ['BENZYL BENZOATE 25%','60 ml','','ทาทั่วตัวตั้งแต่คอลงไปหลังอาบน้ำ ทิ้งไว้ 24 ชม. แล้วล้างออก','','none','','','','','รักษาหิด เหา',[3,35,36]],
+ ['BETAMETHASONE CREAM','0.1% 5 g','','ทาบางๆ บริเวณที่เป็น','','day','2','','ME','','ผื่นแพ้ ผื่นคัน ผิวหนังอักเสบ',[3,24]],
+ ['CALAMINE LOTION','60 ml','','ทาบริเวณที่เป็น','','day','3-4','','','','บรรเทาอาการคัน ผด ผื่น ลมพิษ',[2,3,35]],
+ ['CHLORHEXIDINE MOUTHWASH 0.12%','','','อมกลั้วปาก 15 ซีซี นาน 30 วินาที แล้วบ้วนทิ้ง','','day','2','','ME','','ฆ่าเชื้อในช่องปาก เหงือกอักเสบ',[27]],
+ ['CLOTRIMAZOLE CREAM','1% 5 g','','ทาบริเวณที่เป็น','','day','2','','ME','','รักษาเชื้อรา กลาก เกลื้อน',[3]],
+ ['CLOTRIMAZOLE VAGINAL TABLET','100 mg','เม็ด','สอดช่องคลอด','1','day','1','','B','','รักษาเชื้อราในช่องคลอด',[0,28]],
+ ['COLD CREAM','30 g','','ทาบริเวณผิวแห้ง','','day','2-3','','','','บำรุงผิว ผิวแห้ง',[3]],
+ ['GLYCERINE BORAX','','','ทาบริเวณแผลในปาก','','day','3','','','','แผลในปาก',[27]],
+ ['KETOCONAZOLE SHAMPOO 2%','','','ชโลมให้ทั่วหนังศีรษะ ทิ้งไว้ 5 นาที แล้วล้างออก สัปดาห์ละ 2 ครั้ง','','none','','','','','รังแค เชื้อราที่หนังศีรษะ',[3,35]],
+ ['LIDOCAINE VISCOUS','100 ml','','อมกลั้วปาก 5-10 ซีซี แล้วบ้วนทิ้ง ก่อนรับประทานอาหาร','','prn','','','','','ชาเฉพาะที่ ลดอาการเจ็บแผลในปาก',[27]],
+ ['MUPIROCIN OINTMENT (BACTROBAN)','2% 5 g','','ทาบางๆ บริเวณแผล','','day','3','','','','ฆ่าเชื้อแบคทีเรียที่ผิวหนัง',[3]],
+ ['TAR SHAMPOO 5%','120 ml','','สระผม ทิ้งไว้ 5 นาที แล้วล้างออก สัปดาห์ละ 2-3 ครั้ง','','none','','','','','บรรเทาอาการคันศีรษะจากรังแค สะเก็ดเงิน',[3,35]],
+ ['POVIDONE IODINE','10% 30 ml','','ทาแผล','','day','2','','ME','','รักษาแผลสด แผลฝีหนอง',[3,35]],
+ ['PREDNISOLONE CREAM','0.5% 5 g','','ทาบางๆ บริเวณที่เป็น','','day','2','','ME','','ผื่นแพ้ ผื่นคัน',[3,24]],
+ ['POVIDONE IODINE MOUTHWASH 0.23%','120 ml','','อมกลั้วคอ 10 ซีซี นาน 30 วินาที แล้วบ้วนทิ้ง','','day','3','หลังอาหาร','MNE','','ฆ่าเชื้อในช่องปาก ลำคอ',[27]],
+ ['PROCTO RECTAL SUPPOSITORY','','เม็ด','เหน็บทวาร','1','day','2','','ME','','บรรเทาอาการริดสีดวงทวาร',[28]],
+ ['RUBBING ALCOHOL 70%','60 ml','','เช็ดทำความสะอาดผิวหนัง','','prn','','','','','ทำความสะอาดผิวหนัง',[3]],
+ ['SILVER SULFADIAZINE CREAM','1%','','ทาแผลหนาประมาณ 1-2 มม.','','day','1-2','','','','รักษาแผลไฟไหม้ น้ำร้อนลวก',[3]],
+ ['SPECIAL MOUTH WASH (น้ำยาบ้วนปาก)','120 ml','','อมกลั้วปากแล้วบ้วนทิ้ง','','day','3','หลังอาหาร','MNE','','แผลในปาก',[27]],
+ ['TRIAMCINOLONE LOTION','0.1% 30 ml','','ทาบางๆ บริเวณที่เป็น','','day','2','','ME','','ผื่นแพ้ ผื่นคันที่หนังศีรษะ',[3,24]],
+ ['TRIAMCINOLONE CREAM','0.1% 5 g','','ทาบางๆ บริเวณที่เป็น','','day','2','','ME','','บรรเทาอาการคันจากการแพ้ ผิวหนังอักเสบ',[3,24]],
+ ['TRIAMCINOLONE CREAM','0.02% 5 g','','ทาบางๆ บริเวณที่เป็น','','day','2','','ME','','บรรเทาอาการคันจากการแพ้ ผิวหนังอักเสบ',[3,24]],
+ ['TRIAMCINOLONE ORAL PASTE','5 g','','ป้ายบางๆ บริเวณแผลในปาก','','day','4','หลังอาหาร','MNEB','','แผลร้อนในในช่องปาก',[]],
+ ['UREA CREAM','35 g','','ทาบริเวณผิวแห้ง แตก','','day','2','','ME','','ให้ความชุ่มชื้นแก่ผิวแห้ง ลดอาการคัน',[3]],
+ ['UNISON ENEMA','10 ml','หลอด','สวนทวาร','1','once','','','','','แก้ท้องผูก',[3]],
+ ['UNISON ENEMA','100 ml','หลอด','สวนทวาร','1','once','','','','','แก้ท้องผูก',[3]],
+ ['ZINC PASTE','5 g','','ทาบริเวณที่เป็น','','day','3','','','','ผื่นผ้าอ้อม ผิวหนังระคายเคือง',[3]],
+ // ---------- ยาตา หู คอ จมูก / ยาพ่น ----------
+ ['ARTIFICIAL TEAR (LAC-OPH)','10 ml','หยด','หยอดตา','1-2','day','4','','','','ตาแห้ง ระคายเคืองตา',[26]],
+ ['BERODUAL INHALER','','กด','สูดพ่น','1-2','prn','','','','','ขยายหลอดลม บรรเทาอาการหอบ',[2,23]],
+ ['DEX-OPH EYE DROP','','หยด','หยอดตา','1-2','day','4','','','','ลดการอักเสบของตา',[26,24]],
+ ['HISTA-OPH EYE DROP','','หยด','หยอดตา','1-2','day','3','','','','ตาแดง คันตาจากภูมิแพ้',[26]],
+ ['POLY-OPH EYE DROP','','หยด','หยอดตา','1-2','day','4','','','','ตาอักเสบติดเชื้อแบคทีเรีย',[26,0]],
+ ['TERRAMYCIN EYE OINTMENT','3.5 g','','ป้ายตาบริเวณเปลือกตาล่าง','','day','3','','','','ตาอักเสบติดเชื้อ',[26]],
+ ['FLUTICASONE FUROATE NASAL SPRAY (AVAMYS)','27.5 mcg/dose','กด','พ่นจมูกข้างละ','2','day','1','','M','','ภูมิแพ้จมูก คัดจมูก',[2]],
+ ['SALBUTAMOL INHALER','100 mcg/dose','กด','สูดพ่น','1-2','hourprn','4-6','','','','ขยายหลอดลม บรรเทาอาการหอบ',[2,23]],
+ ['SERETIDE EVOHALER','25/250 mcg','กด','สูดพ่น','2','day','2','','ME','','ควบคุมโรคหืด ถุงลมโป่งพอง',[2,23,9]],
+ // ---------- ยาสมุนไพร ----------
+ ['ยาอมมะแว้ง','','เม็ด','อม','1-2','prn','','','','','แก้ไอ ขับเสมหะ',[]],
+ ['เจลว่านหางจระเข้','','','ทาบริเวณที่เป็น','','day','3','','','','แผลไฟไหม้ น้ำร้อนลวกเล็กน้อย',[3]],
+ ['ชาชงรางจืด','','ซอง','ชงน้ำร้อนดื่ม','1','day','3','ก่อนอาหาร','MNE','','ถอนพิษ',[24]],
+ ['น้ำมันเสลดพังพอน','25 ml','','ทาบริเวณที่เป็น','','day','3-4','','','','ถอนพิษแมลงสัตว์กัดต่อย ผื่นคัน',[3]],
+ ['ฟ้าทะลายโจร','','แคปซูล','รับประทาน','2','day','4','หลังอาหาร','MNEB','','แก้ไข้ ร้อนใน บรรเทาอาการเจ็บคอ',[20,47]],
+ ['ยาคลายเส้น (กษัยเส้น)','425 mg','แคปซูล','รับประทาน','2','day','3','หลังอาหาร','MNE','','บรรเทาอาการปวดเมื่อยกล้ามเนื้อ',[]],
+ ['ยาริดสีดวงทวาร (เพชรสังฆาต)','500 mg','แคปซูล','รับประทาน','2','day','3','หลังอาหาร','MNE','','บรรเทาอาการริดสีดวงทวาร',[]],
+ ['ยาอบสมุนไพร','','ห่อ','ต้มน้ำแล้วใช้ไอน้ำอบตัว','','none','','','','','ผ่อนคลาย บรรเทาปวดเมื่อย',[3]],
+ ['ลูกประคบสมุนไพร','','ลูก','นึ่งให้ร้อนแล้วประคบบริเวณที่ปวด','','day','1-2','','','','บรรเทาอาการปวดเมื่อยกล้ามเนื้อ',[38]],
+ ['ครีมไพล','15 g','','ทาและนวดบริเวณที่ปวด','','day','2-3','','','','บรรเทาปวดเมื่อย ฟกช้ำ',[3,35]],
+ ['ขมิ้นชัน','500 mg','แคปซูล','รับประทาน','2','day','4','หลังอาหาร','MNEB','','บรรเทาอาการแน่น จุกเสียด ท้องอืด',[]],
+ ['สหัสธารา','500 mg','แคปซูล','รับประทาน','2','day','3','ก่อนอาหาร','MNE','','บรรเทาอาการปวดเมื่อยกล้ามเนื้อ',[20]],
+ ['ยาหอมทิพย์โอสถ','15 g','','ละลายน้ำสุกดื่ม','','hourprn','3-4','','','','แก้ลมวิงเวียน คลื่นไส้',[]],
+ ['ยาธาตุอบเชย','120 ml','ช้อนโต๊ะ','รับประทาน','1-2','day','3','หลังอาหาร','MNE','','ขับลม แก้ท้องอืด ท้องเฟ้อ',[2]],
+ ['ยาแก้ไอมะขามป้อม','60 ml','ช้อนชา','จิบ','1-2','prn','','','','','บรรเทาอาการไอ ขับเสมหะ ชุ่มคอ',[2]],
+ ['ยาตรีผลา','500 mg','แคปซูล','รับประทาน','2','day','3','ก่อนอาหาร','MNE','','บรรเทาอาการไอ ขับเสมหะ',[]],
+ ['ยาปราบชมพูทวีป','','เม็ด','รับประทาน','','day','3','','','','บรรเทาอาการหวัด คัดจมูก',[]],
+ ['ยาประสะไพล','500 mg','แคปซูล','รับประทาน','2','day','3','ก่อนอาหาร','MNE','','บรรเทาอาการปวดประจำเดือน',[20]],
+ ['ยาธาตุบรรจบ','','แคปซูล','รับประทาน','2','day','3','ก่อนอาหาร','MNE','','บรรเทาอาการท้องอืด ท้องเฟ้อ ท้องเสียที่ไม่มีไข้',[]],
+ ['หญ้าดอกขาว','','ซอง','ชงน้ำร้อนดื่ม','1','day','3','หลังอาหาร','MNE','','ช่วยลดความอยากบุหรี่',[]],
+ ['ศุขไสยาศน์','500 mg','แคปซูล','รับประทาน','','day','1','','B','','ช่วยการนอนหลับ เจริญอาหาร',[1,25]],
+ ['ทำลายพระสุเมรุ','500 mg','แคปซูล','รับประทาน','','day','3','หลังอาหาร','MNE','','บรรเทาอาการชาปลายมือปลายเท้า ปวดเมื่อย',[25]],
+ ['แก้ลมแก้เส้น','500 mg','แคปซูล','รับประทาน','','day','3','หลังอาหาร','MNE','','บรรเทาอาการปวดตึงกล้ามเนื้อ',[25]],
+ ['น้ำมันกัญชา (สูตร อ.เดชา)','10 ml','หยด','หยดใต้ลิ้น','','day','1','','B','','ช่วยการนอนหลับ',[1,25]],
+];
+const TM={M:'เช้า',N:'กลางวัน',E:'เย็น',B:'ก่อนนอน'};
+const seedDrugs=()=>DRUG_SEED.map(a=>({name:a[0],str:a[1],unit:a[2],method:a[3],dose:a[4],ftype:a[5],freq:a[6],meal:a[7],times:[...a[8]].map(c=>TM[c]),qty:a[9],ind:a[10],warn:a[11].map(i=>WARNS[i])}));
+let drugs=load('drugs69v2',null)||seedDrugs();
+const dkey=d=>(d.name+'|'+d.str).toLowerCase().trim();
+const dlabel=d=>d.name+(d.str?' '+d.str:'');
+function refreshDrugList(){$('#drugList').innerHTML=drugs.map(d=>`<option value="${esc(dlabel(d))}">${esc(d.ind)}</option>`).join('')}
+
+/* ================= LABEL RENDERERS ================= */
+const S=()=>({fac:$('#fac').value||'รพ.สต.',tel:$('#tel').value});
+function dirHTML(d){
+  let s=esc(d.method||'');
+  if(d.dose)s+=` ครั้งละ <b>${esc(d.dose)}</b> ${esc(d.unit||'')}`;
+  const f=esc(d.freq||'');
+  s+=' '+({day:`วันละ <b>${f}</b> ครั้ง`,hour:`ทุก <b>${f}</b> ชั่วโมง`,hourprn:`ทุก <b>${f}</b> ชั่วโมง <b>เมื่อมีอาการ</b>`,dayprn:`วันละ <b>${f}</b> ครั้ง <b>เมื่อมีอาการ</b>`,prn:'<b>เมื่อมีอาการ</b>',once:'ครั้งเดียว',none:''}[d.ftype]||'');
+  if(d.meal)s+=` <b>${esc(d.meal)}</b>`;
+  return s;
+}
+// ไอคอนเส้นขาวดำ (พิมพ์บนเครื่องพิมพ์ความร้อนได้ชัด)
+const ICON={
+ 'เช้า':'<path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 6v3M5.6 10.6l1.8 1.8M18.4 10.6l-1.8 1.8"/>',
+ 'กลางวัน':'<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+ 'เย็น':'<path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 4v6M9.5 7.5 12 10l2.5-2.5"/>',
+ 'ก่อนนอน':'<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+ 'อาหาร':'<path d="M3 11h18a9 9 0 0 1-18 0z"/><path d="M8 3.5c-1 1 1 2 0 3.5M12 3.5c-1 1 1 2 0 3.5M16 3.5c-1 1 1 2 0 3.5"/>'
+};
+const ico=k=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
+function timesHTML(d){
+  const tm=d.times||[];if(!tm.length&&!d.meal)return '';
+  return (d.meal?`<span class="ml">${ico('อาหาร')}${esc(d.meal)}</span>`:'')
+    +(tm.length?['เช้า','กลางวัน','เย็น','ก่อนนอน'].map(t=>`<span class="t${tm.includes(t)?' on':''}">${ico(t)}${t}</span>`).join(''):'');
+}
+// แต่ละบล็อกข้อความมี data-k ไว้ใช้จัดตำแหน่งเอง (ถ้ามีการบันทึกตำแหน่งไว้ จะวางแบบ absolute)
+let LAYOUT=load('layouts',{}),LY=null,LY_OVR,EDITING=false;
+function B(k,cls,html,flowStyle=''){
+  const p=LY&&LY[k];let c='',s='';
+  if(p){
+    if(p.hide){if(!EDITING)return '';c=' hid'}
+    s=`left:${p.x}%;top:${p.y}%;width:${p.w}%;`+(k==='bc'?`height:${p.h}%;max-height:none;`:'');
+  }else s=flowStyle;
+  if(p&&p.fs&&p.fs!==100)s+=`font-size:${p.fs/100}em;`;
+  return `<div class="blk${c}" data-k="${k}"${s?` style="${s}"`:''}><div class="${cls}">${html}</div></div>`;
+}
+function renderDrug(d,s){
+  const tm=timesHTML(d);
+  return B('hd','hd',`<b>${esc(s.fac)}</b>${s.tel?`<span>โทร ${esc(s.tel)}</span>`:''}<span>${thDate(d.date)}</span>`)
+  +B('pt','row',`<span>ชื่อ <b>${esc(d.pname)||'.......................................'}</b></span>${d.hn?`<span>HN ${esc(d.hn)}</span>`:''}`)
+  +(d.alg?B('alg','alg',`⚠ แพ้ยา: ${esc(d.alg)}`):'')
+  +B('dn','dn',`<b>${esc(d.name)} ${esc(d.str)}</b><span>${d.qty?'#'+esc(d.qty):''}</span>`)
+  +(d.ind?B('ind','ind',`ใช้สำหรับ: ${esc(d.ind)}`):'')
+  +B('dir','dir',dirHTML(d))
+  +(tm?B('tm','tm',tm):'')
+  +(d.note?B('nt','nt',fmt(d.note)):'')
+  +(d.warn&&d.warn.length?B('wn','wn',`⚠ ${d.warn.map(esc).join(' • ')}`):'');
+}
+function renderPt(p,s){
+  const bcv=p.bc==='hn'?p.hn:p.bc==='cid'?String(p.cid).replace(/\D/g,''):'';
+  const info=[p.age&&'อายุ '+esc(p.age),p.sex&&'เพศ '+esc(p.sex)].filter(Boolean).join('  ');
+  return ((p.showfac||p.showdate)?B('sm','sm',`<span>${p.showfac?esc(s.fac):''}</span><span>${p.showdate?thDate(todayISO()):''}</span>`):'')
+  +B('nm','nm',esc(p.name))
+  +B('hn','row',`${p.hn?`<span>HN <b>${esc(p.hn)}</b></span>`:''}${info?`<span>${info}</span>`:''}`)
+  +(p.cid?B('cid','',`เลขบัตร ${esc(fmtCid(p.cid))}`):'')
+  +(p.right?B('right','',`สิทธิ ${esc(p.right)}`):'')
+  +(p.extra?B('extra','',fmt(p.extra)):'')
+  +(p.alg?B('alg','alg',`⚠ แพ้ยา: ${esc(p.alg)}`):'')
+  +(bcv?B('bc','bc',barcodeSVG(bcv)):'');
+}
+function renderGen(g,s){
+  return ((g.showfac||g.showdate)?B('sm','sm',`<span>${g.showfac?esc(s.fac):''}</span><span>${g.showdate?thDate(todayISO()):''}</span>`):'')
+  +(g.title?B('tt','tt',fmt(g.title),`font-size:${+g.tsize||1.6}em`):'')
+  +['l1','l2','l3','l4'].map(k=>g[k]&&g[k].trim()?B(k,'',fmt(g[k])):'').join('')
+  +(g.bc?B('bc','bc',barcodeSVG(g.bc),'max-height:30%'):'');
+}
+// สติกเกอร์ Lot/Exp ดวงเล็ก: ชื่อยา (ถ้ามี) / Lot / Mfg / วันที่บรรจุ / Exp
+function renderLot(d){
+  return (d.name?B('nm','lnm',esc(d.name)):'')
+   +B('lt','',`Lot <b>${esc(d.lot)||'..........'}</b>`)
+   +(d.mfg?B('mf','',`Mfg <b>${esc(d.mfg)}</b>`):'')
+   +(d.pack?B('pk','',`บรรจุ <b>${esc(d.pack)}</b>`):'')
+   +B('ex','',`Exp <b>${esc(d.exp)||'..........'}</b>`);
+}
+function renderLabel(it){
+  LY=LY_OVR!==undefined?LY_OVR:(LAYOUT[it.type]||null);
+  const s=S(),cls={drug:'ld',pt:'lp',gen:'lg',lot:'ll'}[it.type];
+  const inner=it.type==='drug'?renderDrug(it.d,s):it.type==='pt'?renderPt(it.d,s):it.type==='lot'?renderLot(it.d):renderGen(it.d,s);
+  const style=it.type==='gen'?` style="text-align:${it.d.align}"`:'';
+  const out=`<div class="label ${cls}${LY?' custom':''}${$('#s_border').checked?' bordered':''}"${style}>${inner}</div>`;
+  LY=null;return out;
+}
+
+/* ================= FORM READERS ================= */
+const val=id=>($('#'+id).value||'').trim();
+function readDrug(){return{pname:val('d_name'),hn:val('d_hn'),date:val('d_date'),alg:val('d_alg'),name:val('d_drug'),str:val('d_str'),qty:val('d_qty'),ind:val('d_ind'),method:val('d_method'),dose:val('d_dose'),unit:val('d_unit'),ftype:$('#d_ftype').value,freq:val('d_freq'),meal:$('#d_meal').value,times:$$('#d_times input:checked').map(x=>x.value),warn:$$('#d_warn input:checked').map(x=>x.value),note:val('d_note')}}
+function readPt(){return{name:val('p_name'),hn:val('p_hn'),cid:val('p_cid'),age:val('p_age'),sex:$('#p_sex').value,right:val('p_right'),alg:val('p_alg'),extra:val('p_extra'),bc:$('#p_bc').value,showfac:$('#p_showfac').checked,showdate:$('#p_showdate').checked}}
+function readGen(){return{title:val('g_title'),l1:val('g_l1'),l2:val('g_l2'),l3:val('g_l3'),l4:val('g_l4'),bc:val('g_bc'),align:$('#g_align').value,tsize:$('#g_tsize').value,showfac:$('#g_showfac').checked,showdate:$('#g_showdate').checked}}
+function readLot(){return{name:val('l_name'),lot:val('l_lot'),exp:val('l_exp'),mfg:$('#l_mfgshow').checked?val('l_mfg'):'',pack:$('#l_packshow').checked?val('l_pack'):''}}
+const readers={drug:readDrug,pt:readPt,gen:readGen,lot:readLot};
+const TNAME={drug:'ฉลากยา',pt:'สติกเกอร์ชื่อผู้ป่วย',gen:'สติกเกอร์ทั่วไป',lot:'Lot / Exp'};
+const TPFX={drug:'d',pt:'p',gen:'g',lot:'l'};
+let curTab='drug';
+const current=()=>({type:curTab,d:readers[curTab](),copies:Math.max(1,+$('#'+TPFX[curTab]+'_copies').value||1)});
+$('#l_expd').addEventListener('change',e=>{const [y,m]=e.target.value.split('-');if(y){$('#l_exp').value=`${m}/${y}`;updatePreview()}});
+function lotBoxes(){$('#l_mfgbox').style.display=$('#l_mfgshow').checked?'':'none';$('#l_packbox').style.display=$('#l_packshow').checked?'':'none'}
+$('#l_mfgshow').addEventListener('change',lotBoxes);
+// ติ๊กวันที่บรรจุแล้วใส่วันนี้ให้เลย (วว/ดด/ปปปป แบบเดียวกับ Exp) แก้ไขได้
+const isoToDmy=s=>{const [y,m,d]=s.split('-');return `${d}/${m}/${y}`};
+$('#l_packshow').addEventListener('change',e=>{lotBoxes();if(e.target.checked&&!val('l_pack'))$('#l_pack').value=isoToDmy(todayISO());updatePreview()});
+$('#l_packd').addEventListener('change',e=>{if(e.target.value){$('#l_pack').value=isoToDmy(e.target.value);updatePreview()}});
+
+function fillDrug(d){
+  const set=(id,v)=>$('#'+id).value=v??'';
+  set('d_drug',d.name);set('d_str',d.str);set('d_qty',d.qty);set('d_ind',d.ind);set('d_method',d.method);set('d_dose',d.dose);set('d_unit',d.unit);set('d_freq',d.freq);
+  $('#d_ftype').value=d.ftype||'day';$('#d_meal').value=d.meal||'';
+  $$('#d_times input').forEach(x=>x.checked=(d.times||[]).includes(x.value));
+  // คำเตือนที่ระบบแนะนำ = คำเตือนของยานี้ในรายการยา (+ ที่เลือกไว้แล้ว ถ้าดึงกลับมาแก้จากคิว)
+  const db=d.name?drugs.find(x=>dkey(x)===dkey(d)):null;
+  renderWarnBoxes(d.warn||[],[...new Set([...(db?db.warn:[]),...(d.warn||[])])]);
+  pedRender();liqRender();updatePreview();
+}
+
+/* ================= คำนวณขนาดยาเด็ก ================= */
+// อ้างอิง: "ขนาดยาที่ใช้ในเด็ก" กลุ่มงานเภสัชกรรม รพ.อ่างทอง (ธ.ค. 2552) https://ath.moph.go.th/pharmacy/pediatricdose.pdf
+// conc = mg ต่อ 1 ml • mk = mg/kg/ครั้ง • mkd = mg/kg/วัน (หารด้วย n ครั้ง) • ml = ขนาดคงที่ (ml/ครั้ง) • mlkg = ml/kg/ครั้ง
+// age = [[อายุตั้งแต่, น้อยกว่า, กฎ]] ใช้กับยาที่เอกสารกำหนดตามช่วงอายุ
+const PED={
+ 'PARACETAMOL SYRUP':{conc:24,mk:[10,15],ftype:'hourprn',freq:'4-6',rule:'<12 ปี: 10-15 mg/kg/ครั้ง ทุก 4-6 ชม. เมื่อมีอาการ'},
+ 'IBUPROFEN SUSPENSION':{conc:20,mk:[5,10],ftype:'hourprn',freq:'6-8',maxDayMgKg:40,minAge:0.5,rule:'6 เดือน-12 ปี: 5-10 mg/kg/ครั้ง ทุก 6-8 ชม. (สูงสุด 40 mg/kg/วัน)'},
+ 'AMOXICILLIN DRY SYRUP':{conc:25,mkd:[20,50],n:3,maxDayMg:3000,rule:'20-50 mg/kg/วัน แบ่งให้ทุก 8 ชม. (สูงสุด 2-3 g/วัน)'},
+ 'AMOXICILLIN+CLAVULANATE (AUGMENTIN) SUSP.':{conc:80,mkd:[25,45],n:2,rule:'25-45 mg/kg/วัน (คิดตาม amoxicillin) แบ่ง 2 ครั้ง',caution:'เอกสารอ้างอิงเป็นสูตร 228.5 mg/5 ml — โปรแกรมคำนวณตาม amoxicillin 400 mg/5 ml ของสูตร 457 mg/5 ml'},
+ 'CHLORPHENIRAMINE SYRUP':{conc:0.4,mkd:[0.35,0.35],n:3,rule:'0.35 mg/kg/วัน แบ่ง 3-4 ครั้ง'},
+ 'CO-TRIMOXAZOLE SUSPENSION':{conc:8,mk:[4,4],n:2,rule:'4 mg/kg/ครั้ง (คิดตาม trimethoprim) ทุก 12 ชม.'},
+ 'DICLOXACILLIN DRY SYRUP':{conc:12.5,mkd:[12.5,25],n:4,maxDoseMg:250,rule:'น้ำหนัก < 40 กก.: 12.5-25 mg/kg/วัน แบ่ง 4 ครั้ง ก่อนอาหาร • > 40 กก.: 125-250 mg วันละ 4 ครั้ง'},
+ 'DOMPERIDONE SUSPENSION':{conc:1,mk:[0.2,0.4],n:3,rule:'0.2-0.4 mg/kg/ครั้ง วันละ 3 ครั้ง ก่อนอาหาร'},
+ 'ERYTHROMYCIN SYRUP':{conc:25,mkd:[30,50],n:4,rule:'30-50 mg/kg/วัน แบ่งให้ทุก 6-8 ชม.'},
+ 'SALBUTAMOL SYRUP (VENTOLIN)':{conc:0.4,mk:[0.1,0.1],n:4,maxDoseMg:2,rule:'0.1 mg/kg/ครั้ง ทุก 6 ชม. (สูงสุด 2 mg/ครั้ง)'},
+ 'GLYCERYL GUAIACOLATE (GUAIFENESIN) SYRUP':{conc:20,n:3,age:[[0,2,{mkd:[12,12]}],[2,6,{ml:[2.5,5]}],[6,12,{ml:[5,10]}]],rule:'< 2 ปี: 12 mg/kg/วัน แบ่ง 3-4 ครั้ง • 2-5 ปี: ½-1 ช้อนชา • 6-11 ปี: 1-2 ช้อนชา วันละ 3-4 ครั้ง'},
+ 'BROMHEXINE SYRUP':{n:3,age:[[0,2,{ml:[1.25,1.25]}],[2,5,{ml:[2.5,2.5]}],[5,10,{ml:[5,5]}],[10,99,{ml:[10,10]}]],rule:'< 2 ปี: 1.25 ml • 2-5 ปี: ½ ช้อนชา • 5-10 ปี: 1 ช้อนชา • > 10 ปี: 2 ช้อนชา วันละ 3-4 ครั้ง'},
+ 'MILK OF MAGNESIA (MOM)':{n:1,tm:['ก่อนนอน'],age:[[0,2,{mlkg:0.5}],[2,6,{ml:[5,15]}],[6,12,{ml:[15,30]}],[12,99,{ml:[30,60]}]],rule:'ยาระบาย: < 2 ปี 0.5 ml/kg/ครั้ง • 2-5 ปี 5-15 ml/วัน • 6-12 ปี 15-30 ml/วัน • ≥ 12 ปี 30-60 ml/วัน'},
+ 'MULTIVITAMIN SYRUP':{n:1,age:[[1,6,{ml:[5,5]}],[6,99,{ml:[5,10]}]],rule:'1-6 ปี: 1 ช้อนชา • > 6 ปี: 1-2 ช้อนชา วันละ 1 ครั้ง'},
+ 'SIMETHICONE DROPS':{n:3,age:[[0,2,{ml:[0.3,0.3]}],[2,12,{ml:[0.6,0.6]}]],rule:'< 2 ปี: 0.3 ml • 2-12 ปี: 0.6 ml วันละ 3-4 ครั้ง'},
+ 'NYSTATIN ORAL SUSPENSION':{n:4,age:[[0,1,{ml:[2,2]}]],rule:'ทารก: 2 ml วันละ 4 ครั้ง (ทารกคลอดก่อนกำหนด 1 ml)'},
+ 'ANTACID SUSPENSION':{n:4,age:[[0,12,{ml:[5,15]}]],rule:'เด็ก: 5-15 ml/ครั้ง วันละ 3-4 ครั้ง หลังอาหารและก่อนนอน'},
+};
+const TIMES_N={1:['เช้า'],2:['เช้า','เย็น'],3:['เช้า','กลางวัน','เย็น'],4:['เช้า','กลางวัน','เย็น','ก่อนนอน']};
+// ปัดเป็นทีละ 0.5 ml (ต่ำกว่า 1 ml ปัดทีละ 0.1 ml) ให้ตวงด้วยไซริงค์ได้จริง
+const roundMl=v=>v<1?Math.round(v*10)/10:Math.round(v*2)/2;
+const fmtNum=v=>(+v.toFixed(2)).toString();
+const TSP={1.25:'¼',2.5:'½',3.75:'¾',5:'1',7.5:'1½',10:'2',12.5:'2½',15:'3'};
+const tspText=ml=>TSP[ml]?` (${TSP[ml]} ช้อนชา)`:'';
+/* ---------- ปริมาณยาน้ำ: เลือกเป็นช้อนชาหรือซีซี ---------- */
+let LIQ=load('liqMode','tsp');
+const LIQ_OPTS={tsp:[1.25,2.5,3.75,5,7.5,10,15],cc:[0.5,1,1.5,2,2.5,3,4,5,6,7.5,10,15]};
+const isLiquid2=()=>/^(ช้อนชา|ช้อนโต๊ะ|ซีซี)/.test(val('d_unit'))||/SYRUP|SUSP|DROPS|MIXTURE|ELIXIR|ยาน้ำ|^M\. /i.test(val('d_drug'));
+// รูปแบบที่พิมพ์บนฉลาก: ช้อนชา → "½ ช้อนชา (2.5 ซีซี)" • ซีซี → "2.5 ซีซี (½ ช้อนชา)"
+function liqFormat(ml){return LIQ==='tsp'&&TSP[ml]?{dose:TSP[ml],unit:`ช้อนชา (${fmtNum(ml)} ซีซี)`}:{dose:fmtNum(ml),unit:'ซีซี'+tspText(ml)}}
+function liqRender(){
+  const show=isLiquid2()&&!/^(ทา|หยอด|ป้าย|พ่น|สูด|เหน็บ|สอด)/.test(val('d_method'));
+  $('#liqBox').style.display=show?'':'none';if(!show)return;
+  $$('#liqBox .seg button').forEach(b=>b.classList.toggle('on',b.dataset.m===LIQ));
+  const cur=val('d_dose')+'|'+val('d_unit');
+  $('#liqBtns').innerHTML=LIQ_OPTS[LIQ].map(ml=>{const f=liqFormat(ml),on=cur===f.dose+'|'+f.unit;
+    return `<button type="button" class="btn-o${on?' on':''}" onclick="liqApply(${ml})">${LIQ==='tsp'?`${TSP[ml]} ช้อนชา<small>${fmtNum(ml)} ซีซี</small>`:`${fmtNum(ml)} ซีซี${TSP[ml]?`<small>${TSP[ml]} ช้อนชา</small>`:''}`}</button>`}).join('');
+}
+function liqMode(m){
+  LIQ=m;save('liqMode',m);
+  // แปลงค่าที่กรอกไว้แล้วเป็นหน่วยใหม่ (ถ้าอ่านค่าเป็นซีซีได้)
+  const mm=val('d_unit').match(/([\d.]+) ซีซี/)||(/^ซีซี/.test(val('d_unit'))&&[0,val('d_dose')]);
+  if(mm&&+mm[1]){const f=liqFormat(+mm[1]);$('#d_dose').value=f.dose;$('#d_unit').value=f.unit;updatePreview()}
+  liqRender();
+}
+function liqApply(ml){const f=liqFormat(ml);$('#d_dose').value=f.dose;$('#d_unit').value=f.unit;liqRender();updatePreview()}
+['d_drug','d_unit','d_dose','d_method'].forEach(i=>$('#'+i).addEventListener('input',liqRender));
+const pedKey=()=>val('d_drug').toUpperCase();
+function pedCalc(p,w,age){
+  let r=p;
+  if(p.age){
+    if(isNaN(age))return{err:'กรุณากรอกอายุ'};
+    const b=p.age.find(([a,z])=>age>=a&&age<z);
+    if(!b)return{err:'เอกสารอ้างอิงไม่มีขนาดยาสำหรับอายุนี้'};
+    r={...p,...b[2]};
+  }
+  if(p.minAge&&!isNaN(age)&&age<p.minAge)return{err:'เอกสารแนะนำใช้ในเด็กอายุตั้งแต่ 6 เดือนขึ้นไป'};
+  if(r.ml)return{lo:r.ml[0],hi:r.ml[1],how:'ขนาดตามช่วงอายุ'};
+  if(isNaN(w)||w<=0)return{err:'กรุณากรอกน้ำหนัก'};
+  if(r.mlkg)return{lo:r.mlkg*w,hi:r.mlkg*w,how:`${r.mlkg} ml/kg × ${w} กก.`};
+  let lo,hi,how;
+  const rng=([a,b])=>a===b?`${a}`:`${a}-${b}`;
+  if(r.mk){lo=r.mk[0]*w;hi=r.mk[1]*w;how=`${rng(r.mk)} mg/kg/ครั้ง × ${w} กก. = ${rng([fmtNum(lo),fmtNum(hi)])} mg/ครั้ง`}
+  else{lo=r.mkd[0]*w/r.n;hi=r.mkd[1]*w/r.n;how=`${rng(r.mkd)} mg/kg/วัน × ${w} กก. ÷ ${r.n} ครั้ง = ${rng([fmtNum(lo),fmtNum(hi)])} mg/ครั้ง`}
+  const warn=[];
+  if(p.maxDoseMg&&hi>p.maxDoseMg){hi=p.maxDoseMg;lo=Math.min(lo,hi);warn.push(`จำกัดไม่เกิน ${p.maxDoseMg} mg/ครั้ง ตามเอกสาร`)}
+  if(p.maxDayMg&&hi*(p.n||4)>p.maxDayMg)warn.push(`ขนาดรวมต่อวันเกิน ${p.maxDayMg} mg — พิจารณาลดขนาด`);
+  if(p.maxDayMgKg)warn.push(`ขนาดรวมไม่เกิน ${fmtNum(p.maxDayMgKg*w)} mg/วัน (${fmtNum(p.maxDayMgKg*w/r.conc)} ml/วัน)`);
+  if(w>40)warn.push('น้ำหนักเกิน 40 กก. พิจารณาใช้ขนาดผู้ใหญ่หรือยาเม็ด');
+  return{lo:lo/r.conc,hi:hi/r.conc,how,warn};
+}
+function pedRender(){
+  const p=PED[pedKey()];$('#pedBox').style.display=p?'':'none';if(!p)return;
+  $('#pedRule').innerHTML=`<b>ขนาดยาตามเอกสาร:</b> ${esc(p.rule)}`+(p.caution?`<div class="ped-warn">⚠ ${esc(p.caution)}</div>`:'');
+  const w=parseFloat($('#ped_w').value),age=parseFloat($('#ped_age').value),c=pedCalc(p,w,age);
+  if(c.err){$('#pedOut').innerHTML=`<div class="ped-res hint">${esc(c.err)}</div>`;return}
+  // ตัวเลือกที่ปัดแล้วต้องอยู่ในช่วงขนาดยา (ปัดค่าต่ำขึ้น ปัดค่าสูงลง) ถ้าช่วงแคบมากใช้ค่าที่ใกล้ที่สุด
+  const st=v=>v<1?0.1:0.5,up=v=>Math.ceil(v/st(v)-1e-9)*st(v),dn=v=>Math.floor(v/st(v)+1e-9)*st(v);
+  let opts=[up(c.lo),roundMl((c.lo+c.hi)/2),dn(c.hi)].filter(v=>v>0&&v>=c.lo-1e-9&&v<=c.hi+1e-9);
+  if(!opts.length)opts=[roundMl(c.lo)];
+  opts=[...new Set(opts.map(v=>+v.toFixed(2)))].sort((a,b)=>a-b);
+  $('#pedOut').innerHTML=`<div class="ped-res">${c.how?esc(c.how)+' → ':''}<b>${fmtNum(c.lo)}${c.hi!==c.lo?' – '+fmtNum(c.hi):''} ml/ครั้ง</b></div>`
+    +(c.warn||[]).map(x=>`<div class="ped-warn">⚠ ${esc(x)}</div>`).join('')
+    +`<div class="bar">${opts.map(v=>`<button type="button" class="btn-o" onclick="pedApply(${v})">ใช้ ${fmtNum(v)} ml${tspText(v)}</button>`).join('')}</div>`;
+}
+function pedApply(ml){
+  const p=PED[pedKey()],w=val('ped_w');
+  const f=liqFormat(ml);$('#d_dose').value=f.dose;$('#d_unit').value=f.unit;
+  if(p.ftype){$('#d_ftype').value=p.ftype;$('#d_freq').value=p.freq;$$('#d_times input').forEach(x=>x.checked=false)}
+  else{$('#d_ftype').value='day';$('#d_freq').value=p.n;const tm=p.tm||TIMES_N[p.n]||[];$$('#d_times input').forEach(x=>x.checked=tm.includes(x.value))}
+  if(w){const n=$('#d_note'),t=`น้ำหนัก ${w} กก.`;n.value=/น้ำหนัก [\d.]+ กก\./.test(n.value)?n.value.replace(/น้ำหนัก [\d.]+ กก\./,t):(n.value?n.value+' • ':'')+t}
+  updatePreview();toast(`ใส่ขนาดยา ${fmtNum(ml)} ml แล้ว — ตรวจทานก่อนพิมพ์`);
+}
+['ped_w','ped_age'].forEach(i=>$('#'+i).addEventListener('input',pedRender));
+$('#d_drug').addEventListener('input',pedRender);
+function renderWarnBoxes(sel,base=sel){
+  const box=w=>`<label><input type="checkbox" value="${esc(w)}"${sel.includes(w)?' checked':''}>${esc(w)}</label>`;
+  const rest=WARNS.filter(w=>!base.includes(w));
+  $('#d_warn').innerHTML=`<div class="wsug"><div class="hint" style="margin-bottom:4px">✅ คำเตือนของยานี้ (ระบบเลือกให้อัตโนมัติ — ติ๊กออกได้ถ้าไม่ต้องการ)</div>`
+    +(base.length?`<div class="chk">${base.map(box).join('')}</div>`:'<div class="hint">— ยานี้ยังไม่มีคำเตือนในระบบ —</div>')+`</div>`
+    +`<details><summary>➕ เลือกคำเตือนอื่นเพิ่ม (${rest.length} ข้อ)</summary><div class="chk">${rest.map(box).join('')}</div></details>`;
+}
+function clearDrug(){fillDrug({});['d_note','d_search'].forEach(i=>$('#'+i).value='');$('#d_copies').value=1;updatePreview()}
+function clearForm(p){$$(`[id^="${p}"]`).forEach(e=>{if(e.type==='checkbox')return;if(e.tagName==='SELECT')e.selectedIndex=0;else if(e.type==='number')e.value=1;else e.value=''});$('#p_bc').value='hn';updatePreview()}
+
+$('#d_search').addEventListener('input',e=>{
+  const v=e.target.value.trim().toLowerCase();const d=drugs.find(x=>dlabel(x).toLowerCase()===v);
+  if(d){fillDrug(d);e.target.value='';toast('โหลดข้อมูลยา '+dlabel(d))}
+});
+$('#d_search').addEventListener('keydown',e=>{
+  if(e.key!=='Enter')return;const v=e.target.value.trim().toLowerCase();if(!v)return;
+  const d=drugs.find(x=>dlabel(x).toLowerCase().includes(v));if(d){fillDrug(d);e.target.value='';toast('โหลดข้อมูลยา '+dlabel(d))}else toast('ไม่พบยา')
+});
+$('#p_dob').addEventListener('change',e=>{
+  const b=new Date(e.target.value),n=new Date();if(isNaN(b))return;
+  let y=n.getFullYear()-b.getFullYear(),m=n.getMonth()-b.getMonth();if(n.getDate()<b.getDate())m--;if(m<0){y--;m+=12}
+  $('#p_age').value=y>0?`${y} ปี`+(y<6&&m?` ${m} เดือน`:''):`${m} เดือน`;updatePreview();
+});
+
+function saveDrugDefault(){
+  const d=readDrug();if(!d.name)return toast('กรุณากรอกชื่อยา');
+  const rec={name:d.name,str:d.str,unit:d.unit,method:d.method,dose:d.dose,ftype:d.ftype,freq:d.freq,meal:d.meal,times:d.times,qty:d.qty,ind:d.ind,warn:d.warn};
+  const i=drugs.findIndex(x=>dkey(x)===dkey(rec));
+  if(i>=0)drugs[i]=rec;else drugs.push(rec);
+  drugs.sort((a,b)=>a.name.localeCompare(b.name,'th'));save('drugs69v2',drugs);refreshDrugList();
+  toast(i>=0?'อัปเดตข้อมูลยาแล้ว':'เพิ่มยาใหม่ในรายการแล้ว');
+}
+
+/* ================= GENERAL PRESETS ================= */
+const GP=[
+ ['ข้อความอิสระ',{}],
+ ['หลอดเก็บเลือด / สิ่งส่งตรวจ',{title:'ชื่อ-สกุล',l1:'HN:            อายุ:',l2:'การตรวจ: FBS / HbA1c / Lipid / Cr',l3:'วันที่เก็บ: '+thDate(todayISO())+'   เวลา:',tsize:'1.2',align:'left'}],
+ ['วันเปิดขวดวัคซีน / ยา',{title:'ชื่อวัคซีน/ยา',l1:'Lot: ',l2:'**เปิดขวด:** '+thDate(todayISO())+'  เวลา ......',l3:'**ใช้ได้ถึง:** ..............',l4:'ผู้เปิด: ',tsize:'1.2',align:'left'}],
+ ['แฟ้มครอบครัว',{title:'บ้านเลขที่ ...  หมู่ ...',l1:'หัวหน้าครอบครัว: ',l2:'เลขที่แฟ้ม: ',tsize:'1.6'}],
+ ['บัตรนัด',{title:'📅 นัดครั้งต่อไป',l1:'ชื่อ: ',l2:'**วันที่:** ..............  เวลา ......',l3:'เพื่อ: ',l4:'กรุณานำบัตรและยาเดิมมาด้วย',tsize:'1.2',align:'left',showfac:true}],
+ ['ป้ายตู้ยา / ชั้นวาง',{title:'PARACETAMOL 500 mg',l1:'Exp: ........   Lot: ........',tsize:'1.6'}],
+ ['ยาใกล้หมดอายุ',{title:'⚠ ยาใกล้หมดอายุ',l1:'**ใช้ก่อน**',l2:'Exp: ..............',tsize:'1.6'}],
+ ['ยาหมดอายุ / ห้ามใช้',{title:'⛔ ห้ามใช้',l1:'ยาหมดอายุ / รอทำลาย',tsize:'2.2'}],
+ ['ยาความเสี่ยงสูง (High Alert)',{title:'⚠ HIGH ALERT DRUG',l1:'**ยาที่ต้องระมัดระวังสูง**',l2:'ตรวจสอบซ้ำก่อนใช้ทุกครั้ง',tsize:'1.6'}],
+ ['ขยะติดเชื้อ',{title:'☣ ขยะติดเชื้อ',l1:'วันที่: '+thDate(todayISO()),tsize:'2.2',showfac:true}],
+ ['ครุภัณฑ์ / ทรัพย์สิน',{title:'',l1:'เลขครุภัณฑ์: ',l2:'ชื่อ: ',l3:'วันที่ได้รับ: ',tsize:'1.2',align:'left',showfac:true}],
+];
+$('#g_preset').innerHTML=GP.map((p,i)=>`<option value="${i}">${p[0]}</option>`).join('');
+$('#g_preset').addEventListener('change',e=>{
+  const p=GP[e.target.value][1];
+  ['title','l1','l2','l3','l4','bc'].forEach(k=>$('#g_'+k).value=p[k]||'');
+  $('#g_tsize').value=p.tsize||'1.6';$('#g_align').value=p.align||'center';
+  $('#g_showfac').checked=!!p.showfac;$('#g_showdate').checked=!!p.showdate;updatePreview();
+});
+
+/* ================= PAPER ================= */
+const PRESETS={
+ roll:[['80x50','80×50 มม. — ฉลากยามาตรฐาน',80,50],['lot89x48','Lot/Exp 2×3 ดวง (ม้วนกว้าง 89 มม. ส่วนดวงยาว 48 มม.)',41.5,15.4,2,2.5,1.75,3,0.9,0],['70x50','70×50 มม.',70,50],['100x75','100×75 มม. — ฉลากใหญ่',100,75],['100x50','100×50 มม.',100,50],['60x40','60×40 มม.',60,40],['50x30','50×30 มม. — ชื่อผู้ป่วย',50,30],['50x25','50×25 มม.',50,25],['40x30','40×30 มม.',40,30],['38x25','38×25 มม. — หลอดเลือด',38,25],['custom','กำหนดเอง',0,0]],
+ a4:[['a24','A4 24 ดวง (3×8) 70×37 มม.',70,37,3,8,0,0],['a21','A4 21 ดวง (3×7) 70×42.3 มม.',70,42.3,3,7,0,0],['a14','A4 14 ดวง (2×7) 99.1×38.1 มม.',99.1,38.1,2,7,2.5,0],['a8','A4 8 ดวง (2×4) 99.1×67.7 มม.',99.1,67.7,2,4,2.5,0],['a40','A4 40 ดวง (4×10) 48.5×25.4 มม.',48.5,25.4,4,10,0,0],['a65','A4 65 ดวง (5×13) 38.1×21.2 มม.',38.1,21.2,5,13,0,0],['a12','A4 12 ดวง (2×6) 105×48 มม.',105,48,2,6,0,0],['custom','กำหนดเอง',0,0,0,0,0,0]]
+};
+// แต่ละประเภทสติกเกอร์จำขนาดกระดาษของตัวเอง
+const PDEF={mode:'roll',preset:'80x50',w:80,h:50,cols:3,rows:8,gx:0,gy:0,ox:0,oy:0,fs:'1',border:false};
+let papers=load('papers',null)||{drug:{...PDEF},pt:{...PDEF,preset:'50x30',w:50,h:30},gen:{...PDEF,preset:'50x30',w:50,h:30}};
+// Lot/Exp: 1 แผ่น (80×50 มม.) มี 2 คอลัมน์ × 3 แถว
+// ขนาดจริงของม้วน: แผ่น 89×52 มม. ดวง 41.5×15.4 มม. (กรอบสีฟ้าด้านในประมาณ 40×14 มม.)
+// 1 หน้า = 1 แผ่น 89×52 มม. มี 2 คอลัมน์ × 3 แถว
+// วัดจากหน้าทดสอบจริง: ส่วนดวง 48 มม. (3×15.4 + 2×0.9) + ช่องว่างระหว่างแผ่น ~3 มม. = ระยะต่อแผ่น ~51 มม.
+// เครื่องจับช่องว่างแล้วเริ่มพิมพ์ที่ขอบบนของดวงแถวแรก หน้าจึงไม่ต้องมีขอบบน-ล่าง
+const LOT_PAPER={...PDEF,preset:'lot89x48',w:41.5,h:15.4,rcols:2,rgx:2.5,rmx:1.75,rrows:3,rgy:0.9,rmy:0,ink:'heavy',oy:0,rtrim:0.5};
+// ปรับค่าที่บันทึกไว้จากเวอร์ชันก่อน (ขนาดแผ่นเดิมคลาดจากของจริง) ให้เป็นขนาดจริง โดยคงความเข้ม/ขนาดตัวอักษรที่ผู้ใช้ตั้งไว้
+if(!papers.lot||['40x15x2','40x15x6','lotrow89','lot89x52'].includes(papers.lot.preset))papers.lot={...LOT_PAPER,...(papers.lot?{ink:papers.lot.ink||'heavy',fs:papers.lot.fs||'1',border:papers.lot.border}:{})};
+// ปรับครั้งเดียวตามผลหน้าทดสอบจริง: ภาพขึ้นสูงไป ~1.5 มม. และหน้ายาวคร่อมช่องว่างระหว่างแผ่น
+save('papers',papers);
+// ขนาดแผ่นของม้วน = ดวง×จำนวน + ช่องว่างระหว่างดวง + ขอบ
+const rc_=()=>Math.max(1,+paper.rcols||1),rr_=()=>Math.max(1,+paper.rrows||1),isGrid=()=>rc_()>1||rr_()>1;
+const rollPageW=()=>isGrid()?+(rc_()*paper.w+(rc_()-1)*(+paper.rgx||0)+2*(+paper.rmx||0)).toFixed(2):paper.w;
+// ระยะที่ลดความยาวหน้าลง (ค่าเริ่มต้น 1 มม.) กันหน้าพิมพ์ยาวเกินแผ่นจริงจนเครื่องป้อนแผ่นว่างเพิ่ม
+const rollShift=()=>{const x=+paper.ox||0,y=+paper.oy||0;return x||y?`transform:translate(${x}mm,${y}mm);`:''};
+const rtrim=()=>paper.rtrim===undefined?1:Math.max(0,+paper.rtrim||0);
+const rollPageH=()=>isGrid()?+(rr_()*paper.h+(rr_()-1)*(+paper.rgy||0)+2*(+paper.rmy||0)).toFixed(2):paper.h;
+function updRoll(){
+  $$('.rollonly').forEach(e=>e.style.display=paper.mode==='roll'?'':'none');
+  $$('.rmulti').forEach(e=>e.style.display=paper.mode==='roll'&&isGrid()?'':'none');
+  $('#s_rpage').value=`${rollPageW()} × ${rollPageH()} มม. (${rc_()*rr_()} ดวง/แผ่น)`;
+}
+['rcols','rrows','rgx','rgy','rmx','rmy','rtrim'].forEach(k=>$('#s_'+k).addEventListener('input',e=>{paper[k]=+e.target.value||0;if(k==='rcols'||k==='rrows')paper[k]=Math.max(1,paper[k]);updRoll();savePaper()}));
+let paper=papers.drug;
+function fillPresetSel(){$('#s_preset').innerHTML=PRESETS[paper.mode].map(p=>`<option value="${p[0]}">${p[1]}</option>`).join('');$('#s_preset').value=paper.preset}
+function paperToUI(){
+  $('#s_mode').value=paper.mode;fillPresetSel();
+  ['w','h','cols','rows','gx','gy','ox','oy'].forEach(k=>$('#s_'+k).value=paper[k]);
+  $('#s_fs').value=paper.fs;$('#s_border').checked=paper.border;$('#s_ink').value=paper.ink||'bold';
+  $$('.a4only').forEach(e=>e.style.display=paper.mode==='a4'?'':'none');
+  ['rgx','rgy','rmx','rmy'].forEach(k=>$('#s_'+k).value=paper[k]||0);$('#s_rtrim').value=rtrim();$('#s_rcols').value=rc_();$('#s_rrows').value=rr_();updRoll();
+  applyVars();
+}
+// ความเข้ม: เพิ่มน้ำหนักตัวอักษร + เส้นขอบตัวอักษรบางๆ ให้เครื่องพิมพ์ความร้อนพิมพ์ได้เข้มขึ้น
+const INK={normal:[400,700,'0'],bold:[600,800,'0.15px'],heavy:[700,800,'0.35px']};
+function applyVars(){
+  const r=document.documentElement.style,k=INK[paper.ink||'bold'];
+  r.setProperty('--lw',paper.w+'mm');r.setProperty('--lh',paper.h+'mm');r.setProperty('--fs',paper.fs);
+  r.setProperty('--fw',k[0]);r.setProperty('--fwb',k[1]);r.setProperty('--stroke',k[2]);
+}
+$('#s_mode').addEventListener('change',e=>{paper.mode=e.target.value;const p=PRESETS[paper.mode][0];applyPreset(p);paperToUI();savePaper()});
+$('#s_preset').addEventListener('change',e=>{const p=PRESETS[paper.mode].find(x=>x[0]===e.target.value);if(p[0]!=='custom')applyPreset(p);else paper.preset='custom';paperToUI();savePaper()});
+function applyPreset(p){paper.preset=p[0];paper.w=p[2];paper.h=p[3];if(paper.mode==='a4'){paper.cols=p[4];paper.rows=p[5];paper.gx=p[6];paper.gy=p[7]}else if(p[0]!=='custom'){paper.rcols=p[4]||1;paper.rgx=p[5]||0;paper.rmx=p[6]||0;paper.rrows=p[7]||1;paper.rgy=p[8]||0;paper.rmy=p[9]||0}}
+['w','h','cols','rows','gx','gy','ox','oy'].forEach(k=>$('#s_'+k).addEventListener('input',e=>{paper[k]=+e.target.value||0;if(['w','h','cols','rows','gx','gy'].includes(k)){paper.preset='custom';$('#s_preset').value='custom'}applyVars();savePaper()}));
+$('#s_fs').addEventListener('change',e=>{paper.fs=e.target.value;applyVars();savePaper()});
+$('#s_ink').addEventListener('change',e=>{paper.ink=e.target.value;applyVars();savePaper()});
+$('#s_border').addEventListener('change',e=>{paper.border=e.target.checked;savePaper()});
+function savePaper(){save('papers',papers);updatePreview()}
+
+/* ================= PREVIEW ================= */
+// ย่อตัวอักษรอัตโนมัติจนข้อความพอดีดวง (ไม่ให้ข้อความถูกตัด)
+function fitLabel(l){
+  let s=parseFloat(getComputedStyle(l).fontSize);
+  for(let i=0;i<25&&l.scrollHeight>l.clientHeight+1;i++){s*=0.95;l.style.fontSize=s+'px'}
+}
+let pvMode=load('pvMode','sheet');
+const isSheet=()=>paper.mode==='a4'||isGrid();
+const perSheet=()=>paper.mode==='a4'?paper.cols*paper.rows:rc_()*rr_();
+function setPv(m){pvMode=m;save('pvMode',m);updatePreview()}
+function showPreview(it){
+  if(pvMode==='sheet'&&isSheet())return showSheets([it]);
+  const pv=$('#preview');pv.classList.remove('pv-sheet');pv.innerHTML=renderLabel(it);
+  const l=pv.firstElementChild;fitLabel(l);
+  l.style.zoom=Math.min(2.4,Math.max(200,pv.clientWidth-40)/(paper.w*3.78)).toFixed(2);
+}
+// แสดงเป็นแผ่นตามที่จะพิมพ์จริง (ไม่รวมค่าเลื่อนภาพ เพราะเป็นค่าชดเชยของเครื่องพิมพ์)
+const PV_MAX_SHEETS=6;
+function showSheets(items){
+  const per=perSheet(),skip=paper.mode==='a4'?Math.min(per-1,Math.max(0,(+$('#s_start').value||1)-1)):0;
+  const total=items.reduce((a,it)=>a+(+it.copies||1),0),sheets=Math.ceil((total+skip)/per);
+  const cap=Math.min(sheets,PV_MAX_SHEETS)*per,slots=Array(skip).fill('<div class="slot"></div>');
+  for(const it of items){const h=renderLabel(it);for(let i=0;i<(+it.copies||1)&&slots.length<cap;i++)slots.push(h)}
+  while(slots.length<cap)slots.push('<div class="slot"></div>');
+  let html=`<div class="pv-sum">รวม ${total} ดวง = ${sheets} แผ่น (แผ่นละ ${per} ดวง)${sheets>PV_MAX_SHEETS?` • แสดง ${PV_MAX_SHEETS} แผ่นแรก`:''}</div>`;
+  for(let k=0;k*per<cap;k++){
+    const chunk=slots.slice(k*per,(k+1)*per),n=chunk.filter(s=>!s.includes('class="slot"')).length;
+    html+=`<div class="sheet-wrap"><div class="sheet-cap">แผ่นที่ ${k+1}/${sheets}${n<per?` • ใช้ ${n} จาก ${per} ดวง`:''}</div>${paper.mode==='a4'?a4PageHTML(chunk):rollSheetHTML(chunk,rollPageH(),'')}</div>`;
+  }
+  const pv=$('#preview');pv.classList.add('pv-sheet');pv.innerHTML=html;
+  // ดวงที่ข้อความเหมือนกันใช้ขนาดตัวอักษรเดียวกัน ไม่ต้องวัดซ้ำทุกดวง
+  const seen=new Map();
+  pv.querySelectorAll('.label').forEach(l=>{const k=l.innerHTML;if(seen.has(k))l.style.fontSize=seen.get(k);else{fitLabel(l);seen.set(k,l.style.fontSize)}});
+  const z=Math.min(2.4,Math.max(200,pv.clientWidth-40)/((paper.mode==='a4'?210:rollPageW())*3.78)).toFixed(2);
+  pv.querySelectorAll('.roll-page,.a4-page').forEach(p=>p.style.zoom=z);
+}
+function previewQueueSheets(){
+  if(!isSheet())return toast('ขนาดนี้พิมพ์หน้าละ 1 ดวง ไม่มีมุมมองเป็นแผ่น');
+  const mine=queue.filter(it=>it.type===curTab);
+  if(!mine.length)return toast('คิวของแท็บนี้ว่าง');
+  showSheets(mine);toast('แสดงคิวเป็นแผ่น — แก้ไขฟอร์มเมื่อไหร่จะกลับมาแสดงรายการที่กำลังกรอก');
+}
+function updPvSeg(){
+  const sg=$('#pvSeg');sg.style.display=isSheet()?'':'none';
+  sg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.m===pvMode));
+}
+function updatePreview(){showPreview(current());updPsum();updPvSeg()}
+// สรุปขนาดกระดาษบนหัวกรอบ (เห็นได้แม้พับกรอบไว้)
+function updPsum(){const g=paper.mode==='roll'&&isGrid()?` • ${rc_()*rr_()} ดวง/แผ่น`:'';$('#psum').textContent=paper.mode==='a4'?`A4 • ${paper.w}×${paper.h} มม. • ${paper.cols*paper.rows} ดวง`:`ม้วน • ${paper.w}×${paper.h} มม.${g}`}
+// จำว่าเปิด/พับกรอบขนาดกระดาษไว้
+$('#pcard').open=load('pcardOpen',false);$('#pcard').addEventListener('toggle',e=>save('pcardOpen',e.target.open));
+document.addEventListener('input',e=>{if(e.target.closest('.pane'))updatePreview()});
+document.addEventListener('change',e=>{if(e.target.closest('.pane'))updatePreview()});
+window.addEventListener('resize',updatePreview);
+
+/* ================= QUEUE ================= */
+let queue=load('queue',[]);
+const qdesc=it=>it.type==='drug'?`${it.d.pname||'(ไม่ระบุชื่อ)'} — ${it.d.name} ${it.d.str}`:it.type==='pt'?`${it.d.name} ${it.d.hn?'HN '+it.d.hn:''}`:it.type==='lot'?`${it.d.name?it.d.name+' — ':''}Lot ${it.d.lot} Exp ${it.d.exp}`:(it.d.title||it.d.l1||'(ว่าง)').replace(/\*\*/g,'');
+function renderQueue(){
+  const n=queue.reduce((a,b)=>a+(+b.copies||1),0);
+  $('#qcount').textContent=queue.length?`(${queue.length} รายการ, ${n} ดวง)`:'';
+  $('#queue').innerHTML=queue.length?queue.map((it,i)=>`<div class="qi"><span class="tag">${{drug:'ฉลากยา',pt:'ชื่อผู้ป่วย',gen:'ทั่วไป',lot:'Lot/Exp'}[it.type]}</span>${noUsage(it)?'<span class="tag warn">ไม่มีวิธีใช้</span>':''}<span class="t" title="${esc(qdesc(it))}">${esc(qdesc(it))}</span>×<input type="number" min="1" value="${it.copies}" onchange="queue[${i}].copies=Math.max(1,+this.value||1);saveQ()"><button onclick="previewQ(${i})" title="ดูตัวอย่าง">👁</button><button onclick="editQ(${i})" title="แก้ไข">✏️</button><button class="btn-d" onclick="queue.splice(${i},1);saveQ()">✕</button></div>`).join(''):'<div class="empty">ยังไม่มีรายการในคิว</div>';
+}
+function saveQ(){save('queue',queue);renderQueue()}
+// ไม่มีวิธีใช้ หรือเป็นยาที่มีหน่วยแต่ยังไม่ได้กรอก "ครั้งละ" (ยาน้ำเด็ก/ขนาดตามแพทย์สั่ง)
+const noUsage=it=>it.type==='drug'&&(!it.d.method||(!it.d.dose&&!!it.d.unit));
+// ดึงรายการจากคิวกลับมาแก้ในฟอร์ม
+function editQ(i){
+  const it=queue.splice(i,1)[0],d=it.d;saveQ();switchTab(it.type);
+  if(it.type==='drug'){
+    $('#d_name').value=d.pname||'';$('#d_hn').value=d.hn||'';$('#d_date').value=d.date||todayISO();$('#d_alg').value=d.alg||'';$('#d_note').value=d.note||'';
+    fillDrug(d);$('#d_copies').value=it.copies;
+  }else{
+    const p=TPFX[it.type]+'_';
+    Object.entries(d).forEach(([k,v])=>{const el=$('#'+p+k);if(!el)return;if(el.type==='checkbox')el.checked=!!v;else el.value=v??''});
+    $('#'+p+'copies').value=it.copies;
+    if(it.type==='lot'){$('#l_mfgshow').checked=!!d.mfg;$('#l_packshow').checked=!!d.pack;lotBoxes()}
+  }
+  updatePreview();toast('นำกลับมาแก้ไขแล้ว — แก้เสร็จกด "เพิ่มลงคิว" อีกครั้ง');
+}
+function previewQ(i){showPreview(queue[i]);toast('แสดงตัวอย่างรายการที่ '+(i+1))}
+function valid(it){
+  if(it.type==='drug'&&!it.d.name){toast('กรุณาเลือก/กรอกชื่อยา');return false}
+  if(it.type==='pt'&&!it.d.name){toast('กรุณากรอกชื่อผู้ป่วย');return false}
+  if(it.type==='lot'&&!it.d.lot&&!it.d.exp){toast('กรุณากรอก Lot หรือ Exp');return false}
+  if(noUsage(it)&&!confirm('ยานี้ยังไม่ได้ระบุวิธีใช้ หรือยังไม่ได้กรอก "ครั้งละ" (เช่น ยาน้ำเด็กที่ต้องคำนวณตามน้ำหนัก)\nต้องการดำเนินการต่อหรือไม่?'))return false;
+  return true;
+}
+function addQueue(t){
+  const it=current();if(!valid(it))return;queue.push(it);saveQ();toast('เพิ่มลงคิวแล้ว ('+queue.length+' รายการ)');
+  if(t==='drug'){clearDrug();$('#d_search').focus()}
+}
+function addBatch(){
+  const base=readPt(),copies=Math.max(1,+$('#p_copies').value||1);let n=0;
+  $('#p_batch').value.split(/\r?\n/).forEach(line=>{
+    if(!line.trim())return;const c=line.split(/\t|,/).map(x=>x.trim());
+    queue.push({type:'pt',copies,d:{...base,name:c[0]||'',hn:c[1]||'',cid:c[2]||'',age:c[3]||'',right:c[4]||'',sex:'',alg:'',extra:''}});n++;
+  });
+  if(!n)return toast('ไม่มีรายชื่อ');saveQ();$('#p_batch').value='';toast(`เพิ่ม ${n} รายชื่อลงคิวแล้ว`);
+}
+function clearQueue(){if(queue.length&&confirm('ล้างคิวพิมพ์ทั้งหมด?')){queue=[];saveQ()}}
+
+/* ===== รับรายการ Lot/Exp จากระบบคลังยา =====
+ * เปิดจากปุ่มในระบบ: ระบบส่งรายการมาใน window.STK_JOB → stkReceive ใส่คิวให้พร้อมพิมพ์
+ * เปิดจากไฟล์ในเครื่อง: วางข้อความคั่น Tab · ไฟล์ CSV ที่ระบบส่งออก · หรือคัดลอกจาก Excel
+ * มีแถวหัวตาราง → จับคอลัมน์จากชื่อหัว · ไม่มี → เรียง ชื่อ, Lot, Exp, จำนวนดวง */
+function splitRow(line){
+  if(line.indexOf('\t')>-1)return line.split('\t').map(x=>x.trim());
+  const out=[];let cur='',q=false;               // CSV ที่มีเครื่องหมายคำพูดครอบ (ชื่อยามีจุลภาค)
+  for(let i=0;i<line.length;i++){const c=line[i];
+    if(q){if(c==='"'&&line[i+1]==='"'){cur+='"';i++}else if(c==='"')q=false;else cur+=c}
+    else if(c==='"')q=true;else if(c===','){out.push(cur.trim());cur=''}else cur+=c}
+  out.push(cur.trim());return out;
+}
+function parseLotText(text){
+  const lines=String(text||'').replace(/^\uFEFF/,'').split(/\r?\n/).filter(l=>l.trim()&&!/^#/.test(l.trim()));
+  if(!lines.length)return [];
+  let col={name:0,lot:1,exp:2,copies:3},start=0;
+  const h=splitRow(lines[0]).map(x=>x.toLowerCase());
+  if(h.some(x=>/^lot/.test(x))){              // มีหัวตาราง
+    const f=re=>h.findIndex(x=>re.test(x));
+    col={name:f(/ชื่อ|name|รายการ/),lot:f(/^lot/),exp:f(/^exp$|^exp[^_]|วันหมดอายุ/),copies:f(/จำนวน|copies|qty/)};
+    if(col.exp<0)col.exp=f(/exp/);
+    start=1;
+  }
+  const g=(c,i)=>i>=0&&i<c.length?c[i]:'';
+  return lines.slice(start).map(l=>{const c=splitRow(l);
+    return{name:g(c,col.name),lot:g(c,col.lot),exp:g(c,col.exp),copies:Math.max(1,Math.min(999,parseInt(g(c,col.copies),10)||1))};
+  }).filter(r=>r.lot||r.exp);
+}
+const lotItem=r=>({type:'lot',copies:Math.max(1,Math.min(999,+r.copies||1)),d:{name:r.name||'',lot:r.lot||'',exp:r.exp||'',mfg:'',pack:''}});
+function addLotBatch(){
+  const rows=parseLotText($('#l_batch').value);
+  if(!rows.length)return toast('ไม่พบรายการ — วางข้อความจากระบบคลังยาก่อน');
+  rows.forEach(r=>queue.push(lotItem(r)));
+  saveQ();$('#l_batch').value='';
+  const n=rows.reduce((a,b)=>a+b.copies,0);
+  toast(`เพิ่ม ${rows.length} รายการ (${n} ดวง) ลงคิวแล้ว — กด 🖨️ พิมพ์คิวได้เลย`);
+}
+function readLotFile(inp){
+  const f=inp.files&&inp.files[0];if(!f)return;
+  const r=new FileReader();
+  r.onload=()=>{$('#l_batch').value=r.result;inp.value='';addLotBatch()};
+  r.readAsText(f,'utf-8');
+}
+/** รายการจากปุ่มในระบบ: แทนคิว Lot/Exp เดิม กันพิมพ์ชุดก่อนซ้ำ · ฉลากประเภทอื่นในคิวคงไว้ */
+function stkReceive(rows){
+  const items=(rows||[]).map(lotItem).filter(it=>it.d.lot||it.d.exp);
+  if(!items.length)return;
+  queue=queue.filter(it=>it.type!=='lot').concat(items);
+  saveQ();switchTab('lot');
+  const n=items.reduce((a,b)=>a+b.copies,0),b=$('#l_recv');
+  b.style.display='';
+  b.innerHTML=`<b>📥 รับจากระบบคลังยา ${items.length} รายการ รวม ${n} ดวง</b> <span class="hint">อยู่ในคิวพิมพ์แล้ว ตรวจขนาดกระดาษในตัวอย่าง แล้วกดพิมพ์ได้เลย</span>
+    <div class="bar"><button class="btn-p" onclick="printQueue()">🖨️ พิมพ์ ${n} ดวง</button><button onclick="previewQueueSheets()">👁️ ดูเป็นแผ่นก่อน</button></div>`;
+  previewQueueSheets();
+}
+
+/* ================= PRINT ================= */
+function rollSheetHTML(cells,ph,sh){
+  return `<div class="roll-page" style="width:${rollPageW()}mm;height:${ph}mm"><div style="${sh}padding:${+paper.rmy||0}mm ${+paper.rmx||0}mm;display:grid;grid-template-columns:repeat(${rc_()},${paper.w}mm);grid-auto-rows:${paper.h}mm;column-gap:${+paper.rgx||0}mm;row-gap:${+paper.rgy||0}mm;align-content:start">${cells.join('')}</div></div>`;
+}
+function a4PageHTML(cells){
+  const gw=paper.cols*paper.w+(paper.cols-1)*paper.gx,gh=paper.rows*paper.h+(paper.rows-1)*paper.gy;
+  const left=(210-gw)/2+(+paper.ox||0),top=(297-gh)/2+(+paper.oy||0);
+  return `<div class="a4-page"><div class="a4-grid" style="left:${left}mm;top:${top}mm;grid-template-columns:repeat(${paper.cols},${paper.w}mm);grid-auto-rows:${paper.h}mm;column-gap:${paper.gx}mm;row-gap:${paper.gy}mm">${cells.join('')}</div></div>`;
+}
+function doPrint(items){
+  const labels=[];items.forEach(it=>{for(let i=0;i<(+it.copies||1);i++)labels.push(renderLabel(it))});
+  if(!labels.length)return toast('ไม่มีรายการให้พิมพ์');
+  let html='',page='';
+  if(paper.mode==='roll'){
+    // ม้วนแบบหลายดวงต่อแผ่น: 1 หน้า = 1 แผ่น เรียงซ้าย→ขวา บน→ล่าง
+    const pw=rollPageW(),ph=+Math.max(5,rollPageH()-rtrim()).toFixed(2);
+    // เลื่อนภาพทั้งหน้า (ox/oy) เพื่อชดเชยตำแหน่งที่เครื่องพิมพ์วางคลาด โดยไม่เปลี่ยนขนาดหน้า
+    const sh=rollShift();
+    if(isGrid()){
+      const per=rc_()*rr_();
+      for(let i=0;i<labels.length;i+=per)html+=rollSheetHTML(labels.slice(i,i+per),ph,sh);
+    }else html=labels.map(l=>`<div class="roll-page" style="height:${ph}mm"><div style="${sh}">${l}</div></div>`).join('');
+    page=`@page{size:${pw}mm ${ph}mm;margin:0}`;
+  }else{
+    const per=paper.cols*paper.rows,skip=Math.min(per-1,Math.max(0,(+$('#s_start').value||1)-1));
+    const slots=Array(skip).fill('<div></div>').concat(labels);
+    for(let i=0;i<slots.length;i+=per)html+=a4PageHTML(slots.slice(i,i+per));
+    page='@page{size:A4 portrait;margin:0}';
+  }
+  const pa=$('#printArea');pa.innerHTML=html;$('#pageStyle').textContent=page;
+  // แสดงชั่วคราวนอกจอเพื่อวัดขนาดแล้วย่อตัวอักษรให้พอดีก่อนพิมพ์
+  pa.style.cssText='display:block;position:absolute;left:-10000px;top:0';pa.querySelectorAll('.label').forEach(fitLabel);pa.style.cssText='';
+  setTimeout(()=>window.print(),80);
+}
+// หน้าทดสอบ: เส้นขอบหน้า + ไม้บรรทัดทุก 1 มม. (ตัวเลขทุก 10 มม.) + กรอบช่องดวงตามที่ตั้งค่าไว้
+function printTestPage(){
+  const pw=rollPageW(),ph=+Math.max(5,rollPageH()-rtrim()).toFixed(2),mx=+paper.rmx||0,my=+paper.rmy||0,gx=+paper.rgx||0,gy=+paper.rgy||0;
+  let s=`<rect x="0.15" y="0.15" width="${pw-0.3}" height="${ph-0.3}" fill="none" stroke="#000" stroke-width="0.3"/>`;
+  for(let x=0;x<=pw;x++){const L=x%10===0?3:x%5===0?2:1;s+=`<line x1="${x}" y1="0" x2="${x}" y2="${L}" stroke="#000" stroke-width="0.15"/>`;if(x%10===0&&x>0&&x<pw-2)s+=`<text x="${x}" y="5.2" font-size="2" text-anchor="middle">${x}</text>`}
+  for(let y=0;y<=ph;y++){const L=y%10===0?3:y%5===0?2:1;s+=`<line x1="0" y1="${y}" x2="${L}" y2="${y}" stroke="#000" stroke-width="0.15"/>`;if(y%10===0&&y>0&&y<ph-2)s+=`<text x="4" y="${y+0.7}" font-size="2">${y}</text>`}
+  let n=0;
+  for(let r=0;r<rr_();r++)for(let c=0;c<rc_();c++){
+    const x=mx+c*(paper.w+gx),y=my+r*(paper.h+gy);n++;
+    s+=`<rect x="${x}" y="${y}" width="${paper.w}" height="${paper.h}" fill="none" stroke="#000" stroke-width="0.25" stroke-dasharray="1 0.7"/><text x="${x+paper.w/2}" y="${y+paper.h/2+1.2}" font-size="3.5" font-weight="700" text-anchor="middle">${n}</text>`;
+  }
+  // พิมพ์หลายแผ่นต่อเนื่องในงานเดียว (มีเลขแผ่นกำกับ) เพื่อดูว่าตำแหน่งคลาดสะสมทีละแผ่นหรือไม่
+  const cnt=Math.min(5,Math.max(1,+$('#s_tpn').value||1));let html='';
+  for(let k=1;k<=cnt;k++)html+=`<div class="roll-page" style="width:${pw}mm;height:${ph}mm"><svg style="display:block;${rollShift()}" width="${pw}mm" height="${ph}mm" viewBox="0 0 ${pw} ${ph}" font-family="Sarabun,Tahoma,sans-serif">${s}<text x="${pw/2}" y="${ph-1.2}" font-size="1.8" text-anchor="middle">แผ่นที่ ${k}/${cnt} • หน้า ${pw}×${ph} มม. • ดวง ${paper.w}×${paper.h} • ช่องว่าง ${gx}/${gy} • ขอบ ${mx}/${my} • เลื่อน ${+paper.ox||0}/${+paper.oy||0}</text></svg></div>`;
+  $('#printArea').innerHTML=html;
+  $('#pageStyle').textContent=`@page{size:${pw}mm ${ph}mm;margin:0}`;
+  setTimeout(()=>window.print(),80);
+}
+function printNow(t){const it=current();if(valid(it))doPrint([it])}
+// พิมพ์เฉพาะรายการประเภทเดียวกับแท็บปัจจุบัน เพราะแต่ละประเภทใช้ขนาดกระดาษต่างกัน
+function printQueue(){
+  const mine=queue.filter(it=>it.type===curTab),others=queue.length-mine.length;
+  if(!mine.length)return toast(others?'คิวของแท็บนี้ว่าง — สลับไปแท็บที่มีรายการเพื่อพิมพ์':'ไม่มีรายการให้พิมพ์');
+  const bad=mine.filter(noUsage).length;
+  if(bad&&!confirm(`มีฉลากยา ${bad} รายการที่ยังไม่มีวิธีใช้ (ป้ายแดงในคิว)\nต้องการพิมพ์ต่อหรือไม่?`))return;
+  if(others)toast(`พิมพ์เฉพาะ${$('#ptype').textContent} — ยังมีประเภทอื่นอีก ${others} รายการ (สลับแท็บเพื่อพิมพ์)`);
+  doPrint(mine);
+}
+window.addEventListener('afterprint',()=>{$('#printArea').innerHTML=''});
+
+/* ================= DRUG MANAGER ================= */
+function openDrugMgr(){renderDrugTable();openModal('drugs')}
+function renderDrugTable(){
+  const f=($('#dfilter').value||'').toLowerCase();$('#dcount').textContent=drugs.length;
+  $('#dtbody').innerHTML=drugs.map((d,i)=>({d,i})).filter(({d})=>(dlabel(d)+d.ind).toLowerCase().includes(f)).map(({d,i})=>`<tr><td><b>${esc(d.name)}</b><br><span class="hint">${esc(d.ind)}</span></td><td>${esc(d.str)}</td><td style="font-size:13px">${!d.method?'<span class="nomatch">ขนาดยาตามแพทย์สั่ง — กรอกทุกครั้ง</span>':dirHTML(d)+(!d.dose&&d.unit?' <span class="nomatch">กรอก "ครั้งละ" ทุกครั้ง</span>':'')}</td><td style="white-space:nowrap"><button onclick="useDrug(${i})">ใช้</button> <button class="btn-d" onclick="delDrug(${i})">ลบ</button></td></tr>`).join('');
+}
+$('#dfilter').addEventListener('input',renderDrugTable);
+function useDrug(i){fillDrug(drugs[i]);closeModal();switchTab('drug')}
+function delDrug(i){if(confirm('ลบ '+dlabel(drugs[i])+' ออกจากรายการ?')){drugs.splice(i,1);save('drugs69v2',drugs);refreshDrugList();renderDrugTable()}}
+function resetDrugs(){if(confirm('คืนค่ารายการยาเริ่มต้น? (ยาที่เพิ่มเองจะหายไป)')){drugs=seedDrugs();save('drugs69v2',drugs);refreshDrugList();renderDrugTable()}}
+function exportDrugs(){
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({drugs,fac:$('#fac').value,tel:$('#tel').value,papers,layouts:LAYOUT},null,1)],{type:'application/json'}));
+  a.download='รายการยา-สติกเกอร์-'+todayISO()+'.json';a.click();
+}
+$('#dimport').addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f)return;const r=new FileReader();
+  r.onload=()=>{try{const j=JSON.parse(r.result);const list=Array.isArray(j)?j:j.drugs;if(!Array.isArray(list))throw 0;
+    drugs=list;save('drugs69v2',drugs);if(j.fac){$('#fac').value=j.fac;$('#tel').value=j.tel||'';saveFac()}
+    /* ไฟล์ที่ส่งออกจากรุ่นใหม่มีขนาดกระดาษและตำแหน่งข้อความด้วย */
+    if(j.papers&&j.papers[curTab]){Object.keys(j.papers).forEach(k=>{papers[k]=j.papers[k]});paper=papers[curTab];save('papers',papers);paperToUI()}
+    if(j.layouts){Object.keys(LAYOUT).forEach(k=>delete LAYOUT[k]);Object.assign(LAYOUT,j.layouts);save('layouts',LAYOUT);updLayoutTag()}
+    updatePreview();
+    refreshDrugList();renderDrugTable();toast('นำเข้า '+list.length+' รายการแล้ว')}catch(err){alert('ไฟล์ไม่ถูกต้อง')}};
+  r.readAsText(f,'utf-8');e.target.value='';
+});
+
+/* ================= จัดตำแหน่งข้อความ ================= */
+// ตำแหน่งเก็บเป็น % ของขนาดดวง แยกตามประเภทสติกเกอร์ (บันทึกในเครื่องนี้)
+const BLOCK_NAMES={
+ drug:{hd:'หัวฉลาก (หน่วยบริการ/วันที่)',pt:'ชื่อผู้ป่วย / HN',alg:'แพ้ยา',dn:'ชื่อยา / จำนวน',ind:'ข้อบ่งใช้',dir:'วิธีใช้',tm:'ไอคอนมื้ออาหาร / เวลา',nt:'หมายเหตุ',wn:'คำเตือน'},
+ pt:{sm:'หน่วยบริการ / วันที่',nm:'ชื่อผู้ป่วย',hn:'HN / อายุ / เพศ',cid:'เลขบัตรประชาชน',right:'สิทธิการรักษา',extra:'ข้อความเพิ่ม',alg:'แพ้ยา',bc:'บาร์โค้ด'},
+ gen:{sm:'หน่วยบริการ / วันที่',tt:'หัวเรื่อง',l1:'บรรทัดที่ 1',l2:'บรรทัดที่ 2',l3:'บรรทัดที่ 3',l4:'บรรทัดที่ 4',bc:'บาร์โค้ด'},
+ lot:{nm:'ชื่อยา',lt:'Lot',mf:'Mfg (วันผลิต)',pk:'วันที่บรรจุ',ex:'Exp (วันหมดอายุ)'}};
+const SAMPLE={
+ drug:{pname:'ชื่อ-สกุล ผู้ป่วย',hn:'0000000',alg:'(ตัวอย่าง) ยาที่แพ้',name:'ชื่อยา',str:'500 mg',qty:'20 เม็ด',ind:'ข้อบ่งใช้ของยา',method:'รับประทาน',dose:'1',unit:'เม็ด',freq:'3',meal:'หลังอาหาร',times:['เช้า','กลางวัน','เย็น'],note:'หมายเหตุ',warn:['คำเตือนของยา']},
+ pt:{name:'ชื่อ-สกุล ผู้ป่วย',hn:'0000000',cid:'1234567890123',age:'45 ปี',sex:'ชาย',right:'UC (บัตรทอง)',extra:'ข้อความเพิ่ม',alg:'(ตัวอย่าง) ยาที่แพ้',bc:'hn',showfac:true,showdate:true},
+ gen:{title:'หัวเรื่อง',l1:'บรรทัดที่ 1',l2:'บรรทัดที่ 2',l3:'บรรทัดที่ 3',l4:'บรรทัดที่ 4',bc:'ABC123',showfac:true,showdate:true},
+ lot:{name:'ชื่อยา',lot:'A12345',exp:'12/2027',mfg:'01/2025',pack:'04/11/2026'}};
+// ตำแหน่งที่จัดไว้ก่อนมีช่องวันที่บรรจุ: วางช่องใหม่ไว้ใต้ Exp เพื่อไม่ให้ทับกับส่วนอื่น
+if(LAYOUT.lot&&LAYOUT.lot.ex&&!LAYOUT.lot.pk){const e=LAYOUT.lot.ex;LAYOUT.lot.pk={...e,y:Math.min(+(e.y+e.h).toFixed(2),78)}}
+let ED=null;
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+function updLayoutTag(){$('#lyTag').textContent=LAYOUT[curTab]?'(ใช้ตำแหน่งที่กำหนดเอง)':''}
+function openLayout(){
+  const t=curTab,d={...readers[t]()};
+  Object.entries(SAMPLE[t]).forEach(([k,v])=>{const c=d[k];if(c===undefined||c===''||c===false||(Array.isArray(c)&&!c.length))d[k]=v});
+  ED={type:t,item:{type:t,d,copies:1},lay:LAYOUT[t]?JSON.parse(JSON.stringify(LAYOUT[t])):null,sel:null};
+  $('#lyType').textContent=TNAME[t]+` (${paper.w}×${paper.h} มม.)`;
+  openModal('layout');
+  if(!ED.lay){
+    // เริ่มจากตำแหน่งของการจัดวางอัตโนมัติ แล้ววัดเป็น %
+    edRender(null);const l=$('#lyStage .label');ED.lay={};
+    l.querySelectorAll('.blk').forEach(b=>{ED.lay[b.dataset.k]={x:+(b.offsetLeft/l.clientWidth*100).toFixed(2),y:+(b.offsetTop/l.clientHeight*100).toFixed(2),w:+(b.offsetWidth/l.clientWidth*100).toFixed(2),h:+(b.offsetHeight/l.clientHeight*100).toFixed(2),fs:100}});
+  }
+  edRender(ED.lay);
+}
+function edRender(lay){
+  LY_OVR=lay;EDITING=true;const html=renderLabel(ED.item);EDITING=false;LY_OVR=undefined;
+  const st=$('#lyStage');st.innerHTML=html;const l=st.firstElementChild;
+  const z=Math.min(3.2,(st.clientWidth-20)/l.offsetWidth);ED.z=z;
+  l.style.transform=`scale(${z})`;l.style.transformOrigin='0 0';st.style.height=(l.offsetHeight*z+20)+'px';
+  if(!lay)return;
+  l.querySelectorAll('.blk').forEach(b=>{b.classList.add('ed');b.classList.toggle('sel',b.dataset.k===ED.sel);b.insertAdjacentHTML('beforeend','<i class="rh"></i>')});
+  edPanel();
+}
+function edPanel(){
+  const names=BLOCK_NAMES[ED.type];
+  $('#lyList').innerHTML=Object.keys(ED.lay).map(k=>{const p=ED.lay[k];return `<div class="lyrow${ED.sel===k?' sel':''}" onclick="edSelect('${k}')"><input type="checkbox"${p.hide?'':' checked'} title="แสดง/ซ่อน" onclick="event.stopPropagation();ED.lay['${k}'].hide=!this.checked;edRender(ED.lay)"><span>${esc(names[k]||k)}</span><select title="ขนาดตัวอักษร" onclick="event.stopPropagation()" onchange="ED.lay['${k}'].fs=+this.value;edRender(ED.lay)">${[60,70,80,90,100,110,125,150,175,200,250].map(v=>`<option value="${v}"${(p.fs||100)===v?' selected':''}>${v}%</option>`).join('')}</select></div>`}).join('');
+}
+function edSelect(k){ED.sel=k;$$('#lyStage .blk').forEach(b=>b.classList.toggle('sel',b.dataset.k===k));$$('#lyList .lyrow').forEach((r,i)=>r.classList.toggle('sel',Object.keys(ED.lay)[i]===k))}
+$('#lyStage').addEventListener('pointerdown',e=>{
+  const b=e.target.closest('.blk.ed');if(!b||!ED)return;e.preventDefault();
+  const k=b.dataset.k,p=ED.lay[k],l=b.parentElement,W=l.clientWidth,H=l.clientHeight,z=ED.z,rs=e.target.classList.contains('rh'),sx=e.clientX,sy=e.clientY,o={...p};
+  edSelect(k);
+  const mv=ev=>{
+    const dx=(ev.clientX-sx)/z/W*100,dy=(ev.clientY-sy)/z/H*100;
+    if(rs){p.w=+clamp(o.w+dx,5,110).toFixed(2);b.style.width=p.w+'%';if(k==='bc'){p.h=+clamp(o.h+dy,3,100).toFixed(2);b.style.height=p.h+'%'}}
+    else{p.x=+clamp(o.x+dx,-5,100).toFixed(2);p.y=+clamp(o.y+dy,-5,100).toFixed(2);b.style.left=p.x+'%';b.style.top=p.y+'%'}
+  };
+  const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up)};
+  addEventListener('pointermove',mv);addEventListener('pointerup',up);
+});
+document.addEventListener('keydown',e=>{
+  if(!ED||!ED.sel||!$('#m-layout').classList.contains('on')||!/^Arrow/.test(e.key)||/INPUT|SELECT/.test(document.activeElement.tagName))return;
+  e.preventDefault();const p=ED.lay[ED.sel],st=e.shiftKey?2:0.5;
+  if(e.key==='ArrowLeft')p.x-=st;if(e.key==='ArrowRight')p.x+=st;if(e.key==='ArrowUp')p.y-=st;if(e.key==='ArrowDown')p.y+=st;
+  p.x=+p.x.toFixed(2);p.y=+p.y.toFixed(2);
+  const b=$(`#lyStage .blk[data-k="${ED.sel}"]`);if(b){b.style.left=p.x+'%';b.style.top=p.y+'%'}
+});
+function edSave(){LAYOUT[ED.type]=ED.lay;save('layouts',LAYOUT);ED=null;closeModal();updLayoutTag();updatePreview();toast('บันทึกตำแหน่งข้อความแล้ว')}
+function edReset(){
+  if(!confirm('กลับไปใช้การจัดวางอัตโนมัติ? (ตำแหน่งที่จัดไว้จะหายไป)'))return;
+  delete LAYOUT[ED.type];save('layouts',LAYOUT);ED=null;closeModal();updLayoutTag();updatePreview();toast('กลับเป็นการจัดวางอัตโนมัติแล้ว');
+}
+
+/* ================= UI ================= */
+function openModal(id){$('#m-'+id).classList.add('on')}
+function closeModal(){$$('.modal').forEach(m=>m.classList.remove('on'))}
+$$('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)closeModal()}));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
+function switchTab(t){curTab=t;paper=papers[t];paperToUI();updLayoutTag();$('#ptype').textContent=TNAME[t];$$('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t===t));$$('.pane').forEach(x=>x.classList.toggle('on',x.id==='p-'+t));save('tab',t);updatePreview()}
+$$('.tab').forEach(x=>x.addEventListener('click',()=>switchTab(x.dataset.t)));
+function saveFac(){save('fac',{fac:$('#fac').value,tel:$('#tel').value});updatePreview()}
+['fac','tel'].forEach(i=>$('#'+i).addEventListener('input',saveFac));
+
+/* ================= INIT ================= */
+const fs=load('fac',{fac:'',tel:''});$('#fac').value=fs.fac;$('#tel').value=fs.tel;
+/* ยังไม่เคยตั้งชื่อหน่วยในเครื่องนี้ → ใช้ชื่อหน่วยบริการจากระบบ */
+if(!fs.fac&&/^http/.test(location.protocol))fetch('/api',{method:'POST',headers:{'content-type':'application/json'},body:'{"fn":"getLoginInfo","args":[]}'}).then(r=>r.json()).then(r=>{const i=r.data||{};if(r.ok&&i.orgName&&i.orgName!==i.appName&&!$('#fac').value){$('#fac').value=i.orgName.replace('โรงพยาบาลส่งเสริมสุขภาพตำบล','รพ.สต.');updatePreview()}}).catch(()=>{});
+$('#d_date').value=todayISO();
+renderWarnBoxes([]);refreshDrugList();paperToUI();renderQueue();
+switchTab(load('tab','drug'));
+if(window.STK_JOB)stkReceive(window.STK_JOB);
+</script>
+</body>
+</html>

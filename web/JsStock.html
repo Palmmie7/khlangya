@@ -1,0 +1,3458 @@
+<script>
+/* ===================== บันทึกเป็นชุด ===================== */
+var BATCH = { mode: 'IN', rows: [], header: {} };
+var DRAFT_KEY_BASE = 'kakoa_batch_draft_v1';
+/* ร่างแยกตามคลัง — สลับคลังแล้วร่างไม่ปนกัน (คลังยาใช้คีย์เดิม ร่างที่ค้างอยู่ไม่หาย) */
+function draftKey() { return DRAFT_KEY_BASE + (APP.store && APP.store !== 'คลังยา' ? '_' + storeKey() : ''); }
+
+function initBatchPage() {
+  veil(true, 'กำลังเตรียมข้อมูล', 'โหลดทะเบียนยาและยอดคงเหลือ');
+  Promise.all([call('getItems'), call('getAllAvailableLots')]).then(function (r) {
+    APP.items = r[0] || [];
+    APP.lots = r[1] || {};
+    veil(false);
+    restoreDraft();
+    renderBatchHeader();
+    renderBatchRows();
+    /* มาจากปุ่มรับเข้า/เบิกจ่ายในหน้าแรก */
+    var want = APP.batchWant;
+    APP.batchWant = '';
+    if (want && want !== BATCH.mode) setBatchMode(want);
+  }).catch(function (e) { veil(false); alertError(e); });
+
+  document.querySelectorAll('.mode-btn').forEach(function (b) {
+    b.onclick = function () { setBatchMode(b.getAttribute('data-mode')); };
+  });
+}
+
+function setBatchMode(mode) {
+  if (BATCH.rows.length && mode !== BATCH.mode) {
+    confirmBox('เปลี่ยนโหมด?', 'รายการที่กรอกค้างไว้ ' + BATCH.rows.length + ' แถวจะถูกล้าง', 'เปลี่ยนโหมด', '#d97706')
+      .then(function (ok) { if (ok) applyMode(mode); });
+    return;
+  }
+  applyMode(mode);
+}
+
+function applyMode(mode) {
+  BATCH.mode = mode;
+  BATCH.rows = []; BATCH.reqId = '';
+  BATCH.header = {};
+  document.querySelectorAll('.mode-btn').forEach(function (b) {
+    b.classList.toggle('on', b.getAttribute('data-mode') === mode);
+  });
+  renderBatchHeader();
+  renderBatchRows();
+  saveDraft();
+}
+
+/* ---------- ส่วนหัวของแต่ละโหมด ---------- */
+function renderBatchHeader() {
+  var h = '';
+  var common = '<div class="col-md-3"><label class="form-label req" for="bh-date">วันที่ทำรายการ</label>' +
+    '<input type="date" class="form-control" id="bh-date" value="' + todayISO() + '"></div>';
+
+  if (BATCH.mode === 'IN') {
+    h = '<div class="sec-title"><i class="fas fa-file-invoice text-success"></i> หัวใบจ่าย-โอนสินค้า (ใบเบิกที่ได้รับของ)</div>' +
+      '<div class="sec-sub mb-3">กรอกตามเอกสารใบจ่ายที่แนบมากับของ เพื่อให้ตัวเลขในระบบตรงกับกระดาษทุกช่อง ' +
+      'ราคาและจำนวนต่อหน่วยบรรจุกรอกแยกรายรอบได้ เพราะแต่ละรอบอาจเปลี่ยนบริษัทหรือรูปแบบบรรจุ</div>' +
+      '<div class="row g-3">' +
+      '<div class="col-md-3"><label class="form-label" for="bh-issueno">เลขที่ใบจ่าย</label>' +
+      '<input class="form-control" id="bh-issueno" placeholder="เช่น 69/0912" oninput="inHeadChanged()"></div>' +
+      '<div class="col-md-3"><label class="form-label" for="bh-issuedate">วันที่ใบจ่าย</label>' +
+      '<input type="date" class="form-control" id="bh-issuedate" value="' + todayISO() + '"></div>' +
+      '<div class="col-md-3"><label class="form-label" for="bh-docno">เลขที่ใบขอเบิก</label>' +
+      '<input class="form-control" id="bh-docno" placeholder="เช่น บ.2569/001"></div>' +
+      common +
+      '<div class="col-md-4"><label class="form-label" for="bh-source">รับจาก (หน่วยจ่าย)</label>' +
+      '<input class="form-control" id="bh-source" value="' + esc(APP.cfg.supplier) + '"></div>' +
+      '<div class="col-md-3"><label class="form-label" for="bh-intype">ประเภทการรับ</label>' +
+      '<select class="form-select" id="bh-intype">' +
+      APP.cfg.inTypes.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="col-md-5"><label class="form-label">มูลค่ารวมตามใบจ่าย (ระบบคำนวณให้)</label>' +
+      '<div class="form-control total-box" id="bh-total">0.00 บาท</div></div>' +
+      '</div>';
+  } else if (BATCH.mode === 'OUT') {
+    var outOpts = APP.cfg.outTypes.filter(function (t) { return APP.cfg.lossTypes.indexOf(t) === -1; });
+    h = '<div class="sec-title"><i class="fas fa-arrow-up t-out"></i> ข้อมูลการเบิกจ่าย</div>' +
+      '<div class="sec-sub mb-3">หมดอายุ ชำรุด สูญหาย ต้องใช้โหมดตัดจำหน่ายเพราะต้องมีเอกสารอนุมัติ</div>' +
+      '<div class="row g-3">' + common +
+      '<div class="col-md-4"><label class="form-label" for="bh-outtype">ประเภทการตัดจ่าย</label>' +
+      '<select class="form-select" id="bh-outtype" onchange="renderBatchRows()">' +
+      outOpts.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="col-md-5"><label class="form-label" for="bh-dest">' + (APP.store === 'คลังยา' ? 'จ่ายให้ / หน่วยงานปลายทาง' : 'จ่ายให้จุดบริการ') + '</label>' +
+      '<input class="form-control" id="bh-dest" list="bh-dest-list" value="' + esc(APP.store === 'คลังยา' ? 'ใช้ใน รพ.สต.' : '') + '"' +
+      (APP.store === 'คลังยา' ? '' : ' placeholder="เลือกหรือพิมพ์ เช่น ห้องทำแผล"') + '>' +
+      '<datalist id="bh-dest-list">' + destPoints().map(function (d) { return '<option value="' + esc(d) + '">'; }).join('') + '</datalist>' +
+      (APP.store === 'คลังยา' ? '' : '<div class="hint mt-1">เบิกเข้าจุดบริการเป็นรอบ (รายสัปดาห์/รายเดือน) ไม่ต้องลงรายผู้ป่วย — รายงานแยกตามจุดได้</div>') +
+      '</div></div>';
+  } else if (BATCH.mode === 'COUNT') {
+    h = '<div class="sec-title"><i class="fas fa-clipboard-check text-warning"></i> ข้อมูลรอบตรวจนับ</div>' +
+      '<div class="sec-sub mb-3">โหลดรายการทั้งหมวดแล้วกรอกยอดนับจริง ระบบคิดผลต่างให้ทันที</div>' +
+      '<div class="row g-3">' +
+      '<div class="col-md-3"><label class="form-label req" for="bh-month">รอบเดือนที่ตรวจนับ</label>' +
+      '<input type="month" class="form-control" id="bh-month" value="' + thisMonthISO() + '"></div>' + common +
+      '<div class="col-md-6 d-flex align-items-end">' +
+      '<div class="danger-box w-100"><label class="d-flex gap-2 align-items-start mb-0" style="cursor:pointer">' +
+      '<input type="checkbox" class="form-check-input mt-1" id="bh-adjust" onchange="countAdjustToggle()">' +
+      '<span><b>ปรับยอดคลังตามผลนับด้วย</b><br><span class="hint">' +
+      'ค่าเริ่มต้นคือบันทึกผลนับอย่างเดียว ถ้าติ๊กช่องนี้ระบบจะสร้างรายการปรับยอดให้ และสำรองข้อมูลอัตโนมัติก่อนปรับ</span></span>' +
+      '</label></div></div>' +
+      /* ยอดที่นับได้น้อยกว่าระบบ — บันทึกเป็นเบิกใช้ (ขึ้นทะเบียนเบิกจ่าย) หรือสูญหาย/นับขาด */
+      '<div class="col-12" id="bh-short-box" style="display:none"><div class="count-short">' +
+      '<div class="cs-q"><i class="fas fa-arrow-down-wide-short me-1"></i> ยอดที่นับได้<b>น้อยกว่า</b>ระบบ บันทึกเป็น</div>' +
+      '<label class="cs-opt"><input type="radio" name="bh-short" value="use" class="form-check-input"' + (APP.store === 'คลังยา' ? '' : ' checked') +
+      ' onchange="countAdjustToggle()"><span><b>เบิกใช้</b> — ขึ้นใน<b>ทะเบียนเบิกจ่าย</b>และรายงานเบิกจ่ายประจำเดือน ' +
+      '<span class="hint">เหมาะกับของที่ไม่ได้ลงจ่ายทุกครั้ง นับแล้วถือว่าส่วนที่หายไปคือที่ใช้ไป · ไม่ต้องใส่เหตุผล</span></span></label>' +
+      '<label class="cs-opt"><input type="radio" name="bh-short" value="lost" class="form-check-input"' + (APP.store === 'คลังยา' ? ' checked' : '') +
+      ' onchange="countAdjustToggle()"><span><b>สูญหาย/นับขาด</b> — นับเป็นมูลค่าสูญเสีย ' +
+      '<span class="hint">เหมาะกับของที่ลงจ่ายทุกครั้งอยู่แล้ว ผลต่างจึงเป็นของหาย · ต้องใส่เหตุผลทุกแถว</span></span></label>' +
+      '<div class="cs-dest" id="bh-usedest-box"><label class="form-label form-label-sm mb-1" for="bh-usedest">จ่ายให้ (ขึ้นในช่องผู้เบิกของทะเบียน)</label>' +
+      '<input class="form-control form-control-sm" id="bh-usedest" list="bh-dest-list2" value="' + esc(APP.store === 'คลังยา' ? 'ใช้ใน รพ.สต.' : 'ใช้ในหน่วยบริการ') + '">' +
+      '<datalist id="bh-dest-list2">' + destPoints().map(function (d) { return '<option value="' + esc(d) + '">'; }).join('') + '</datalist></div>' +
+      '<div class="hint mt-1">Lot ที่หมดอายุแล้วบันทึกเป็นสูญหาย/นับขาดเสมอ · ยอดที่นับได้<b>มากกว่า</b>ระบบบันทึกเป็นรับเข้าปรับยอดเหมือนเดิม</div>' +
+      '</div></div>' +
+      '<div class="col-12"><div class="count-cta">' +
+      '<div><b><i class="fas fa-print me-1"></i> ยังไม่ได้เดินนับ?</b>' +
+      '<div class="hint">พิมพ์ใบตรวจนับไปถือนับที่ชั้นวางก่อน มียอดตามระบบพิมพ์มาให้เทียบ ' +
+      'และเว้นช่องยอดนับจริงไว้ให้เขียนมือ แล้วค่อยกลับมากรอกที่หน้านี้</div></div>' +
+      '<button class="btn btn-sm btn-soft" onclick="openCountSheet()">' +
+      '<i class="fas fa-clipboard-list me-1"></i> ใบตรวจนับ</button>' +
+      '</div></div></div>';
+  } else if (BATCH.mode === 'DISPOSAL') {
+    h = '<div class="sec-title"><i class="fas fa-file-circle-xmark text-danger"></i> หัวเอกสารใบตัดจำหน่าย</div>' +
+      '<div class="sec-sub mb-3">หนึ่งใบครอบคลุมได้หลายรายการ ไม่ต้องกรอกเลขเอกสารซ้ำทุกบรรทัด</div>' +
+      '<div class="row g-3">' +
+      '<div class="col-md-3"><label class="form-label" for="bh-docno2">เลขที่เอกสาร</label>' +
+      '<input class="form-control" id="bh-docno2" placeholder="เว้นว่างให้ระบบออกเลขให้"></div>' +
+      '<div class="col-md-3"><label class="form-label req" for="bh-docdate">วันที่เอกสาร</label>' +
+      '<input type="date" class="form-control" id="bh-docdate" value="' + todayISO() + '"></div>' +
+      '<div class="col-md-3"><label class="form-label req" for="bh-disptype">ประเภทการตัดจำหน่าย</label>' +
+      '<select class="form-select" id="bh-disptype">' +
+      APP.cfg.lossTypes.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('') + '</select></div>' +
+      common +
+      '<div class="col-12"><label class="form-label req" for="bh-reason">เหตุผล / รายละเอียด</label>' +
+      '<input class="form-control" id="bh-reason" placeholder="เช่น ยาหมดอายุคาบคลังจากการตรวจนับประจำเดือน"></div>' +
+      '<div class="col-md-3"><label class="form-label req" for="bh-proposer">ผู้เสนอ</label>' +
+      '<input class="form-control" id="bh-proposer" value="' + esc(APP.cfg.keeperName || APP.user.name) + '"></div>' +
+      '<div class="col-md-3"><label class="form-label" for="bh-proposerpos">ตำแหน่งผู้เสนอ</label>' +
+      '<input class="form-control" id="bh-proposerpos" value="' + esc(APP.cfg.keeperPosition || APP.user.position || '') + '"></div>' +
+      '<div class="col-md-3"><label class="form-label req" for="bh-approver">ผู้อนุมัติ</label>' +
+      '<input class="form-control" id="bh-approver" value="' + esc(APP.cfg.directorName || '') + '" placeholder="ผู้อำนวยการ รพ.สต."></div>' +
+      '<div class="col-md-3"><label class="form-label" for="bh-approverpos">ตำแหน่งผู้อนุมัติ</label>' +
+      '<input class="form-control" id="bh-approverpos" value="' + esc(APP.cfg.directorPosition || '') + '" placeholder="ผู้อำนวยการ"></div>' +
+      '<div class="col-md-3"><label class="form-label" for="bh-approvedate">วันที่อนุมัติ</label>' +
+      '<input type="date" class="form-control" id="bh-approvedate" value="' + todayISO() + '"></div>' +
+      '<div class="col-md-9"><label class="form-label" for="bh-fileurl">ลิงก์ไฟล์เอกสารที่สแกน (ถ้ามี)</label>' +
+      '<input class="form-control" id="bh-fileurl" placeholder="วางลิงก์ Google Drive"></div>' +
+      '</div>';
+  }
+  document.getElementById('batch-header').innerHTML = h;
+
+  var btn = document.getElementById('batch-save');
+  btn.className = 'btn btn-lg ' + {
+    IN: 'btn-grad-in', OUT: 'btn-grad-out', COUNT: 'btn-grad-count', DISPOSAL: 'btn-grad-disp'
+  }[BATCH.mode];
+  document.querySelectorAll('.only-in').forEach(function (b) {
+    b.style.display = BATCH.mode === 'IN' ? '' : 'none';
+  });
+  document.getElementById('batch-hint').textContent = {
+    IN: 'กรอกตามใบจ่ายทีละบรรทัด — ขอเบิก / จ่าย / หน่วย / ราคา / Lot / วันหมดอายุ',
+    OUT: 'กรอกเป็นหน่วยใหญ่ (กล่อง/ขวด) เป็นค่าเริ่มต้น — เลือก Lot ตามวันหมดอายุก่อนหลัง',
+    COUNT: 'กรอกยอดนับเป็นหน่วยใหญ่เป็นค่าเริ่มต้น — สลับเป็นหน่วยย่อยได้ที่ดรอปดาวน์ข้างช่อง',
+    DISPOSAL: 'ทุกแถวจะผูกกับเอกสารใบเดียวกันด้านบน'
+  }[BATCH.mode];
+}
+
+/* ---------- แถวรายการ ---------- */
+function blankRow(preset) {
+  return Object.assign({
+    itemId: '', lotNo: '', expDate: '', qty: '', unitMode: 'pack',
+    costPack: '', note: '', actual: '', systemQty: 0,
+    requested: '', packUnit: '', packSize: '', updatePackSize: false,
+    costAuto: false, costBaseline: ''
+  }, preset || {});
+}
+
+/**
+ * เพิ่มแถว — ถ้าระบุ at จะแทรกตรงตำแหน่งนั้น ไม่ใช่ต่อท้ายเสมอ
+ * แล้วเลื่อนจอไปที่แถวใหม่พร้อมโฟกัสช่องแรกที่ต้องกรอก
+ * จะได้ไม่ต้องเลื่อนลงไปล่างสุดทุกครั้งตอนกรอกรายการยาว ๆ
+ */
+function batchAddRow(preset, at) {
+  var r = blankRow(preset);
+  var idx;
+  if (at === undefined || at === null || at < 0 || at > BATCH.rows.length) {
+    BATCH.rows.push(r);
+    idx = BATCH.rows.length - 1;
+  } else {
+    BATCH.rows.splice(at, 0, r);
+    idx = at;
+  }
+  renderBatchRows();
+  saveDraft();
+  focusRow(idx);
+  return idx;
+}
+
+/** แทรกแถวว่างถัดจากแถวที่กด */
+function batchInsertAfter(i) {
+  batchAddRow(null, i + 1);
+}
+
+/**
+ * เพิ่ม Lot ของยาตัวเดียวกัน — คัดลอกรายการ หน่วย และราคาจากแถวเดิม
+ * เว้นเฉพาะ Lot วันหมดอายุ และจำนวนไว้ให้กรอกใหม่
+ * ใช้ตอนลงยอดยกมาที่ยาตัวเดียวมีหลาย Lot จะได้ไม่ต้องเลือกชื่อยาซ้ำ
+ */
+function batchAddLot(i) {
+  var src = BATCH.rows[i];
+  if (!src || !src.itemId) { toast('เลือกรายการยาในแถวนี้ก่อน', 'warn'); return; }
+  var preset = {
+    itemId: src.itemId,
+    unitMode: src.unitMode,
+    packUnit: src.packUnit,
+    packSize: src.packSize,
+    note: src.note
+  };
+  /* โหมดรับเข้าคัดลอกราคาต่อมาให้ด้วย เพราะ Lot ในรอบเดียวกันมักราคาเท่ากัน */
+  if (BATCH.mode === 'IN') {
+    preset.costPack = src.costPack;
+    preset.costBaseline = src.costBaseline;
+    preset.costAuto = src.costAuto;
+  }
+  var idx = batchAddRow(preset, i + 1);
+  var it = itemById(src.itemId);
+  toast('เพิ่มแถวใหม่ของ ' + (it ? it.name : 'รายการเดิม') + ' แล้ว — กรอก Lot ใหม่ได้เลย', 'success');
+  return idx;
+}
+
+/** เลื่อนจอไปที่แถวและโฟกัสช่องแรกที่ต้องกรอก */
+function focusRow(i) {
+  setTimeout(function () {
+    var el = document.getElementById('erow-' + i) || document.getElementById('ecard-' + i);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.add('row-new');
+    setTimeout(function () { el.classList.remove('row-new'); }, 1400);
+
+    var r = BATCH.rows[i];
+    /* มีรายการยาแล้ว (กด +Lot) ให้ไปที่ช่อง Lot เลย ไม่งั้นไปที่ช่องค้นหายา */
+    var target = el.querySelector(r && r.itemId ? '.focus-lot' : '.ipk-input');
+    if (!target) target = el.querySelector('.ipk-input,select,input');
+    if (target) { try { target.focus(); } catch (e) { } }
+  }, 60);
+}
+
+function scrollBatchTop() {
+  var el = document.getElementById('batch-header');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function batchRemoveRow(i) {
+  BATCH.rows.splice(i, 1);
+  renderBatchRows();
+  saveDraft();
+}
+
+function batchClear() {
+  if (!BATCH.rows.length) return;
+  confirmBox('ล้างรายการทั้งหมด?', 'จะลบ ' + BATCH.rows.length + ' แถวที่กรอกไว้', 'ล้าง', '#e11d48')
+    .then(function (ok) { if (ok) { BATCH.rows = []; BATCH.reqId = ''; renderBatchRows(); saveDraft(); } });
+}
+
+/**
+ * Lot ที่หน้าตาเป็นรูปแบบยกกำลัง เช่น 5.73E+08 แปลว่าถูกย่อมาแล้ว
+ * มักเกิดตอนคัดลอกจาก Excel ที่ย่อไว้ — เตือนทันทีตอนกรอก
+ * เพราะถ้าปล่อยผ่านไปจะไม่มีทางรู้เลขจริงอีกเลย
+ */
+function looksScientific(v) {
+  return /^[+-]?\d+(\.\d+)?[eE][+-]?\d+$/.test(String(v || '').trim());
+}
+
+function warnScientificLot(value) {
+  if (!looksScientific(value)) return;
+  Swal.fire({
+    icon: 'warning', title: 'Lot นี้ถูกย่อมาแล้ว',
+    html: '<div class="text-start">ค่า <code>' + esc(String(value).trim()) + '</code> ' +
+      'เป็นรูปแบบยกกำลัง ซึ่งเป็นวิธีที่ Excel ใช้ย่อเลขยาว ๆ<br><br>' +
+      'ถ้าบันทึกไปแบบนี้ <b>เลข Lot จริงจะหายไปถาวร</b> ' +
+      'เพราะเหลือเก็บแค่ตัวเลขนัยสำคัญไม่กี่หลัก<br><br>' +
+      'กรุณาเปิดใบจ่ายต้นฉบับ แล้วพิมพ์เลข Lot เต็ม ๆ ลงไปแทนครับ ' +
+      '(ใน Excel ให้คลิกที่ช่องนั้นแล้วดูเลขจริงบนแถบสูตรด้านบน)</div>',
+    confirmButtonColor: '#f59e0b', confirmButtonText: 'เข้าใจแล้ว'
+  });
+}
+
+function batchField(i, key, value) {
+  BATCH.rows[i][key] = value;
+  if (key === 'lotNo') warnScientificLot(value);
+  if (key === 'costPack') BATCH.rows[i].costAuto = false;
+  if (key === 'itemId') {
+    BATCH.rows[i].lotNo = ''; BATCH.rows[i].expDate = ''; BATCH.rows[i].systemQty = 0;
+    var nl = itemById(value);
+    if (isNoLot(nl) && BATCH.mode !== 'IN') BATCH.rows[i].systemQty = lotTotal(value);
+    if (BATCH.mode === 'IN') {
+      var pick = itemById(value);
+      BATCH.rows[i].packUnit = pick ? pick.packUnit : '';
+      BATCH.rows[i].packSize = pick ? pick.packSize : '';
+      BATCH.rows[i].updatePackSize = false;
+      applyLastCost(i, true);
+    }
+  }
+  if (key === 'packSize' || key === 'packUnit') {
+    var ref = itemById(BATCH.rows[i].itemId);
+    if (ref) {
+      var changed = (Number(BATCH.rows[i].packSize) > 0 && Math.abs(Number(BATCH.rows[i].packSize) - (ref.packSize || 1)) > 0.001) ||
+        (txtTrim(BATCH.rows[i].packUnit) !== '' && txtTrim(BATCH.rows[i].packUnit) !== txtTrim(ref.packUnit));
+      if (!changed) BATCH.rows[i].updatePackSize = false;
+    }
+  }
+  if (key === 'lotNo' && BATCH.mode !== 'IN') {
+    var lots = APP.lots[BATCH.rows[i].itemId] || [];
+    var l = lots.filter(function (x) { return x.lotNo === value; })[0];
+    BATCH.rows[i].systemQty = l ? l.remain : 0;
+    BATCH.rows[i].expDate = l ? l.expDate : '';
+  }
+  patchRow(i);
+  updateBatchSummary();
+  saveDraft();
+}
+
+/** วาดใหม่เฉพาะแถวที่แก้ ทั้งฝั่งตารางและฝั่งการ์ด เพื่อให้หลายร้อยแถวยังลื่น */
+function patchRow(i) {
+  var tr = document.getElementById('erow-' + i);
+  if (tr) {
+    var t = document.createElement('tbody');
+    t.innerHTML = rowTrHtml(BATCH.rows[i], i);
+    tr.replaceWith(t.firstElementChild);
+  }
+  var card = document.getElementById('ecard-' + i);
+  if (card) {
+    var d = document.createElement('div');
+    d.innerHTML = rowCardHtml(BATCH.rows[i], i);
+    card.replaceWith(d.firstElementChild);
+  }
+  if (!tr && !card) renderBatchRows();
+}
+
+/* ===================== ช่องเลือกยาแบบพิมพ์ค้นหา =====================
+ * ของเดิมเป็น <select> ที่มีรายการสองร้อยกว่าตัว เบราว์เซอร์ให้พิมพ์กระโดด
+ * ได้เฉพาะ "ตัวอักษรแรก" ของชื่อ ซึ่งใช้ไม่ได้เลยเวลาจำได้แต่ชื่อสามัญ
+ * ตัวใหม่พิมพ์คำไหนก็ได้ที่อยู่ในชื่อ รหัส ชื่อตามไฟล์ส่วนกลาง หรือชื่อพ้อง
+ *
+ * เมนูผลลัพธ์แปะไว้ที่ body แบบ position:fixed ไม่ได้อยู่ในตาราง
+ * เพราะตารางมีการเลื่อนแนวนอน ถ้าวางไว้ข้างในจะถูกตัดขอบหาย
+ */
+var IPK = { row: -1, input: null, list: [], active: 0, tokens: [] };
+var IPK_MAX = 50;
+
+function itemPickerHtml(i, selectedId) {
+  var it = itemById(selectedId);
+  return '<div class="ipk">' +
+    '<input type="text" class="grid-input ipk-input" id="ipk-' + i + '"' +
+    ' value="' + esc(it ? it.name : '') + '"' +
+    ' placeholder="พิมพ์ชื่อยา ชื่อสามัญ หรือรหัส"' +
+    ' autocomplete="off" spellcheck="false"' +
+    ' onfocus="ipkFocus(' + i + ',this)"' +
+    ' oninput="ipkFilter(' + i + ',this)"' +
+    ' onkeydown="ipkKey(event,' + i + ',this)"' +
+    ' onblur="ipkBlur(' + i + ',this)">' +
+    (it ? '' : '<i class="fas fa-magnifying-glass ipk-ic"></i>') +
+    '</div>';
+}
+
+function ipkMenu() {
+  var m = document.getElementById('ipk-menu');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'ipk-menu';
+    m.className = 'ipk-menu';
+    /* ใช้ mousedown ไม่ใช่ click เพราะ blur ของ input มาก่อน click เสมอ
+     * preventDefault ทุกจุดในเมนู ไม่ใช่เฉพาะตอนกดตัวเลือก — รวมถึงตอนจับแถบเลื่อน
+     * เดิมกดแถบเลื่อนแล้ว input หลุดโฟกัส เมนูจึงปิดทันทีก่อนจะได้ลาก */
+    m.addEventListener('mousedown', function (e) {
+      e.preventDefault();
+      var el = e.target.closest('[data-ipk-id]');
+      if (el) ipkPick(el.getAttribute('data-ipk-id'));
+    });
+    document.body.appendChild(m);
+  }
+  return m;
+}
+
+function ipkPlace(input) {
+  var m = ipkMenu(), r = input.getBoundingClientRect();
+  var below = window.innerHeight - r.bottom;
+  m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 332)) + 'px';
+  m.style.width = Math.max(r.width, 300) + 'px';
+  /* ถ้าที่ว่างด้านล่างไม่พอ ให้เปิดขึ้นด้านบนแทน */
+  if (below < 220 && r.top > below) {
+    m.style.top = 'auto';
+    m.style.bottom = (window.innerHeight - r.top + 4) + 'px';
+    m.style.maxHeight = Math.min(r.top - 12, 320) + 'px';
+  } else {
+    m.style.bottom = 'auto';
+    m.style.top = (r.bottom + 4) + 'px';
+    m.style.maxHeight = Math.min(below - 12, 320) + 'px';
+  }
+}
+
+function ipkRender() {
+  var m = ipkMenu();
+  if (!IPK.list.length) {
+    var q = IPK.input ? IPK.input.value.trim() : '';
+    m.innerHTML = '<div class="ipk-empty">ไม่พบรายการที่ตรงกับ <b>' + esc(q) + '</b>' +
+      '<div class="ipk-tip">ใบเบิกส่วนกลางใช้ชื่อการค้า ลองพิมพ์คำอื่นในชื่อ ' +
+      'หรือเพิ่มคำนี้เป็นชื่อพ้องได้ที่เมนูทะเบียนยา</div></div>';
+    return;
+  }
+  m.innerHTML = IPK.list.map(function (it, n) {
+    /* หน่วยใหญ่เท่าหน่วยย่อย (ขวด = ขวด) ไม่ต้องบอกซ้ำ รกเปล่า ๆ */
+    var unit = (it.packSize > 1 || it.packUnit !== it.baseUnit)
+      ? '1 ' + esc(it.packUnit) + ' = ' + nf(it.packSize) + ' ' + esc(it.baseUnit)
+      : esc(it.packUnit);
+    var sub = [it.category, it.itemId].filter(Boolean).join(' · ');
+    var alias = it.aliases ? '<div class="ipk-alias"><i class="fas fa-tag"></i> ' +
+      markHits(it.aliases, IPK.tokens) + '</div>' : '';
+    return '<div class="ipk-opt' + (n === IPK.active ? ' on' : '') + '" data-ipk-id="' + esc(it.itemId) + '">' +
+      '<div class="ipk-nm">' + markHits(it.name, IPK.tokens) + '</div>' +
+      '<div class="ipk-sub">' + esc(sub) + ' · ' + unit + '</div>' + alias + '</div>';
+  }).join('');
+  var on = m.querySelector('.ipk-opt.on');
+  if (on) on.scrollIntoView({ block: 'nearest' });
+}
+
+/**
+ * ตัวเลือกยาใช้ได้หลายที่ — แถวในตารางบันทึก (เลขแถว) หรือช่องค้นหาที่มีชื่อ เช่น 'sc' ของ Stock Card
+ * แต่ละที่บอกเองว่า เลือกแล้วทำอะไร / ตอนนี้เลือกอะไรอยู่ / ให้ค้นจากรายการไหน
+ */
+var IPK_HOSTS = {};
+
+function ipkHost(i) {
+  if (IPK_HOSTS[i]) return IPK_HOSTS[i];
+  return {
+    pick: function (itemId) { batchField(i, 'itemId', itemId); },
+    current: function () { var r = BATCH.rows[i]; return r ? r.itemId : ''; },
+    /* บันทึกใหม่ได้เฉพาะรายการที่ยังใช้งาน */
+    pool: function () { return APP.items.filter(function (x) { return x.status === 'ใช้งาน'; }); }
+  };
+}
+
+function ipkOpen(i, input, q) {
+  IPK.row = i;
+  IPK.input = input;
+  IPK.tokens = searchTokens(q);
+  IPK.list = searchItems(ipkHost(i).pool(), q, IPK_MAX);
+  IPK.active = 0;
+  ipkPlace(input);
+  ipkMenu().classList.add('show');
+  ipkRender();
+}
+
+function ipkClose() {
+  var m = document.getElementById('ipk-menu');
+  if (m) m.classList.remove('show');
+  IPK.row = -1; IPK.input = null; IPK.list = [];
+}
+
+function ipkNameOf(i) {
+  var it = itemById(ipkHost(i).current());
+  return it ? it.name : '';
+}
+
+function ipkFocus(i, input) {
+  input.select();
+  ipkOpen(i, input, '');
+}
+
+function ipkFilter(i, input) {
+  ipkOpen(i, input, input.value);
+}
+
+function ipkKey(e, i, input) {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!IPK.list.length) return;
+    IPK.active = (IPK.active + (e.key === 'ArrowDown' ? 1 : -1) + IPK.list.length) % IPK.list.length;
+    ipkRender();
+    return;
+  }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (IPK.list[IPK.active]) ipkPick(IPK.list[IPK.active].itemId);
+    return;
+  }
+  if (e.key === 'Escape') { ipkRestore(input); ipkClose(); input.blur(); }
+}
+
+/** คืนค่าช่องให้ตรงกับรายการที่เลือกอยู่จริง กันค้างคำค้นที่ยังไม่ได้เลือก */
+function ipkRestore(input) {
+  if (IPK.row === -1 || IPK.row === null) return;
+  input.value = ipkNameOf(IPK.row);
+}
+
+function ipkBlur(i, input) {
+  setTimeout(function () {
+    /* ยังโฟกัสอยู่ที่ช่องเดิม (เช่นเพิ่งกดในเมนู) ไม่ต้องปิด */
+    if (document.activeElement === input) return;
+    if (IPK.row === i) ipkClose();
+    if (input.isConnected) input.value = ipkNameOf(i);
+  }, 120);
+}
+
+function ipkPick(itemId) {
+  var i = IPK.row;
+  if (i === -1 || i === null) return;
+  var input = IPK.input;
+  ipkClose();
+  ipkHost(i).pick(itemId);
+  if (input && input.isConnected) {
+    var it = itemById(itemId);
+    input.value = it ? it.name : '';
+    /* ช่องค้นหาแบบมีชื่อ (ไม่ใช่แถวตาราง) ปล่อยโฟกัสหลังเลือก จะได้เห็นผลทันที */
+    if (typeof i === 'string') input.blur();
+  }
+}
+
+/* เมนูลอยตาม position:fixed ต้องปิดเมื่อหน้าเลื่อน ไม่งั้นจะลอยค้างผิดที่
+ * แต่ต้องยกเว้นการเลื่อน "ในเมนูเอง" — ตัวฟังแบบ capture จับ scroll ของทุก element
+ * เดิมหมุนล้อเมาส์ในรายการยาแล้วเมนูปิดทันที จึงเลื่อนดูรายการถัดไปไม่ได้ */
+window.addEventListener('scroll', function (e) {
+  if (!IPK.input) return;
+  var m = document.getElementById('ipk-menu');
+  if (m && (e.target === m || (e.target.nodeType === 1 && m.contains(e.target)))) return;
+  ipkClose();
+}, true);
+window.addEventListener('resize', function () { if (IPK.input) ipkClose(); });
+
+/* ===== ของที่ไม่ติดตาม Lot — ไม่ต้องกรอก/เลือก Lot ระบบจัดการรับก่อนจ่ายก่อนเอง ===== */
+/* จุดบริการที่เบิกบ่อย — คลังเวชภัณฑ์จ่ายเข้าจุดบริการเป็นรอบ */
+var DEST_SUP = ['ห้องทำแผล/หัตถการ', 'ห้องตรวจโรค', 'ห้องฉุกเฉิน', 'ห้องทันตกรรม', 'งานแม่และเด็ก/ANC',
+  'งานส่งเสริมป้องกันโรค/วัคซีน', 'งานเยี่ยมบ้าน/ชุมชน', 'ห้องยา', 'งานบริหาร/ธุรการ', 'งานอาคารสถานที่/แม่บ้าน'];
+function destPoints() {
+  return APP.store === 'คลังยา' ? ['ใช้ใน รพ.สต.', 'คลินิก NCD', 'ห้องฉุกเฉิน', 'งานเยี่ยมบ้าน/ชุมชน'] : DEST_SUP;
+}
+
+function isNoLot(item) { return item && item.trackLot === false; }
+
+/* ===== ตรวจนับ: ยอดขาดบันทึกเป็นเบิกใช้ หรือสูญหาย/นับขาด ===== */
+function countShortAs() {
+  var el = document.querySelector('input[name="bh-short"]:checked');
+  return el ? el.value : 'lost';
+}
+function countAdjustToggle() {
+  var on = (document.getElementById('bh-adjust') || {}).checked;
+  var box = document.getElementById('bh-short-box');
+  if (box) box.style.display = on ? '' : 'none';
+  var dest = document.getElementById('bh-usedest-box');
+  if (dest) dest.style.display = countShortAs() === 'use' ? '' : 'none';
+}
+
+/* คลังเวชภัณฑ์ไม่บังคับ Lot แม้รายการที่ติดตาม Lot — เว้นว่าง = ระบบออก Lot / จ่ายของเก่าก่อน */
+function lotOptional() { return APP.store !== 'คลังยา'; }
+function lotPlaceholder() { return lotOptional() ? ' placeholder="เว้นว่างได้"' : ''; }
+
+function lotTotal(itemId) {
+  return (APP.lots[itemId] || []).reduce(function (s, l) { return s + (Number(l.remain) || 0); }, 0);
+}
+
+function noLotCell(item, mode) {
+  var tot = lotTotal(item.itemId), size = item.packSize || 1;
+  var remain = size > 1 ? nfq(tot / size) + ' ' + esc(item.packUnit) + ' (' + nfq(tot) + ' ' + esc(item.baseUnit) + ')'
+    : nfq(tot) + ' ' + esc(item.baseUnit);
+  if (mode === 'IN') return '<span class="nolot" title="รายการนี้ไม่ติดตาม Lot">ระบบออก Lot ให้</span>';
+  if (mode === 'COUNT') return '<span class="nolot">นับรวมทุก Lot</span>';
+  return '<span class="nolot">รับก่อนจ่ายก่อน</span><div class="e-hint">คงเหลือรวม <b>' + remain + '</b></div>';
+}
+
+/** เลือก Lot ที่หมดอายุแล้ว: บอกเงื่อนไขลงย้อนหลังทันที ไม่ต้องรอบันทึกแล้วโดนปฏิเสธ */
+function lotExpiredHint(r) {
+  var l = r.lotNo && (APP.lots[r.itemId] || []).filter(function (x) { return x.lotNo === r.lotNo; })[0];
+  if (!l || l.daysLeft === null || l.daysLeft > 0) return '';
+  return '<div class="e-hint text-danger"><i class="fas fa-triangle-exclamation me-1"></i>' +
+    (l.daysLeft < 0 ? 'หมดอายุแล้ว' : 'หมดอายุวันนี้') + ' — ลงได้เฉพาะวันที่ทำรายการก่อน ' + esc(l.expDate) +
+    (l.daysLeft < 0 ? ' และ<b>ต้องลงหมายเหตุ</b>' : '') + '</div>';
+}
+
+/** ตรวจก่อนกดยืนยัน: แถวเบิกใช้ที่วันที่ทำรายการไม่อยู่ก่อนวันหมดอายุ / Lot หมดอายุแล้วที่ยังไม่ลงหมายเหตุ */
+function outExpiryProblems(dateIso, rows) {
+  var bad = [], note = [];
+  rows.forEach(function (r, i) {
+    var l = r.lotNo && (APP.lots[r.itemId] || []).filter(function (x) { return x.lotNo === r.lotNo; })[0];
+    var m = l && /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(l.expDate || ''));
+    if (!m) return;
+    var it = itemById(r.itemId) || {};
+    var line = 'แถวที่ ' + (i + 1) + ': ' + esc(it.name || '') + ' Lot ' + esc(r.lotNo) + ' หมดอายุ ' + esc(l.expDate);
+    var iso = m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+    if (dateIso >= iso) bad.push(line);
+    else if (l.daysLeft < 0 && !String(r.note || '').trim()) note.push(line);
+  });
+  return { bad: bad, note: note };
+}
+
+function lotOptionsHtml(itemId, selected) {
+  var lots = APP.lots[itemId] || [];
+  if (!lots.length) return '<option value="">— ไม่มี Lot คงเหลือ —</option>';
+  var it = itemById(itemId) || {};
+  var size = it.packSize || 1;
+  return '<option value="">' + (!lotOptional() ? '— เลือก Lot —'
+    : (BATCH.mode === 'COUNT' ? '— ไม่เลือก: นับรวมทุก Lot —' : '— ไม่เลือก: จ่ายของเก่าก่อน —')) + '</option>' + lots.map(function (l) {
+    var tag = l.daysLeft === null ? '' : (l.daysLeft < 0 ? ' ⚠หมดอายุ' : (l.daysLeft <= 90 ? ' ⚠' + l.daysLeft + 'วัน' : ''));
+    var lsz = Number(l.packSize) > 0 ? Number(l.packSize) : size;
+    var remain = lsz > 1
+      ? nfq(l.remain / lsz) + ' ' + (it.packUnit || '') + ' (' + nfq(l.remain) + ' ' + (it.baseUnit || '') + ')'
+      : nfq(l.remain) + ' ' + (it.baseUnit || '');
+    return '<option value="' + esc(l.lotNo) + '"' + (l.lotNo === selected ? ' selected' : '') + '>' +
+      esc(l.lotNo) + ' · ' + esc(l.expDate || '-') + ' · เหลือ ' + esc(remain) + tag + '</option>';
+  }).join('');
+}
+
+/** ขนาดบรรจุของ Lot ตามรอบที่รับ — ไม่มีข้อมูลใช้ขนาดในทะเบียน */
+function lotPackOf(itemId, lotNo, item) {
+  var l = (APP.lots[itemId] || []).filter(function (x) { return x.lotNo === lotNo; })[0];
+  return (l && Number(l.packSize) > 0 ? Number(l.packSize) : 0) || (item && item.packSize) || 1;
+}
+
+/**
+ * R8.55 เบิกจ่ายเป็นหน่วยใหญ่อย่างเดียว (หน่วยงานไม่จ่ายเป็นเม็ดย่อย ๆ)
+ * ช่องหน่วยเป็นป้ายบอกหน่วยใหญ่ + ขนาดบรรจุของ Lot แทนดรอปดาวน์
+ * ร่างเก่าที่เคยกรอกเป็นหน่วยย่อยไว้ ยังเห็นดรอปดาวน์ให้เปลี่ยนกลับเป็นหน่วยใหญ่ได้
+ */
+function outPackOnly(r) { return BATCH.mode === 'OUT' && r.unitMode !== 'base'; }
+function packOnlyHtml(r, item) {
+  var ps = r.lotNo ? lotPackOf(r.itemId, r.lotNo, item) : (item.packSize || 1);
+  return '<div class="pack-only"><b>' + esc(item.packUnit) + '</b>' +
+    (ps > 1 ? '<div class="e-hint">ละ ' + nf(ps) + ' ' + esc(item.baseUnit) + '</div>' : '') + '</div>';
+}
+
+function unitSelectHtml(r, i, item, wide) {
+  if (outPackOnly(r)) return packOnlyHtml(r, item);
+  return '<select class="grid-input" ' + (wide ? '' : 'style="min-width:78px"') +
+    ' onchange="batchField(' + i + ',\'unitMode\',this.value)">' +
+    '<option value="pack"' + (r.unitMode !== 'base' ? ' selected' : '') + '>' + esc(item.packUnit) + '</option>' +
+    '<option value="base"' + (r.unitMode === 'base' ? ' selected' : '') + '>' + esc(item.baseUnit) + '</option></select>';
+}
+
+/** ข้อความแปลงหน่วยใต้ช่องจำนวน */
+function convHint(r, item, field) {
+  var v = field === 'actual' ? r.actual : r.qty;
+  if (v === '' || v === null || !(Number(v) > 0)) return '';
+  var ps = BATCH.mode === 'OUT' && r.lotNo ? lotPackOf(r.itemId, r.lotNo, item) : (item.packSize || 1);
+  if (ps <= 1 || item.baseUnit === item.packUnit) return '';
+  /* กรอกหน่วยใหญ่ → บอกเป็นหน่วยย่อย · กรอกหน่วยย่อย → บอกเป็นหน่วยใหญ่ */
+  if (r.unitMode === 'base') {
+    return '<div class="e-hint">= <b>' + nfq(Number(v) / ps) + '</b> ' + esc(item.packUnit) + '</div>';
+  }
+  return '<div class="e-hint">= <b>' + nfq(Number(v) * ps) + '</b> ' + esc(item.baseUnit) + '</div>';
+}
+
+function costHint(r, item) {
+  var last = (APP.lastCosts || {})[r.itemId];
+  if (!last || !(Number(last.costPack) > 0)) {
+    return Number(r.costPack) > 0 ? '' : '<div class="e-hint">ยังไม่เคยมีราคา — กรอกจากใบจ่าย</div>';
+  }
+  if (r.costAuto) {
+    return '<div class="e-hint auto-hint"><i class="fas fa-wand-magic-sparkles"></i> ค่าเดิม · ' +
+      esc(last.sourceShort || '') + '</div>';
+  }
+  var d = priceChanged(r);
+  if (d === 0) {
+    return '<div class="e-hint">เท่ารอบก่อน ' + baht(last.costPack) + '</div>';
+  }
+  var pct = (d / Number(r.costBaseline)) * 100;
+  return '<div class="e-hint chg-hint">รอบก่อน ' + baht(r.costBaseline) + ' <span class="' +
+    (d > 0 ? 'delta-up' : 'delta-down') + '">' + (d > 0 ? '▲+' : '▼') + nf(Math.abs(pct), 1) + '%</span></div>';
+}
+
+
+/**
+ * เติมราคาทุนให้อัตโนมัติจากรอบก่อน — จะได้ไม่ต้องกรอกใหม่ทุกครั้ง
+ * ค่าที่เติมให้จะขึ้นป้าย "ค่าเดิม" ไว้ ถ้าผู้ใช้พิมพ์ทับ ป้ายจะหายและนับเป็นราคาที่ปรับในรอบนี้
+ */
+function applyLastCost(i, onlyIfEmpty) {
+  var r = BATCH.rows[i];
+  if (!r || !r.itemId) return;
+  var last = (APP.lastCosts || {})[r.itemId];
+  if (!last || !(Number(last.costPack) > 0)) return;
+  if (onlyIfEmpty && r.costPack !== '' && r.costPack !== null && r.costPack !== undefined) return;
+  r.costPack = last.costPack;
+  r.costAuto = true;
+  r.costBaseline = last.costPack;
+  if (last.packSize > 0 && !(Number(r.packSize) > 0)) r.packSize = last.packSize;
+  if (last.packUnit && !txtTrim(r.packUnit)) r.packUnit = last.packUnit;
+}
+
+/** โหลดราคารอบก่อนของทุกแถวที่มีรายการแล้ว แล้วเติมให้ทั้งชุด */
+function fillPricesFromLastRound(force) {
+  var ids = BATCH.rows.filter(function (r) { return r.itemId; }).map(function (r) { return r.itemId; });
+  if (!ids.length) { toast('ยังไม่มีรายการในตาราง', 'warn'); return; }
+  veil(true, 'กำลังดึงราคารอบก่อน', ids.length + ' รายการ');
+  loadLastCosts(ids).then(function () {
+    var filled = 0;
+    BATCH.rows.forEach(function (r, i) {
+      var before = r.costPack;
+      applyLastCost(i, !force);
+      if (r.costPack !== before && Number(r.costPack) > 0) filled++;
+    });
+    veil(false);
+    renderBatchRows();
+    saveDraft();
+    toast(filled ? ('เติมราคาให้แล้ว ' + filled + ' รายการ — ตรวจเฉพาะรายการที่ราคาเปลี่ยนในรอบนี้') :
+      'ทุกแถวมีราคาครบแล้ว', filled ? 'success' : 'info');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/** ราคาที่กรอกต่างจากรอบก่อนหรือไม่ */
+function priceChanged(r) {
+  var base = Number(r.costBaseline);
+  var now = Number(r.costPack);
+  if (!(base > 0) || !(now > 0)) return 0;
+  return Math.round((now - base) * 100) / 100;
+}
+
+/** ล้างราคาทุกแถวเพื่อกรอกใหม่เอง */
+function clearAllPrices() {
+  BATCH.rows.forEach(function (r) { r.costPack = ''; r.costAuto = false; });
+  renderBatchRows();
+  saveDraft();
+  toast('ล้างราคาทุกแถวแล้ว', 'info');
+}
+
+function txtTrim(v) { return String(v === null || v === undefined ? '' : v).trim(); }
+
+/** จำนวนต่อหน่วยบรรจุที่ใช้จริงในรอบนี้ (ถ้าไม่กรอกก็ใช้ค่าจากทะเบียน) */
+function rowPackSize(r, item) {
+  var v = Number(r.packSize);
+  return v > 0 ? v : ((item && item.packSize) || 1);
+}
+function rowPackUnit(r, item) {
+  return txtTrim(r.packUnit) || (item ? item.packUnit : '');
+}
+/** มูลค่าของแถวรับเข้า = จ่าย x ราคา/หน่วย */
+function rowValueIn(r) {
+  var q = Number(r.qty), c = Number(r.costPack);
+  if (!(q > 0) || !(c > 0)) return 0;
+  return Math.round(q * c * 100) / 100;
+}
+/** เตือนเมื่อจำนวนต่อหน่วยบรรจุรอบนี้ไม่ตรงทะเบียน พร้อมปุ่มอัปเดตทะเบียน */
+function packWarnHtml(r, i, item) {
+  var reg = (item.packSize || 1), regU = item.packUnit;
+  var cur = rowPackSize(r, item), curU = rowPackUnit(r, item);
+  if (Math.abs(cur - reg) < 0.001 && curU === regU) {
+    return '<div class="e-hint">ตรงทะเบียน (1 ' + esc(regU) + ' = ' + nf(reg) + ' ' + esc(item.baseUnit) + ')</div>';
+  }
+  return '<div class="e-hint warn-hint">ทะเบียนเดิม 1 ' + esc(regU) + ' = ' + nf(reg) + ' ' + esc(item.baseUnit) +
+    '<label class="upd-reg"><input type="checkbox" ' + (r.updatePackSize ? 'checked' : '') +
+    ' onchange="batchField(' + i + ',\'updatePackSize\',this.checked)"> อัปเดตทะเบียนเป็นค่าใหม่</label></div>';
+}
+/** ส่วนต่างระหว่างขอเบิกกับที่จ่ายจริง */
+function shortPill(r) {
+  var req = Number(r.requested), got = Number(r.qty);
+  if (!(req > 0) || r.qty === '' || r.qty === null) return '';
+  var d = Math.round((got - req) * 100) / 100;
+  if (d === 0) return '<div class="e-hint"><span class="pill p-ok">ครบ</span></div>';
+  return '<div class="e-hint"><span class="pill ' + (d < 0 ? 'p-bad' : 'p-info') + '">' +
+    (d > 0 ? 'เกิน +' : 'ขาด ') + nf(Math.abs(d), 2) + '</span></div>';
+}
+function inHeadChanged() { /* เผื่อใช้ผูกกับการโหลดใบจ่ายเดิมในอนาคต */ }
+
+function diffPill(r, item) {
+  if (r.actual === '' || r.actual === null || r.actual === undefined) return '<span class="hint">—</span>';
+  var actualBase = r.unitMode === 'pack' ? Number(r.actual) * (item.packSize || 1) : Number(r.actual);
+  var d = Math.round((actualBase - r.systemQty) * 100) / 100;
+  return '<span class="pill ' + (d === 0 ? 'p-ok' : (d > 0 ? 'p-info' : 'p-bad')) + '">' +
+    (d > 0 ? '+' : '') + nf(d, 2) + '</span>';
+}
+
+/* ---------- หัวตาราง ---------- */
+function entryHeadHtml() {
+  var cols;
+  if (BATCH.mode === 'IN') {
+    cols = ['#', 'รายการ', 'ขอเบิก', 'จ่าย', 'หน่วย (จำนวนต่อหน่วย)', 'ราคา/หน่วย', 'ราคา', 'Lot No.', 'วันหมดอายุ', 'หมายเหตุ', ''];
+  } else if (BATCH.mode === 'COUNT') {
+    cols = ['#', 'รายการ', 'Lot No.', 'ตามระบบ', 'นับจริง', 'หน่วย', 'ผลต่าง', 'เหตุผล', ''];
+  } else {
+    cols = ['#', 'รายการ', 'Lot No.', 'จำนวน', 'หน่วย', 'หมายเหตุ', ''];
+  }
+  return '<tr>' + cols.map(function (c, k) {
+    return '<th' + (k === cols.length - 1 ? ' class="th-act"' : '') + '>' + esc(c) + '</th>';
+  }).join('') + '</tr>';
+}
+
+/* ---------- แถวแบบตาราง (เดสก์ท็อป) ---------- */
+function rowTrHtml(r, i) {
+  var item = itemById(r.itemId);
+  var noLot = isNoLot(item) && !r.lotNo;
+  var del = '<td class="w-act"><div class="row-act">' +
+    (r.itemId && !noLot ? '<button class="e-lot" onclick="batchAddLot(' + i + ')" title="เพิ่ม Lot ของยาตัวนี้">' +
+      '<i class="fas fa-layer-group"></i></button>' : '') +
+    '<button class="e-ins" onclick="batchInsertAfter(' + i + ')" title="แทรกแถวว่างถัดจากนี้">' +
+    '<i class="fas fa-plus"></i></button>' +
+    '<button class="e-del" onclick="batchRemoveRow(' + i + ')" title="ลบแถวนี้">' +
+    '<i class="fas fa-xmark"></i></button></div></td>';
+  var itemCell = '<td class="w-item">' + itemPickerHtml(i, r.itemId) +
+    (item ? '<div class="e-hint">' + esc(item.category) + ' · 1 ' + esc(item.packUnit) + ' = ' + nf(item.packSize) + ' ' + esc(item.baseUnit) + '</div>' : '') +
+    '</td>';
+
+  if (!item) {
+    var span = BATCH.mode === 'IN' ? 8 : (BATCH.mode === 'COUNT' ? 6 : 4);
+    return '<tr id="erow-' + i + '"><td class="e-no">' + (i + 1) + '</td>' + itemCell +
+      '<td colspan="' + span + '" class="hint">เลือกรายการก่อน</td>' + del + '</tr>';
+  }
+
+  var qty = '<td class="w-qty"><input type="number" step="' + (outPackOnly(r) ? '1' : '0.01') + '" min="0" class="grid-input num" value="' + esc(r.qty) +
+    '" onchange="batchField(' + i + ',\'qty\',this.value)">' + convHint(r, item, 'qty') + '</td>';
+  var unit = '<td class="w-unit">' + unitSelectHtml(r, i, item) + '</td>';
+  var note = '<td class="w-note"><input class="grid-input" value="' + esc(r.note) +
+    '" onchange="batchField(' + i + ',\'note\',this.value)"></td>';
+
+  if (BATCH.mode === 'IN') {
+    var baseTotal = Number(r.qty) > 0 ? Number(r.qty) * rowPackSize(r, item) : 0;
+    return '<tr id="erow-' + i + '"><td class="e-no">' + (i + 1) + '</td>' + itemCell +
+      '<td class="w-req"><input type="number" step="0.01" min="0" class="grid-input num" value="' + esc(r.requested) +
+      '" onchange="batchField(' + i + ',\'requested\',this.value)" placeholder="—"></td>' +
+      '<td class="w-qty"><input type="number" step="0.01" min="0" class="grid-input num strong-in" value="' + esc(r.qty) +
+      '" onchange="batchField(' + i + ',\'qty\',this.value)">' +
+      (baseTotal > 0 ? '<div class="e-hint">= <b>' + nf(baseTotal, 2) + '</b> ' + esc(item.baseUnit) + '</div>' : '') +
+      shortPill(r) + '</td>' +
+      '<td class="w-packunit"><div class="pack-cell">' +
+      '<input class="grid-input" value="' + esc(rowPackUnit(r, item)) + '" onchange="batchField(' + i + ',\'packUnit\',this.value)" placeholder="' + esc(item.packUnit) + '">' +
+      '<span class="pack-x">(</span><input type="number" step="0.01" min="0" class="grid-input num pack-n" value="' + esc(rowPackSize(r, item)) +
+      '" onchange="batchField(' + i + ',\'packSize\',this.value)"><span class="pack-x">)</span></div>' +
+      packWarnHtml(r, i, item) + '</td>' +
+      '<td class="w-cost"><input type="number" step="0.01" min="0" class="grid-input num" value="' + esc(r.costPack) +
+      '" onchange="batchField(' + i + ',\'costPack\',this.value)">' + costHint(r, item) + '</td>' +
+      '<td class="num w-val"><b>' + baht(rowValueIn(r)) + '</b></td>' +
+      (noLot
+        ? '<td class="w-lot">' + noLotCell(item, 'IN') + '</td><td class="w-date hint">ไม่ระบุ</td>'
+        : '<td class="w-lot"><input class="grid-input focus-lot" value="' + esc(r.lotNo) + '"' + lotPlaceholder() + ' onchange="batchField(' + i + ',\'lotNo\',this.value)"></td>' +
+          '<td class="w-date"><input type="date" class="grid-input" value="' + esc(r.expDate) + '" onchange="batchField(' + i + ',\'expDate\',this.value)"></td>') +
+      note + del + '</tr>';
+  }
+
+  if (BATCH.mode === 'COUNT') {
+    return '<tr id="erow-' + i + '"><td class="e-no">' + (i + 1) + '</td>' + itemCell +
+      (noLot ? '<td class="w-lot-sel">' + noLotCell(item, 'COUNT') + '</td>'
+        : '<td class="w-lot-sel"><select class="grid-input focus-lot" onchange="batchField(' + i + ',\'lotNo\',this.value)">' +
+          lotOptionsHtml(r.itemId, r.lotNo) + '</select></td>') +
+      '<td class="num"><b>' + nfq(r.systemQty / (item.packSize || 1)) + '</b> ' + esc(item.packUnit) +
+      '<div class="e-hint">' + nfq(r.systemQty) + ' ' + esc(item.baseUnit) + '</div></td>' +
+      '<td class="w-qty"><input type="number" step="0.01" min="0" class="grid-input num" value="' + esc(r.actual) +
+      '" onchange="batchField(' + i + ',\'actual\',this.value)">' + convHint(r, item, 'actual') + '</td>' +
+      unit +
+      '<td class="num">' + diffPill(r, item) + '</td>' +
+      '<td class="w-note"><input class="grid-input" value="' + esc(r.note) +
+      '" onchange="batchField(' + i + ',\'note\',this.value)"></td>' + del + '</tr>';
+  }
+
+  return '<tr id="erow-' + i + '"><td class="e-no">' + (i + 1) + '</td>' + itemCell +
+    (noLot ? '<td class="w-lot-sel">' + noLotCell(item, 'OUT') + '</td>'
+      : '<td class="w-lot-sel"><select class="grid-input focus-lot" onchange="batchField(' + i + ',\'lotNo\',this.value)">' +
+        lotOptionsHtml(r.itemId, r.lotNo) + '</select>' +
+        (r.lotNo ? '<div class="e-hint">คงเหลือ <b>' + nfq(r.systemQty / lotPackOf(r.itemId, r.lotNo, item)) + '</b> ' + esc(item.packUnit) +
+          ' (' + nfq(r.systemQty) + ' ' + esc(item.baseUnit) + ')</div>' : '') + lotExpiredHint(r) + '</td>') +
+    qty + unit + note + del + '</tr>';
+}
+
+/* ---------- แถวแบบการ์ด (มือถือ) ---------- */
+function rowCardHtml(r, i) {
+  var item = itemById(r.itemId);
+  var noLot = isNoLot(item) && !r.lotNo;
+  var head = '<div class="ec-head"><span class="ec-no">' + (i + 1) + '</span>' +
+    itemPickerHtml(i, r.itemId) +
+    (r.itemId && !noLot ? '<button class="e-lot" onclick="batchAddLot(' + i + ')" title="เพิ่ม Lot ของยาตัวนี้">' +
+      '<i class="fas fa-layer-group"></i></button>' : '') +
+    '<button class="e-ins" onclick="batchInsertAfter(' + i + ')" title="แทรกแถวว่างถัดจากนี้"><i class="fas fa-plus"></i></button>' +
+    '<button class="e-del" onclick="batchRemoveRow(' + i + ')"><i class="fas fa-trash"></i></button></div>';
+
+  if (!item) {
+    return '<div class="entry-card" id="ecard-' + i + '">' + head + '<div class="hint">เลือกรายการก่อน</div></div>';
+  }
+
+  var unitRow = '<div><span class="ec-lab">หน่วย</span>' + unitSelectHtml(r, i, item, true) + '</div>';
+  var body = '';
+
+  if (BATCH.mode === 'IN') {
+    var bt = Number(r.qty) > 0 ? Number(r.qty) * rowPackSize(r, item) : 0;
+    body = '<div class="ec-grid">' +
+      '<div><span class="ec-lab">ขอเบิก</span><input type="number" step="0.01" min="0" class="grid-input num" value="' + esc(r.requested) + '" onchange="batchField(' + i + ',\'requested\',this.value)" placeholder="—"></div>' +
+      '<div><span class="ec-lab">จ่ายจริง</span><input type="number" step="0.01" min="0" class="grid-input num strong-in" value="' + esc(r.qty) + '" onchange="batchField(' + i + ',\'qty\',this.value)">' + shortPill(r) + '</div>' +
+      '<div><span class="ec-lab">หน่วย</span><input class="grid-input" value="' + esc(rowPackUnit(r, item)) + '" onchange="batchField(' + i + ',\'packUnit\',this.value)" placeholder="' + esc(item.packUnit) + '"></div>' +
+      '<div><span class="ec-lab">จำนวนต่อหน่วย</span><input type="number" step="0.01" min="0" class="grid-input num" value="' + esc(rowPackSize(r, item)) + '" onchange="batchField(' + i + ',\'packSize\',this.value)">' +
+      (bt > 0 ? '<div class="e-hint">รวม <b>' + nf(bt, 2) + '</b> ' + esc(item.baseUnit) + '</div>' : '') + '</div>' +
+      '<div class="full">' + packWarnHtml(r, i, item) + '</div>' +
+      '<div><span class="ec-lab">ราคา/หน่วย</span><input type="number" step="0.01" min="0" class="grid-input num" value="' + esc(r.costPack) + '" onchange="batchField(' + i + ',\'costPack\',this.value)">' + costHint(r, item) + '</div>' +
+      '<div><span class="ec-lab">ราคา</span><div class="grid-input num" style="background:var(--surface-2)"><b>' + baht(rowValueIn(r)) + '</b></div></div>' +
+      (noLot ? '<div class="full"><span class="ec-lab">Lot</span>' + noLotCell(item, 'IN') + '</div>'
+        : '<div><span class="ec-lab">Lot No.</span><input class="grid-input focus-lot" value="' + esc(r.lotNo) + '"' + lotPlaceholder() + ' onchange="batchField(' + i + ',\'lotNo\',this.value)"></div>' +
+          '<div><span class="ec-lab">วันหมดอายุ</span><input type="date" class="grid-input" value="' + esc(r.expDate) + '" onchange="batchField(' + i + ',\'expDate\',this.value)"></div>') +
+      '<div class="full"><span class="ec-lab">หมายเหตุ</span><input class="grid-input" value="' + esc(r.note) + '" onchange="batchField(' + i + ',\'note\',this.value)"></div>' +
+      '</div>';
+  } else if (BATCH.mode === 'COUNT') {
+    body = '<div class="ec-grid">' +
+      '<div class="full"><span class="ec-lab">Lot No.</span>' + (noLot ? noLotCell(item, 'COUNT')
+        : '<select class="grid-input focus-lot" onchange="batchField(' + i + ',\'lotNo\',this.value)">' + lotOptionsHtml(r.itemId, r.lotNo) + '</select>') + '</div>' +
+      '<div><span class="ec-lab">ตามระบบ</span><div class="grid-input num" style="background:var(--surface-2)">' +
+      nfq(r.systemQty / (item.packSize || 1)) + ' ' + esc(item.packUnit) +
+      '<span class="hint d-block">' + nfq(r.systemQty) + ' ' + esc(item.baseUnit) + '</span></div></div>' +
+      '<div><span class="ec-lab">นับจริง</span><input type="number" step="0.01" min="0" class="grid-input num" value="' + esc(r.actual) + '" onchange="batchField(' + i + ',\'actual\',this.value)">' + convHint(r, item, 'actual') + '</div>' +
+      unitRow +
+      '<div><span class="ec-lab">ผลต่าง</span><div style="padding-top:5px">' + diffPill(r, item) + '</div></div>' +
+      '<div class="full"><span class="ec-lab">เหตุผล (ถ้ามีผลต่าง)</span><input class="grid-input" value="' + esc(r.note) + '" onchange="batchField(' + i + ',\'note\',this.value)"></div>' +
+      '</div>';
+  } else {
+    body = '<div class="ec-grid">' +
+      '<div class="full"><span class="ec-lab">Lot No.</span>' + (noLot ? noLotCell(item, 'OUT')
+        : '<select class="grid-input focus-lot" onchange="batchField(' + i + ',\'lotNo\',this.value)">' + lotOptionsHtml(r.itemId, r.lotNo) + '</select>' +
+          (r.lotNo ? '<div class="e-hint">คงเหลือ <b>' + nfq(r.systemQty / lotPackOf(r.itemId, r.lotNo, item)) + '</b> ' + esc(item.packUnit) +
+            ' (' + nfq(r.systemQty) + ' ' + esc(item.baseUnit) + ')</div>' : '') + lotExpiredHint(r)) + '</div>' +
+      '<div><span class="ec-lab">จำนวน</span><input type="number" step="0.01" min="0" class="grid-input num" value="' + esc(r.qty) + '" onchange="batchField(' + i + ',\'qty\',this.value)">' + convHint(r, item, 'qty') + '</div>' +
+      unitRow +
+      '<div class="full"><span class="ec-lab">หมายเหตุ</span><input class="grid-input" value="' + esc(r.note) + '" onchange="batchField(' + i + ',\'note\',this.value)"></div>' +
+      '</div>';
+  }
+
+  return '<div class="entry-card" id="ecard-' + i + '">' + head + body + '</div>';
+}
+
+function renderBatchRows() {
+  var host = document.getElementById('batch-rows');
+  document.getElementById('batch-count').textContent = BATCH.rows.length + ' แถว';
+  var bc = document.getElementById('bd-count');
+  if (bc) bc.textContent = BATCH.rows.length + ' แถว';
+  var dock = document.getElementById('batch-dock');
+  if (dock) dock.classList.toggle('on', BATCH.rows.length > 0);
+
+  if (!BATCH.rows.length) {
+    host.innerHTML = emptyBox('ยังไม่มีรายการ — กด "เพิ่มแถว" หรือ "โหลดทั้งหมวด"', 'fa-table-list');
+    document.getElementById('batch-summary').textContent = '—';
+    return;
+  }
+
+  host.innerHTML =
+    '<div class="only-desktop entry-wrap"><table class="entry"><thead>' + entryHeadHtml() + '</thead><tbody>' +
+    BATCH.rows.map(function (r, i) { return rowTrHtml(r, i); }).join('') +
+    '</tbody></table></div>' +
+    '<div class="only-mobile">' +
+    BATCH.rows.map(function (r, i) { return rowCardHtml(r, i); }).join('') +
+    '</div>';
+
+  updateBatchSummary();
+}
+
+function updateBatchSummary() {
+  var filled = BATCH.rows.filter(function (r) { return r.itemId; }).length;
+  var text = 'กรอกแล้ว ' + filled + ' จาก ' + BATCH.rows.length + ' แถว';
+  if (BATCH.mode === 'IN') {
+    var total = 0, short = 0, autoN = 0, chg = 0, noPrice = 0;
+    BATCH.rows.forEach(function (r) {
+      if (!r.itemId) return;
+      total += rowValueIn(r);
+      if (Number(r.requested) > 0 && r.qty !== '' && Number(r.qty) < Number(r.requested)) short++;
+      if (r.costAuto && Number(r.costPack) > 0) autoN++;
+      else if (priceChanged(r) !== 0) chg++;
+      if (!(Number(r.costPack) > 0)) noPrice++;
+    });
+    text += ' · มูลค่ารวมตามใบจ่าย ' + baht(total) + ' บาท';
+    if (autoN) text += ' · ใช้ราคาเดิม ' + autoN;
+    if (chg) text += ' · ราคาปรับในรอบนี้ ' + chg;
+    if (noPrice) text += ' · ยังไม่มีราคา ' + noPrice;
+    if (short) text += ' · ได้ไม่ครบ ' + short + ' รายการ';
+    var tb = document.getElementById('bh-total');
+    if (tb) tb.textContent = baht(total) + ' บาท';
+  }
+  if (BATCH.mode === 'COUNT') {
+    var diffs = BATCH.rows.filter(function (r) {
+      if (r.actual === '' || !r.itemId) return false;
+      var it = itemById(r.itemId);
+      var ab = r.unitMode === 'pack' ? Number(r.actual) * it.packSize : Number(r.actual);
+      return Math.round((ab - r.systemQty) * 100) / 100 !== 0;
+    }).length;
+    text += ' · พบผลต่าง ' + diffs + ' แถว';
+  }
+  document.getElementById('batch-summary').textContent = text;
+  var bs = document.getElementById('bd-sum');
+  if (bs) bs.textContent = text;
+  var bc = document.getElementById('bd-count');
+  if (bc) bc.textContent = BATCH.rows.length + ' แถว';
+}
+
+/* ---------- โหลดทั้งหมวด ---------- */
+function batchLoadCategory() {
+  var cats = APP.cfg.categories;
+  modal('<i class="fas fa-folder-open me-1"></i> โหลดรายการทั้งหมวด',
+    '<label class="form-label" for="lc-cat">เลือกหมวดหมู่</label>' +
+    '<select class="form-select mb-3" id="lc-cat"><option value="ALL">ทุกหมวดหมู่</option>' +
+    cats.map(function (c) { return '<option>' + esc(c) + '</option>'; }).join('') + '</select>' +
+    '<div class="hint">' + (BATCH.mode === 'IN'
+      ? 'โหมดรับเข้าจะดึงรายการในทะเบียนมาเป็นแถวว่างรอกรอก Lot และจำนวน'
+      : 'จะดึงเฉพาะ Lot ที่ยังมีของเหลือ พร้อมยอดตามระบบ') + '</div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+    '<button class="btn btn-teal" onclick="doLoadCategory()">โหลด</button>', 'modal-md');
+}
+
+function doLoadCategory() {
+  var cat = document.getElementById('lc-cat').value;
+  closeModal();
+  veil(true, 'กำลังโหลดรายการ');
+
+  if (BATCH.mode === 'IN') {
+    var list = APP.items.filter(function (i) {
+      return i.status === 'ใช้งาน' && (cat === 'ALL' || i.category === cat);
+    });
+    BATCH.rows = list.map(function (i) {
+      return {
+        itemId: i.itemId, lotNo: '', expDate: '', qty: '', unitMode: 'pack', costPack: '', note: '',
+        systemQty: 0, actual: '', requested: '', packUnit: i.packUnit, packSize: i.packSize,
+        updatePackSize: false, costAuto: false, costBaseline: ''
+      };
+    });
+    loadLastCosts(list.map(function (i) { return i.itemId; })).then(function () {
+      BATCH.rows.forEach(function (r, i) { applyLastCost(i, true); });
+      veil(false); renderBatchRows(); saveDraft();
+    });
+    return;
+  }
+
+  call('getCountSheet', cat).then(function (rows) {
+    BATCH.rows = rows.map(function (r) {
+      return {
+        itemId: r.itemId, lotNo: r.lotNo, expDate: r.expDate, qty: '', unitMode: 'pack',
+        costPack: '', note: '', systemQty: r.systemQty, actual: ''
+      };
+    });
+    veil(false); renderBatchRows(); saveDraft();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function loadLastCosts(ids) {
+  return call('getLastCosts', ids).then(function (m) {
+    APP.lastCosts = m || {};
+    BATCH.rows.forEach(function (r) {
+      var l = APP.lastCosts[r.itemId];
+      if (l && Number(l.costPack) > 0 && !(Number(r.costBaseline) > 0)) r.costBaseline = l.costPack;
+    });
+  }).catch(function () { APP.lastCosts = {}; });
+}
+
+/* ---------- บันทึก ---------- */
+function batchSave() {
+  var payload = { date: document.getElementById('bh-date').value, rows: BATCH.rows };
+  var fn, confirmText;
+
+  if (BATCH.mode === 'IN') {
+    payload.inType = document.getElementById('bh-intype').value;
+    payload.source = document.getElementById('bh-source').value;
+    payload.reqNo = document.getElementById('bh-docno').value;
+    payload.docNo = payload.reqNo;
+    payload.issueNo = document.getElementById('bh-issueno').value;
+    payload.issueDate = document.getElementById('bh-issuedate').value;
+    fn = 'saveBatchIn';
+    var totIn = 0, shortIn = 0;
+    BATCH.rows.forEach(function (r) {
+      if (!r.itemId) return;
+      totIn += rowValueIn(r);
+      if (Number(r.requested) > 0 && r.qty !== '' && Number(r.qty) < Number(r.requested)) shortIn++;
+    });
+    confirmText = 'บันทึกรับเข้าตามใบจ่าย ' + (payload.issueNo || '(ไม่ระบุเลขที่)') +
+      ' จำนวน ' + BATCH.rows.length + ' แถว<br>มูลค่ารวม <b>' + baht(totIn) + '</b> บาท' +
+      (shortIn ? '<br><span class="text-warning">มี ' + shortIn + ' รายการที่ได้ไม่ครบตามที่ขอเบิก</span>' : '');
+  } else if (BATCH.mode === 'OUT') {
+    payload.outType = document.getElementById('bh-outtype').value;
+    payload.dest = document.getElementById('bh-dest').value;
+    fn = 'saveBatchOut';
+    if (!payload.outType || payload.outType === 'ใช้งานปกติ') {
+      var xp = outExpiryProblems(payload.date, BATCH.rows);
+      if (xp.bad.length || xp.note.length) {
+        Swal.fire({
+          icon: 'warning', title: xp.bad.length ? 'จ่าย Lot นี้ในวันที่เลือกไม่ได้' : 'กรุณาลงหมายเหตุ',
+          html: '<div style="font-size:.95rem;line-height:1.6;text-align:left">' +
+            (xp.bad.length ? 'วันที่ทำรายการต้องอยู่<b>ก่อนวันหมดอายุ</b> (ตรงวันหมดอายุก็ไม่ได้)<br>' + xp.bad.join('<br>') +
+              '<div class="hint mt-2">ถ้าจ่ายจริงก่อนหมดอายุ ให้แก้วันที่ทำรายการ · ถ้าหมดอายุคาบคลัง ให้ใช้โหมดตัดจำหน่าย</div>' : '') +
+            (xp.note.length ? (xp.bad.length ? '<hr>' : '') + 'Lot หมดอายุแล้ว การลงย้อนหลังต้องระบุเหตุผลในช่องหมายเหตุ<br>' + xp.note.join('<br>') : '') +
+            '</div>',
+          confirmButtonText: 'เข้าใจแล้ว', confirmButtonColor: '#3b82f6'
+        });
+        return;
+      }
+    }
+    confirmText = 'บันทึกเบิกจ่าย ' + BATCH.rows.length + ' แถว';
+  } else if (BATCH.mode === 'COUNT') {
+    payload.month = document.getElementById('bh-month').value;
+    payload.adjust = document.getElementById('bh-adjust').checked;
+    payload.shortAs = countShortAs();
+    payload.useDest = (document.getElementById('bh-usedest') || {}).value || '';
+    fn = 'saveBatchCount';
+    confirmText = payload.adjust
+      ? '<b class="text-danger">จะปรับยอดคลังตามผลนับด้วย</b><br>ระบบจะสำรองข้อมูลอัตโนมัติก่อนปรับ<br>' +
+        (payload.shortAs === 'use'
+          ? 'ยอดที่ขาดบันทึกเป็น <b>เบิกใช้</b> จ่ายให้ "' + esc(payload.useDest || '-') + '" — ขึ้นในทะเบียนเบิกจ่าย'
+          : 'ยอดที่ขาดบันทึกเป็น <b>สูญหาย/นับขาด</b> — นับเป็นมูลค่าสูญเสีย')
+      : 'บันทึกผลนับอย่างเดียว ไม่ปรับยอดคลัง';
+  } else {
+    payload.doc = {
+      docNo: document.getElementById('bh-docno2').value,
+      docDate: document.getElementById('bh-docdate').value,
+      type: document.getElementById('bh-disptype').value,
+      reason: document.getElementById('bh-reason').value,
+      proposer: document.getElementById('bh-proposer').value,
+      proposerPos: document.getElementById('bh-proposerpos').value,
+      approver: document.getElementById('bh-approver').value,
+      approverPos: document.getElementById('bh-approverpos').value,
+      approveDate: document.getElementById('bh-approvedate').value,
+      fileUrl: document.getElementById('bh-fileurl').value
+    };
+    fn = 'saveBatchDisposal';
+    confirmText = 'ตัดจำหน่าย ' + BATCH.rows.length + ' แถว ตามเอกสาร ' +
+      (payload.doc.docNo || '(ระบบออกเลขให้)');
+  }
+
+  /* รหัสคำขอประจำชุด — เน็ตหลุดตอนบันทึกแล้วกดซ้ำ เซิร์ฟเวอร์จะรู้ว่าชุดนี้บันทึกไปแล้ว */
+  if (!BATCH.reqId) { BATCH.reqId = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); saveDraft(); }
+  payload.reqId = BATCH.reqId;
+
+  confirmBox('ยืนยันการบันทึก?', confirmText + '<div class="hint mt-2">ถ้ามีแถวใดผิด ระบบจะไม่บันทึกทั้งชุดและบอกว่าแถวไหนผิด</div>',
+    'บันทึกทั้งชุด').then(function (ok) {
+      if (!ok) return;
+      veil(true, 'กำลังตรวจและบันทึก', BATCH.rows.length + ' แถว');
+      /* รับเข้าแล้วมักติดสติกเกอร์ Lot/EXP ที่กล่อง — เก็บแถวไว้เสนอพิมพ์ต่อ (จำนวนแผ่น = จำนวนหน่วยที่รับ) */
+      var labelRows = BATCH.mode === 'IN' ? labelRowsFromBatch(BATCH.rows, payload.date) : [];
+      call(fn, payload, APP.user.username).then(function (res) {
+        veil(false);
+        clearDraft();
+        BATCH.rows = [];
+        BATCH.reqId = '';
+        renderBatchRows();
+        Swal.fire({
+          icon: 'success', title: 'บันทึกสำเร็จ',
+          html: esc(res.message) + '<div class="hint mt-2">เลขที่ชุด ' + esc(res.batchId) + '</div>',
+          confirmButtonColor: '#3b82f6',
+          showDenyButton: labelRows.length > 0, denyButtonColor: '#0f766e',
+          denyButtonText: '<i class="fas fa-tags me-1"></i> พิมพ์สติกเกอร์ Lot/EXP', confirmButtonText: 'ปิด'
+        }).then(function (x) { if (x.isDenied) openLabelPrinter(labelRows); });
+        call('getAllAvailableLots').then(function (l) { APP.lots = l || {}; });
+      }).catch(function (e) { veil(false); alertError(e); });
+    });
+}
+
+/* ---------- ร่างในเครื่อง ---------- */
+function saveDraft() {
+  try {
+    localStorage.setItem(draftKey(), JSON.stringify({ mode: BATCH.mode, rows: BATCH.rows, reqId: BATCH.reqId || '', at: Date.now() }));
+  } catch (e) { /* เบราว์เซอร์ไม่ให้เก็บก็ข้ามไป */ }
+}
+function clearDraft() { try { localStorage.removeItem(draftKey()); } catch (e) { } }
+function restoreDraft() {
+  try {
+    var d = JSON.parse(localStorage.getItem(draftKey()) || 'null');
+    if (d && d.rows && d.rows.length && (Date.now() - d.at) < 7 * 86400000) {
+      BATCH.mode = d.mode || 'IN';
+      BATCH.rows = d.rows;
+      BATCH.reqId = d.reqId || '';
+      document.querySelectorAll('.mode-btn').forEach(function (b) {
+        b.classList.toggle('on', b.getAttribute('data-mode') === BATCH.mode);
+      });
+      toast('กู้คืนร่างที่กรอกค้างไว้ ' + d.rows.length + ' แถว', 'info');
+    }
+  } catch (e) { }
+}
+
+/* ===================== Stock Card ===================== */
+/* ช่องค้นหารายการยาของ Stock Card — ค้นได้ทุกรายการรวมที่เลิกใช้แล้ว
+   เพราะต้องดูประวัติย้อนหลังของยาที่เลิกใช้ได้ด้วย */
+IPK_HOSTS.sc = {
+  pick: function (itemId) {
+    document.getElementById('sc-item').value = itemId || '';
+    scItemSync();
+    loadStockCard();
+  },
+  current: function () { return document.getElementById('sc-item').value; },
+  pool: function () { return APP.items.slice(); }
+};
+
+/** ปุ่ม × ข้างช่องค้นหา = กลับไปดูทุกรายการ */
+function scItemClear() {
+  document.getElementById('sc-item').value = '';
+  document.getElementById('sc-item-q').value = '';
+  scItemSync();
+  loadStockCard();
+}
+
+function scItemSync() {
+  var has = !!document.getElementById('sc-item').value;
+  var btn = document.getElementById('sc-item-x');
+  if (btn) btn.style.display = has ? '' : 'none';
+}
+
+/* ===== รายงานรับ-จ่าย (เมนูรายงาน) =====
+ * เดิมซ่อนอยู่ใน "รูปแบบพิมพ์" ของ Stock Card ผู้ใช้หาไม่เจอ จึงแยกเป็นเมนูของตัวเอง
+ * ใช้หน้าและตัวกรองเดียวกับ Stock Card แต่ล็อกรูปแบบ และเปลี่ยนหัวเรื่อง
+ * หน้า Stock Card เองเหลือเฉพาะแบบรวมตามรายการ / แยกหมวด */
+var SC_VIEW = '';
+var SC_VIEWS = {
+  date: { eyebrow: 'Movement report', title: 'รายงานรับ-จ่ายรายวัน',
+    sub: 'สรุปทีละวัน — วันไหนรับ/จ่ายกี่รายการ มูลค่าเท่าไร และคงเหลือ ณ วันนั้น' },
+  month: { eyebrow: 'Movement report', title: 'รายงานรับ-จ่ายรายเดือน',
+    sub: 'สรุปทีละเดือน — รับเข้า เบิกจ่าย และคงเหลือ ณ สิ้นเดือน' },
+  batch: { eyebrow: 'Movement report', title: 'รายงานรับ-จ่ายตามรอบการบันทึก',
+    sub: 'เรียงตามชุดบันทึก — ดูว่าแต่ละครั้งที่กดบันทึกมีรายการอะไรบ้าง ใครบันทึก' },
+  /* ย้ายมาจากหน้าใบเบิก (CF-0.2.4) — ใช้หน้าจอและตัวกรองของตัวเอง (#req-pane-month) ไม่ใช้ตัวกรองของ Stock Card */
+  disp: { eyebrow: 'Monthly report', title: 'รายงานเบิกจ่ายประจำเดือน',
+    sub: 'สรุปของที่จ่ายออกไปใช้ในเดือนที่เลือก พร้อมมูลค่า สรุปมูลค่าคงคลัง และช่องลงชื่อ' }
+};
+var SC_VIEW_DEFAULT = { eyebrow: 'Stock Card', title: 'บัญชีคุมสินค้าคงคลัง',
+  sub: 'ทุกจำนวนแสดงทั้งหน่วยใหญ่ (หน่วยเบิก) และหน่วยย่อย (หน่วยจ่าย)' };
+
+/** แบบรายงานที่เลือกล่าสุด (จำในเครื่อง) — ค่าตั้งต้น รายวัน */
+function scLastView() {
+  try { var v = localStorage.getItem('sc_repview'); if (SC_VIEWS[v]) return v; } catch (e) { }
+  return 'date';
+}
+
+/** กดเลือกแบบรายงานในหน้า — ข้อมูลชุดเดิม แค่จัดกลุ่มใหม่ ไม่ต้องดึงจากเซิร์ฟเวอร์ */
+function scPickView(v) {
+  if (!SC_VIEWS[v]) return;
+  try { localStorage.setItem('sc_repview', v); } catch (e) { }
+  scSetView(v);
+  if (v === 'disp') return;
+  updateStockCardHead();
+  /* มาจากแท็บเบิกจ่ายประจำเดือน ยังไม่เคยดึงข้อมูลรับ-จ่าย → ดึงก่อน */
+  if (!SC_LOADED) { initStockCardPage(); return; }
+  scRegroup();
+}
+
+function scSetView(v) {
+  SC_VIEW = SC_VIEWS[v] ? v : '';
+  /* แท็บเบิกจ่ายประจำเดือนมีหน้าจอของตัวเอง — ซ่อนตัวกรองและผลของรายงานรับ-จ่าย */
+  var disp = SC_VIEW === 'disp';
+  var body = document.getElementById('sc-body'), mp = document.getElementById('req-pane-month');
+  if (body) body.classList.toggle('d-none', disp);
+  if (mp) mp.style.display = disp ? '' : 'none';
+  if (disp && typeof MR !== 'undefined' && !MR.inited) initMonthReport();
+  var seg = document.getElementById('sc-repseg');
+  if (seg) {
+    seg.classList.toggle('d-none', !SC_VIEW);
+    Array.prototype.forEach.call(seg.querySelectorAll('.seg-btn'), function (b) {
+      b.classList.toggle('on', b.getAttribute('data-v') === SC_VIEW);
+    });
+  }
+  var g = document.getElementById('sc-group');
+  if (g) {
+    Array.prototype.forEach.call(g.options, function (o) {
+      var journal = !!SCJ_MODES[o.value];
+      o.hidden = o.disabled = !SC_VIEW && journal;
+    });
+    if (SC_VIEW) g.value = SC_VIEW;
+    else if (SCJ_MODES[g.value]) g.value = 'form';
+  }
+  /* รายงานเป็นความเคลื่อนไหวเสมอ — ซ่อนตัวเลือกรูปแบบ/โหมด Lot */
+  var fm = document.getElementById('sc-format');
+  if (fm) fm.classList.toggle('d-none', !!SC_VIEW);
+  var dir = document.getElementById('sc-dir');
+  if (dir) { dir.classList.toggle('d-none', !SC_VIEW); if (!SC_VIEW) dir.value = 'ALL'; }
+  if (SC_VIEW) document.getElementById('sc-mode').value = 'move';
+  var t = SC_VIEWS[SC_VIEW] || SC_VIEW_DEFAULT;
+  document.getElementById('sc-eyebrow').textContent = t.eyebrow;
+  document.getElementById('sc-title').textContent = t.title;
+  document.getElementById('sc-sub').textContent = t.sub;
+}
+
+/** ตัวกรองรับเท่านั้น/จ่ายเท่านั้น — ซ่อนแถวตอนแสดงผล คงเหลือในแถวยังเป็นยอดจริง และเลขลำดับยังตรงกับปุ่มแก้ไข */
+function scDir() { var el = document.getElementById('sc-dir'); return (SC_VIEW && el && el.value) || 'ALL'; }
+function scDirOk(m) {
+  var d = scDir();
+  return d === 'ALL' || (d === 'IN' ? Number(m.inQty) > 0 : Number(m.outQty) > 0);
+}
+
+var SC_LOADED = false;
+function initStockCardPage() {
+  if (SC_VIEW === 'disp') return;   // แท็บเบิกจ่ายประจำเดือนดึงข้อมูลเองตอนกดสร้างรายงาน
+  SC_LOADED = true;
+  scFormOptsInit();
+  var q = document.getElementById('sc-item-q');
+  if (q) q.value = ipkNameOf('sc');
+  scItemSync();
+  scPeriodInit();
+  if (!document.getElementById('sc-from').value) scPeriodApply('fy0', true);
+  loadStockCard();
+}
+
+/* ===== ช่วงวันที่สำเร็จรูป (R8.68) =====
+ * ปีงบนี้ = 1 ต.ค. ถึงวันนี้ ยอดคงเหลือก่อน 1 ต.ค. ขึ้นเป็น "ยกมา" ของทุกรายการ (รวมรายการที่ยังไม่มีรับ-จ่ายในปีนี้)
+ * แก้วันที่เองแล้วช่องนี้เปลี่ยนเป็น "กำหนดเอง" */
+function scFyStart(back) {
+  var t = new Date();
+  var y = t.getMonth() >= 9 ? t.getFullYear() : t.getFullYear() - 1;
+  return y - (back || 0);
+}
+function scIso(y, m, d) { return y + '-' + (m < 10 ? '0' : '') + m + '-' + (d < 10 ? '0' : '') + d; }
+function scPeriodInit() {
+  var el = document.getElementById('sc-period');
+  if (!el || el.options.length) return;
+  var y = scFyStart(0);
+  el.innerHTML =
+    '<option value="fy0">ปีงบนี้ ' + (y + 544) + ' (1 ต.ค. – วันนี้)</option>' +
+    '<option value="fy1">ปีงบที่แล้ว ' + (y + 543) + '</option>' +
+    '<option value="m0">เดือนนี้</option>' +
+    '<option value="m1">เดือนที่แล้ว</option>' +
+    '<option value="custom">กำหนดเอง</option>';
+  ['sc-from', 'sc-to'].forEach(function (id) {
+    var inp = document.getElementById(id);
+    if (inp) inp.addEventListener('change', function () { el.value = 'custom'; });
+  });
+}
+function scPeriodApply(v, quiet) {
+  var el = document.getElementById('sc-period');
+  if (el) el.value = v;
+  var t = new Date(), from = '', to = todayISO();
+  if (v === 'fy0') from = scIso(scFyStart(0), 10, 1);
+  else if (v === 'fy1') { var y = scFyStart(1); from = scIso(y, 10, 1); to = scIso(y + 1, 9, 30); }
+  else if (v === 'm0') from = scIso(t.getFullYear(), t.getMonth() + 1, 1);
+  else if (v === 'm1') {
+    var p = new Date(t.getFullYear(), t.getMonth() - 1, 1), e = new Date(t.getFullYear(), t.getMonth(), 0);
+    from = scIso(p.getFullYear(), p.getMonth() + 1, 1); to = scIso(e.getFullYear(), e.getMonth() + 1, e.getDate());
+  } else return;
+  document.getElementById('sc-from').value = from;
+  document.getElementById('sc-to').value = to;
+  if (!quiet) loadStockCard();
+}
+
+/** แถวความเคลื่อนไหวจริง (ไม่นับแถวยกมา) */
+function scMoveRows() { return SC_ROWS.filter(function (m) { return !m.openOnly; }); }
+
+/** บล็อกลงนามท้ายเอกสาร — ใช้ค่าที่แก้ไขได้จากแผงด้านบน */
+function signBlockHtml(leftRole, rightRole) {
+  return signPrintHtml('stockcard', leftRole, rightRole);
+}
+
+var SC_ROWS = [];
+var SC_LOTS = [];
+
+function scMode() {
+  var el = document.getElementById('sc-mode');
+  return el ? el.value : 'move';
+}
+
+function loadStockCard() {
+  var f = {
+    category: document.getElementById('sc-cat').value,
+    group: (document.getElementById('sc-dgroup') || {}).value || 'ALL',
+    itemId: document.getElementById('sc-item').value,
+    from: document.getElementById('sc-from').value,
+    to: document.getElementById('sc-to').value
+  };
+  veil(true, 'กำลังดึงข้อมูล');
+
+  if (scMode() === 'lot') {
+    call('getLotReport').then(function (rows) {
+      var cat = f.category, itemId = f.itemId, grp = f.group;
+      SC_LOTS = (rows || []).filter(function (l) {
+        if (l.remain <= 0) return false;
+        if (itemId && l.itemId !== itemId) return false;
+        if (!catPkHas(cat, l.category)) return false;
+        /* รายงานแยก Lot ไม่มีกลุ่มยาติดมาด้วย จึงดูจากทะเบียนยาที่โหลดไว้แล้ว */
+        if (grp && grp !== 'ALL') {
+          var it = itemById(l.itemId);
+          if (!it || it.group !== grp) return false;
+        }
+        return true;
+      });
+      veil(false);
+      renderStockCardLots();
+      updateStockCardHead();
+    }).catch(function (e) { veil(false); alertError(e); });
+    return;
+  }
+
+  call('getStockCard', f).then(function (rows) {
+    /* แถว "ยกมา" (openOnly) มีไว้ให้ Stock Card เห็นยอดยกมาของ Lot ที่ไม่มีรับ-จ่ายในช่วง — รายงานรับ-จ่ายไม่ต้องใช้ */
+    SC_ROWS = (rows || []).filter(function (m) { return !SC_VIEW || !m.openOnly; });
+    veil(false);
+    renderStockCard();
+    updateStockCardHead();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function updateStockCardHead() {
+  var c = APP.cfg || {};
+  var lot = scMode() === 'lot';
+  document.getElementById('sc-print-head').innerHTML =
+    '<div class="t1">' + esc(c.orgName || '') + '</div>' +
+    (c.orgParent ? '<div class="t2">' + esc(c.orgParent) + '</div>' : '') +
+    '<div class="t1" style="margin-top:10px">' +
+    (lot ? 'รายงานยอดคงเหลือแยก Lot' : SC_VIEW ? SC_VIEWS[SC_VIEW].title : 'บัญชีคุมสินค้าคงคลัง (Stock Card)') + '</div>';
+
+  var catEl = document.getElementById('sc-cat');
+  var itemEl = document.getElementById('sc-item');
+  var catText = catEl.value === 'ALL' || !catEl.value ? 'ทุกหมวดหมู่' : catPkText(catEl.value);
+  var itemPicked = itemEl.value ? itemById(itemEl.value) : null;
+  var itemText = itemPicked ? itemPicked.name : 'ทุกรายการ';
+  var from = document.getElementById('sc-from').value;
+  var to = document.getElementById('sc-to').value;
+
+  document.getElementById('sc-print-meta').innerHTML =
+    '<span>หมวดหมู่: <b>' + esc(catText) + '</b> · รายการ: <b>' + esc(itemText) + '</b>' +
+    (lot ? '' : ' · ช่วงวันที่ ' + esc(from) + ' ถึง ' + esc(to)) +
+    (scDir() === 'ALL' ? '' : ' · <b>' + (scDir() === 'IN' ? 'รับเท่านั้น' : 'จ่ายเท่านั้น') + '</b>') + '</span>' +
+    '<span>จำนวน ' + nf(lot ? SC_LOTS.length : SC_ROWS.filter(scDirOk).length) + ' แถว · พิมพ์เมื่อ ' +
+    new Date().toLocaleString('th-TH') + '</span>';
+
+  document.getElementById('sc-print-sign').innerHTML = signBlockHtml(
+    'ผู้จัดทำ / ผู้รับผิดชอบคลังยา', 'ผู้ตรวจสอบ / ผู้บริหาร');
+  var se = document.getElementById('sc-sign-edit');
+  if (se) se.innerHTML = signEditorHtml('stockcard',
+    'ผู้จัดทำ / ผู้รับผิดชอบคลังยา', 'ผู้ตรวจสอบ / ผู้บริหาร', 'updateStockCardHead');
+}
+
+function scGroupMode() {
+  var el = document.getElementById('sc-group');
+  return el ? el.value : 'item';
+}
+
+/** สองหน่วยในช่องเดียว — หน่วยใหญ่ตัวหนา หน่วยย่อยตัวเล็กใต้ลงมา */
+function qtyCell(pack, base, packUnit, baseUnit) {
+  if (!base && !pack) return '<span class="hint">·</span>';
+  return '<b>' + nfq(pack) + '</b> ' + esc(packUnit) +
+    '<div class="hint">' + nfq(base) + ' ' + esc(baseUnit) + '</div>';
+}
+
+/** โหมดแบบฟอร์ม รบ.301 — ซ่อนหัว/ลงนามแบบรายงาน (แบบฟอร์มมีหัวของตัวเองทุกแผ่น) และพิมพ์แนวตั้งเสมอ */
+function scFormOn() {
+  return scMode() === 'move' && !SC_VIEW && scGroupMode() === 'form';
+}
+function scFormUi() {
+  var on = scFormOn();
+  var o = document.getElementById('sc-formopts');
+  if (o) o.classList.toggle('d-none', !on);
+  var r = document.getElementById('sc-orient');
+  if (r) r.classList.toggle('d-none', on);
+  var res = document.getElementById('sc-result');
+  if (res && res.parentNode) res.parentNode.classList.toggle('sc-formmode', on);
+}
+
+function renderStockCard() {
+  scFormUi();
+  if (!SC_ROWS.length) {
+    document.getElementById('sc-result').innerHTML = emptyBox('ไม่พบความเคลื่อนไหวในช่วงที่เลือก', 'fa-file-invoice');
+    return;
+  }
+  if (!SC_ROWS.some(scDirOk)) {
+    document.getElementById('sc-result').innerHTML = emptyBox('ไม่มีรายการ' + (scDir() === 'IN' ? 'รับเข้า' : 'จ่ายออก') + 'ในช่วงที่เลือก', 'fa-file-invoice');
+    return;
+  }
+  var editable = canEdit();
+  var gmode = scGroupMode();
+
+  /* ยอดติดลบ = มีรายการจ่ายที่หาต้นทางรับเข้าไม่เจอ ต้องบอกให้ชัดว่าเกิดจากอะไร
+     ไม่ใช่ปล่อยให้เห็นเลขติดลบเฉย ๆ แล้วเข้าใจว่าระบบคำนวณผิด */
+  var negLots = {};
+  SC_ROWS.forEach(function (m) {
+    if (Number(m.lotRemainNow) < 0) negLots[m.name + ' · Lot ' + (m.lotNo || '-')] = true;
+  });
+  var negKeys = Object.keys(negLots);
+  var negBox = negKeys.length
+    ? '<div class="note-box mb-2"><i class="fas fa-triangle-exclamation me-1"></i> ' +
+      '<b>พบยอดคงเหลือติดลบ ' + nf(negKeys.length) + ' Lot</b> — ' +
+      'แปลว่ามีรายการจ่ายออกโดยที่ Lot นั้นยังไม่เคยถูกบันทึกรับเข้า ' +
+      'มักเกิดตอนเริ่มใช้ระบบแล้วยกยอดเดิมมาไม่ครบ หรือคีย์เลข Lot ตอนจ่ายไม่ตรงกับตอนรับ<br>' +
+      '<span class="hint">' + esc(negKeys.slice(0, 6).join(' · ')) +
+      (negKeys.length > 6 ? ' และอีก ' + nf(negKeys.length - 6) + ' Lot' : '') + '</span><br>' +
+      'วิธีแก้: บันทึกรับเข้าย้อนหลังของ Lot นั้น หรือแก้เลข Lot ในรายการจ่ายให้ตรงกับตอนรับเข้า' +
+      '</div>'
+    : '';
+
+  if (gmode === 'form' && !SC_VIEW) {
+    document.getElementById('sc-result').innerHTML = negBox + scAuditHtml() +
+      '<div class="hint mb-2 no-print"><i class="fas fa-circle-info me-1"></i> ' + nf(scMoveRows().length) + ' รายการเคลื่อนไหว · ' +
+      'แบบฟอร์ม รบ.301 พิมพ์แนวตั้ง' + (scPageBreak() ? ' 1 รายการต่อหน้า' : ' ต่อกันไป') +
+      (editable ? ' · กดปุ่มดินสอท้ายแถวเพื่อแก้รายการที่บันทึกผิด' : '') + '</div>' + scFormBody(editable);
+    return;
+  }
+
+  var head = negBox + scAuditHtml() +
+    '<div class="hint mb-2 no-print"><i class="fas fa-circle-info me-1"></i> พบ ' + nf(scMoveRows().filter(scDirOk).length) +
+    ' รายการเคลื่อนไหว — เวลาพิมพ์จะออกครบทุกแถว ไม่ถูกตัดตามความสูงหน้าจอ' +
+    (editable ? ' · กดปุ่มดินสอท้ายแถวเพื่อแก้รายการที่บันทึกผิด' : '') + '</div>' +
+    expYearLegend();
+
+  var cols = '<thead><tr>' +
+    '<th>วันที่</th><th>รายการ</th><th>Lot / หมดอายุ</th><th>ประเภท</th>' +
+    '<th class="num col-in">รับ</th><th class="num col-out">จ่าย</th>' +
+    '<th class="num">คงเหลือ Lot นี้<div class="th-sub">สะสมรวมยอดยกมา</div></th>' +
+    '<th class="num">มูลค่า (บาท)<div class="th-sub">รายการนี้ · คงเหลือ</div></th>' +
+    '<th>อ้างอิง</th><th>ผู้บันทึก</th>' +
+    (editable ? '<th class="no-print th-act"></th>' : '') +
+    '</tr></thead>';
+
+  /* โหมดสมุดรายวัน (วัน / เดือน / ชุดบันทึก) มีคอลัมน์ "คงเหลือรวม ณ วันนั้น" เพิ่ม */
+  if (SCJ_MODES[gmode]) {
+    if (gmode === 'month') scMsEnsure();
+    document.getElementById('sc-result').innerHTML = head +
+      '<div class="tbl-wrap tbl-scroll"><table class="tbl scj-tbl">' + scJournalCols(editable) +
+      '<tbody>' + scJournalBody(editable, gmode) + '</tbody></table></div>' +
+      scCatSummaryHtml() + (gmode === 'month' ? scMsHtml() : '');
+    return;
+  }
+
+  var body = gmode === 'cat' ? scCatBody(editable) : scGroupedBody(editable);
+
+  document.getElementById('sc-result').innerHTML =
+    head + '<div class="tbl-wrap tbl-scroll"><table class="tbl">' + cols + '<tbody>' + body + '</tbody></table></div>';
+}
+
+/**
+ * หนึ่งแถวความเคลื่อนไหว
+ * grouped = อยู่ใต้หัวรายการและหัว Lot แล้ว ชื่อยาในแถวจึงเป็นแค่ตัวช่วยอ่าน
+ * เวลาที่ตารางขึ้นหน้าใหม่ ทำให้จางลงเพื่อไม่ให้แย่งสายตาไปจากตัวเลข
+ */
+/** ตารางสรุปท้ายรายงานรับ-จ่าย — แยกตามหมวด: รับเข้า / เบิกจ่าย (กี่รายการ · กี่ครั้ง · มูลค่า) */
+function scCatSummaryHtml() {
+  var by = {}, cats = [];
+  SC_ROWS.forEach(function (m) {
+    if (!scDirOk(m)) return;
+    var c = m.category || 'ไม่ระบุหมวด';
+    if (!by[c]) { by[c] = { inItems: {}, inN: 0, inV: 0, outItems: {}, outN: 0, outV: 0 }; cats.push(c); }
+    var s = by[c], v = Number(m.moveValue) || 0;
+    if (Number(m.inQty) > 0) { s.inItems[m.itemId] = 1; s.inN++; s.inV += v; }
+    if (Number(m.outQty) > 0) { s.outItems[m.itemId] = 1; s.outN++; s.outV += v; }
+  });
+  if (!cats.length) return '';
+  var tot = { inI: {}, inN: 0, inV: 0, outI: {}, outN: 0, outV: 0 };
+  var dir = scDir(), showIn = dir !== 'OUT', showOut = dir !== 'IN';
+  var rows = scCatOrder(cats).map(function (c) {
+    var s = by[c];
+    Object.keys(s.inItems).forEach(function (k) { tot.inI[k] = 1; });
+    Object.keys(s.outItems).forEach(function (k) { tot.outI[k] = 1; });
+    tot.inN += s.inN; tot.inV += s.inV; tot.outN += s.outN; tot.outV += s.outV;
+    return '<tr><td>' + esc(c) + '</td>' +
+      (showIn ? '<td class="num">' + (s.inN ? nf(Object.keys(s.inItems).length) : '–') + '</td><td class="num">' + (s.inN ? nf(s.inN) : '–') + '</td>' +
+      '<td class="num col-in">' + (s.inN ? baht(s.inV) : '–') + '</td>' : '') +
+      (showOut ? '<td class="num">' + (s.outN ? nf(Object.keys(s.outItems).length) : '–') + '</td><td class="num">' + (s.outN ? nf(s.outN) : '–') + '</td>' +
+      '<td class="num col-out">' + (s.outN ? baht(s.outV) : '–') + '</td>' : '') + '</tr>';
+  }).join('');
+  var sub3 = '<th class="num">รายการ</th><th class="num">ครั้ง</th><th class="num">มูลค่า (บาท)</th>';
+  return '<div class="sc-sum"><div class="sc-sumwrap"><div class="sc-sumcol">' +
+    '<div class="sc-sum-title"><i class="fas fa-table-list me-1"></i> สรุปรับ-จ่ายแยกตามหมวด</div>' +
+    '<div class="tbl-wrap"><table class="tbl sc-sum-tbl"><thead>' +
+    '<tr><th rowspan="2">หมวดหมู่</th>' + (showIn ? '<th colspan="3" class="text-center col-in">รับเข้า</th>' : '') + (showOut ? '<th colspan="3" class="text-center col-out">เบิกจ่าย</th>' : '') + '</tr>' +
+    '<tr>' + (showIn ? sub3 : '') + (showOut ? sub3 : '') + '</tr></thead>' +
+    '<tbody>' + rows + '</tbody><tfoot><tr class="fw-bold"><td>รวมทั้งหมด</td>' +
+    (showIn ? '<td class="num">' + nf(Object.keys(tot.inI).length) + '</td><td class="num">' + nf(tot.inN) + '</td><td class="num col-in">' + baht(tot.inV) + '</td>' : '') +
+    (showOut ? '<td class="num">' + nf(Object.keys(tot.outI).length) + '</td><td class="num">' + nf(tot.outN) + '</td><td class="num col-out">' + baht(tot.outV) + '</td>' : '') +
+    '</tr></tfoot></table></div>' +
+    '<div class="hint mt-1">รายการ = จำนวนชนิดที่มีความเคลื่อนไหว · ครั้ง = จำนวนแถวที่บันทึก (1 Lot = 1 ครั้ง) · ตามช่วงวันที่และตัวกรองด้านบน</div></div>' +
+    qr3dHtml() + '</div></div>';
+}
+
+/** มูลค่าในแถว: บรรทัดบน = มูลค่ารายการ (รับ +, จ่าย −) · บรรทัดล่าง = มูลค่าคงเหลือ */
+function scValueCell(m, balVal) {
+  var mv = Number(m.moveValue) || 0, isIn = Number(m.inQty) > 0;
+  var top = mv ? '<b class="' + (isIn ? 'sc-v-in' : 'sc-v-out') + '">' + (isIn ? '+' : '−') + baht(mv) + '</b>' : '<span class="hint">—</span>';
+  var bv = Number(balVal);
+  return '<td class="num">' + top + '<div class="hint">คงเหลือ ' + (isFinite(bv) ? baht(bv) : '—') + '</div></td>';
+}
+
+function scRowHtml(m, i, editable, grouped) {
+  return '<tr' + (m.editedAt ? ' class="row-edited"' : '') + '>' +
+    '<td style="white-space:nowrap">' + esc(m.dateText) + '</td>' +
+    '<td>' + (grouped
+      ? '<span class="sc-rname">' + esc(m.name) + '</span>'
+      : '<b>' + esc(m.name) + '</b>') +
+    '<span class="cat-inline">' + catPill(m.category) + '</span></td>' +
+    '<td>' + expBand(m.expDate) + esc(m.lotNo) +
+    '<div class="hint">' + esc(m.expDate || '-') + '</div></td>' +
+    '<td>' + (m.kind === 'รับเข้า'
+      ? '<span class="pill p-in"><i class="fas fa-arrow-down"></i> '
+      : '<span class="pill p-out"><i class="fas fa-arrow-up"></i> ') + esc(m.detail || m.kind) + '</span></td>' +
+    '<td class="num col-in">' + (m.inQty ? qtyCell(m.inPack, m.inQty, m.packUnit, m.baseUnit) : '<span class="hint">·</span>') + '</td>' +
+    '<td class="num col-out">' + (m.outQty ? qtyCell(m.outPack, m.outQty, m.packUnit, m.baseUnit) : '<span class="hint">·</span>') + '</td>' +
+    '<td class="num' + (Number(m.lotBalance) < 0 ? ' bal-neg' : '') + '">' +
+    qtyCell(m.lotBalancePack, m.lotBalance, m.packUnit, m.baseUnit) + '</td>' +
+    scValueCell(m, m.lotBalanceValue) +
+    '<td class="hint">' + esc(m.party || '') + (m.docNo && m.docNo !== '-' ? '<br>' + esc(m.docNo) : '') + '</td>' +
+    '<td class="hint">' + esc(m.by || '—') +
+    (m.editedAt ? '<div class="edited-tag"><i class="fas fa-pen"></i> แก้โดย ' + esc(m.editedBy) +
+      '<br>' + esc(m.editedAt) + '</div>' : '') + '</td>' +
+    (editable ? '<td class="no-print w-act text-end">' +
+      '<button class="btn btn-sm btn-soft" onclick="openMoveEdit(' + i + ')" title="แก้ไขรายการนี้">' +
+      '<i class="fas fa-pen"></i></button></td>' : '') +
+    '</tr>';
+}
+
+/* ===================== สมุดรายวัน: ตามวันที่ / เดือน / ชุดบันทึก =====================
+ * ดูว่าแต่ละวัน (เดือน หรือแต่ละรอบที่กดบันทึก) จ่าย-รับอะไรไปบ้าง กี่รายการ
+ * และของแต่ละรายการเหลือเท่าไร ณ ตอนนั้น — ยอดคงเหลือคิดสะสมจากยอดยกมาตามลำดับวันที่
+ */
+var SCJ_MODES = { date: 1, month: 1, batch: 1 };
+var SC_WDAY = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+
+function scjParse(dt) {
+  var p = String(dt || '').split('/');
+  if (p.length !== 3) return null;
+  var y = Number(p[2]); if (y > 2400) y -= 543;
+  return new Date(y, Number(p[1]) - 1, Number(p[0]));
+}
+
+function scjDayLabel(dt) {
+  var d = scjParse(dt);
+  if (!d) return dt || 'ไม่ระบุวันที่';
+  return 'วัน' + SC_WDAY[d.getDay()] + 'ที่ ' + d.getDate() + ' ' + CS_MON[d.getMonth()] + ' ' + (d.getFullYear() + 543);
+}
+
+/* ===== สรุปท้ายรายงานรับ-จ่ายรายเดือน (CF-0.2.4) =====
+ * ทุกเดือนในช่วงที่เลือก: สรุปการเบิกจ่ายตามกลุ่มยา + สรุปมูลค่าคงคลัง ณ สิ้นเดือน (ยกมา + รับ − จ่าย = คงคลัง)
+ * ตารางและตัวเลขชุดเดียวกับรายงานเบิกจ่ายประจำเดือน (getDispenseRegister · getStockValueSummary — mrDispSumHtml / mrStockHtml)
+ * ตามตัวกรองหมวด / กลุ่มยา / รายการ · เดือนปัจจุบันตัดยอดที่วันนี้ · ดึงครั้งเดียวต่อชุดตัวกรอง */
+var SC_MS = { key: '', list: null, err: '', loading: false };
+
+function scjMonthKey(dt) {
+  var d = scjParse(dt);
+  return d ? d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) : '';
+}
+
+/** เดือนตามช่วงวันที่ที่เลือก (ไม่เลือก = เดือนที่มีความเคลื่อนไหว) · ไม่เกิน 12 เดือน */
+function scMsMonths() {
+  var from = (document.getElementById('sc-from') || {}).value || '';
+  var to = (document.getElementById('sc-to') || {}).value || '';
+  var t = new Date(), today = scIso(t.getFullYear(), t.getMonth() + 1, t.getDate());
+  if (!to || to > today) to = today;
+  var out = [];
+  if (from) {
+    var y = Number(from.slice(0, 4)), m = Number(from.slice(5, 7));
+    for (var n = 0; n < 12; n++) {
+      var mk = y + '-' + ('0' + m).slice(-2);
+      if (mk > to.slice(0, 7)) break;
+      out.push(mk);
+      if (++m > 12) { m = 1; y++; }
+    }
+  } else {
+    var seen = {};
+    SC_ROWS.forEach(function (r) { var k = scjMonthKey(r.dateText); if (k) seen[k] = 1; });
+    out = Object.keys(seen).sort().slice(-12);
+  }
+  return out.map(function (mk) {
+    var p = mk.split('-'), last = new Date(Number(p[0]), Number(p[1]), 0).getDate();
+    var end = mk + '-' + ('0' + last).slice(-2);
+    return { mk: mk, from: (from && from.slice(0, 7) === mk ? from : mk + '-01'), to: end > to ? to : end, partial: end > to };
+  });
+}
+
+function scMsEnsure() {
+  var months = scMsMonths();
+  if (!months.length) return;
+  var base = {
+    category: (document.getElementById('sc-cat') || {}).value || 'ALL',
+    group: (document.getElementById('sc-dgroup') || {}).value || 'ALL',
+    itemId: (document.getElementById('sc-item') || {}).value || ''
+  };
+  var key = APP.store + '|' + JSON.stringify(base) + '|' + JSON.stringify(months);
+  if (SC_MS.key === key) return;
+  SC_MS = { key: key, list: null, err: '', loading: true };
+  Promise.all(months.map(function (m) {
+    /* ยอดคงคลังคิดตั้งแต่วันที่ 1 ของเดือนเสมอ (ยกมา = ก่อนวันที่ 1) แม้ช่วงที่เลือกจะเริ่มกลางเดือน */
+    var f = Object.assign({}, base, { from: m.mk + '-01', to: m.to, onlyUse: true });
+    return Promise.all([call('getDispenseRegister', f), call('getStockValueSummary', f)])
+      .then(function (r) { return { m: m, rows: r[0] || [], stock: r[1] || null }; });
+  })).then(function (list) {
+    if (SC_MS.key !== key) return;
+    SC_MS.list = list;
+    SC_MS.loading = false;
+    if (SC_VIEW === 'month') renderStockCard();
+  }).catch(function (e) {
+    if (SC_MS.key !== key) return;
+    SC_MS.loading = false;
+    SC_MS.err = (e && e.message) || String(e);
+    if (SC_VIEW === 'month') renderStockCard();
+  });
+}
+
+function scMsHtml() {
+  if (SC_MS.loading) return '<div class="hint mt-3"><i class="fas fa-spinner fa-spin me-1"></i> กำลังสรุปการเบิกจ่ายและมูลค่าคงคลังรายเดือน…</div>';
+  if (SC_MS.err || !SC_MS.list) return SC_MS.err ? '<div class="note-box mt-3">สรุปท้ายรายงานไม่สำเร็จ — ' + esc(SC_MS.err) + '</div>' : '';
+  var itemId = (document.getElementById('sc-item') || {}).value;
+  return '<div class="mr-doc scms mt-3">' + SC_MS.list.map(function (x) {
+    var d = x.m.to.split('-');
+    var label = mrMonthLabel(x.m.mk) + (x.m.partial ? ' (ถึง ' + Number(d[2]) + '/' + Number(d[1]) + '/' + (Number(d[0]) + 543) + ')' : '');
+    var rows = itemId ? x.rows.filter(function (r) { return r.itemId === itemId; }) : x.rows;
+    return '<div class="scms-month">' + mrDispSumHtml(rows, label) + mrStockHtml(x.stock, label) + '</div>';
+  }).join('') + '</div>';
+}
+
+function scjMonthLabel(dt) {
+  var d = scjParse(dt);
+  return d ? CS_MON[d.getMonth()] + ' ' + (d.getFullYear() + 543) : 'ไม่ระบุวันที่';
+}
+
+function scJournalCols(editable) {
+  return '<thead><tr>' +
+    '<th>วันที่</th><th>รายการ</th><th>Lot / หมดอายุ</th><th>ประเภท</th>' +
+    '<th class="num col-in">รับ</th><th class="num col-out">จ่าย</th>' +
+    '<th class="num">คงเหลือรวม<div class="th-sub">ทุก Lot ณ ตอนนั้น</div></th>' +
+    '<th class="num">คงเหลือ Lot นี้</th>' +
+    '<th class="num">มูลค่า (บาท)<div class="th-sub">รายการนี้ · คงเหลือรวม</div></th>' +
+    '<th>อ้างอิง</th><th>ผู้บันทึก</th>' +
+    (editable ? '<th class="no-print th-act"></th>' : '') +
+    '</tr></thead>';
+}
+
+function scJournalRow(m, i, editable) {
+  return '<tr' + (m.editedAt ? ' class="row-edited"' : '') + '>' +
+    '<td style="white-space:nowrap">' + esc(m.dateText) + '</td>' +
+    '<td><b>' + esc(m.name) + '</b><span class="cat-inline">' + catPill(m.category) + '</span></td>' +
+    '<td>' + expBand(m.expDate) + esc(m.lotNo) + '<div class="hint">' + esc(m.expDate || '-') + '</div></td>' +
+    '<td>' + (m.inQty
+      ? '<span class="pill p-in"><i class="fas fa-arrow-down"></i> '
+      : '<span class="pill p-out"><i class="fas fa-arrow-up"></i> ') + esc(m.detail || m.kind) + '</span></td>' +
+    '<td class="num col-in">' + (m.inQty ? qtyCell(m.inPack, m.inQty, m.packUnit, m.baseUnit) : '<span class="hint">·</span>') + '</td>' +
+    '<td class="num col-out">' + (m.outQty ? qtyCell(m.outPack, m.outQty, m.packUnit, m.baseUnit) : '<span class="hint">·</span>') + '</td>' +
+    '<td class="num' + (Number(m.balance) < 0 ? ' bal-neg' : '') + '"><b>' +
+      qtyCell(m.balancePack, m.balance, m.packUnit, m.baseUnit) + '</b></td>' +
+    '<td class="num' + (Number(m.lotBalance) < 0 ? ' bal-neg' : '') + '">' +
+      qtyCell(m.lotBalancePack, m.lotBalance, m.packUnit, m.baseUnit) + '</td>' +
+    scValueCell(m, m.balanceValue) +
+    '<td class="hint">' + esc(m.party || '') + (m.docNo && m.docNo !== '-' ? '<br>' + esc(m.docNo) : '') + '</td>' +
+    '<td class="hint">' + esc(m.by || '—') +
+    (m.editedAt ? '<div class="edited-tag"><i class="fas fa-pen"></i> แก้โดย ' + esc(m.editedBy) + '<br>' + esc(m.editedAt) + '</div>' : '') + '</td>' +
+    (editable ? '<td class="no-print w-act text-end">' +
+      '<button class="btn btn-sm btn-soft" onclick="openMoveEdit(' + i + ')" title="แก้ไขรายการนี้"><i class="fas fa-pen"></i></button></td>' : '') +
+    '</tr>';
+}
+
+/** สรุปของกลุ่ม: จ่ายกี่แถว กี่ชนิด · รับกี่แถว กี่ชนิด · มูลค่า */
+function scjSummary(list) {
+  var outN = 0, inN = 0, outItems = {}, inItems = {}, outVal = 0, inVal = 0;
+  list.forEach(function (x) {
+    var m = x.m;
+    if (m.outQty) { outN++; outItems[m.itemId] = 1; outVal += Number(m.moveValue) || 0; }
+    if (m.inQty) { inN++; inItems[m.itemId] = 1; inVal += Number(m.moveValue) || 0; }
+  });
+  var parts = [];
+  if (outN) parts.push('<span class="scj-chip scj-out"><i class="fas fa-arrow-up"></i> จ่าย ' + nf(Object.keys(outItems).length) +
+    ' รายการ' + (outN > Object.keys(outItems).length ? ' (' + nf(outN) + ' Lot)' : '') + (outVal ? ' · ' + baht(outVal) + ' บาท' : '') + '</span>');
+  if (inN) parts.push('<span class="scj-chip scj-in"><i class="fas fa-arrow-down"></i> รับ ' + nf(Object.keys(inItems).length) +
+    ' รายการ' + (inN > Object.keys(inItems).length ? ' (' + nf(inN) + ' Lot)' : '') + (inVal ? ' · ' + baht(inVal) + ' บาท' : '') + '</span>');
+  return parts.join('');
+}
+
+function scJournalBody(editable, gmode) {
+  var span = editable ? 12 : 11;
+  var groups = [], byKey = {};
+  SC_ROWS.forEach(function (m, i) {
+    if (!scDirOk(m) || m.openOnly) return;
+    var key = gmode === 'batch' ? (m.batchId || '—') : (gmode === 'month' ? scjMonthLabel(m.dateText) : (m.dateText || '—'));
+    if (!byKey[key]) { byKey[key] = { key: key, list: [] }; groups.push(byKey[key]); }
+    byKey[key].list.push({ m: m, i: i });
+  });
+  /* ใหม่สุดขึ้นก่อน — ส่วนใหญ่อยากดูวันล่าสุด · ในกลุ่มเรียงตามเวลาเดิม ยอดคงเหลือจะไล่ลงตามลำดับจริง */
+  groups.reverse();
+
+  return groups.map(function (g) {
+    var f = g.list[0].m;
+    var title;
+    if (gmode === 'batch') {
+      title = g.key === '—'
+        ? '<b>บันทึกรายแถว (ไม่อยู่ในชุด)</b>'
+        : '<b>ชุด ' + esc(g.key) + '</b><span class="hint"> · ' + esc(scjDayLabel(f.dateText)) +
+          (f.by ? ' · ผู้บันทึก ' + esc(f.by) : '') + (f.party ? ' · ' + esc(f.party) : '') + '</span>';
+    } else if (gmode === 'month') {
+      var days = {};
+      g.list.forEach(function (x) { days[x.m.dateText] = 1; });
+      title = '<b>' + esc(g.key) + '</b><span class="hint"> · มีความเคลื่อนไหว ' + nf(Object.keys(days).length) + ' วัน</span>';
+    } else {
+      var batches = {};
+      g.list.forEach(function (x) { if (x.m.batchId) batches[x.m.batchId] = 1; });
+      title = '<b>' + esc(scjDayLabel(g.key)) + '</b>' +
+        (Object.keys(batches).length ? '<span class="hint"> · ' + nf(Object.keys(batches).length) + ' ชุดบันทึก</span>' : '');
+    }
+    return '<tr class="sc-group scj-head"><td colspan="' + span + '"><div class="scg">' +
+      '<div class="scg-name">' + title + '</div>' +
+      '<div class="scg-nums">' + scjSummary(g.list) + '</div></div></td></tr>' +
+      g.list.map(function (x) { return scJournalRow(x.m, x.i, editable); }).join('');
+  }).join('');
+}
+
+/** ตัวเลขยอดในหัวกลุ่ม — ติดลบให้เป็นสีแดง เพราะคลังจริงติดลบไม่ได้ ต้องสะดุดตา */
+/* ===================== แยกตามหมวดหมู่ =====================
+ * หมวดเรียงตามลำดับในตั้งค่าระบบ (ลำดับเดียวกับบัญชีส่วนกลาง) หมวดที่ไม่มีในตั้งค่าต่อท้ายตามตัวอักษร
+ * ใต้หมวดแต่ละหมวดใช้รูปแบบ "รวมตามรายการยา" เหมือนเดิมทุกอย่าง
+ */
+function scCatOrder(cats) {
+  var conf = (APP.cfg && APP.cfg.categories) || [];
+  return cats.slice().sort(function (a, b) {
+    var ia = conf.indexOf(a), ib = conf.indexOf(b);
+    if (ia === -1) ia = 999;
+    if (ib === -1) ib = 999;
+    return ia - ib || String(a).localeCompare(String(b), 'th');
+  });
+}
+
+/** สลับรูปแบบจัดเรียงโดยไม่ต้องโหลดข้อมูลใหม่ — ใช้ได้ทั้งโหมดความเคลื่อนไหวและโหมดแยก Lot */
+function scRegroup() {
+  if (scMode() === 'lot') renderStockCardLots();
+  else renderStockCard();
+}
+
+function scCatBody(editable) {
+  var span = editable ? 11 : 10;
+  var by = {}, cats = [];
+  SC_ROWS.forEach(function (m, i) {
+    var c = m.category || 'ไม่ระบุหมวด';
+    if (!by[c]) { by[c] = []; cats.push(c); }
+    by[c].push({ m: m, i: i });
+  });
+  return scCatOrder(cats).map(function (c) {
+    var list = by[c];
+    var items = {};
+    list.forEach(function (x) { items[x.m.itemId] = true; });
+    return '<tr class="sc-cat"><td colspan="' + span + '">' +
+      '<span class="sc-cat-n">หมวด ' + esc(c) + '</span>' +
+      '<span class="sc-cat-s">' + nf(Object.keys(items).length) + ' รายการ · ' +
+      nf(list.length) + ' รายการเคลื่อนไหว</span></td></tr>' +
+      scGroupedBody(editable, list);
+  }).join('');
+}
+
+/** ยอดคงเหลือวันนี้ — ขึ้นเฉพาะเมื่อต่างจากยอดสิ้นช่วง (มีความเคลื่อนไหวหลังวันสิ้นช่วง) */
+function scNowNote(closeBase, nowBase, size, packUnit) {
+  if (Math.abs((Number(closeBase) || 0) - (Number(nowBase) || 0)) < 0.005) return '';
+  return '<span class="scg-now">วันนี้เหลือ <b>' + nfq(round2(nowBase / size)) + '</b> ' +
+    esc(packUnit) + '</span>';
+}
+
+function scNum(label, pack, base, packUnit, baseUnit, cls) {
+  var bad = Number(pack) < 0;
+  return '<span class="scg-i' + (cls ? ' ' + cls : '') + (bad ? ' scg-neg' : '') + '">' +
+    '<span class="k">' + esc(label) + '</span>' +
+    '<b>' + nfq(pack) + '</b> ' + esc(packUnit) +
+    (base === null ? '' : ' <span class="hint">(' + nfq(base) + ' ' + esc(baseUnit) + ')</span>') +
+    '</span>';
+}
+
+/**
+ * จัดกลุ่มสองชั้น: รายการยา → Lot → ความเคลื่อนไหว
+ *
+ * หัวรายการอ่านเป็นสมการเดียว  ยกมา + รับ − จ่าย = คงเหลือ
+ * เพื่อให้ตรวจยอดบนกระดาษได้โดยไม่ต้องเปิดระบบ
+ * หัว Lot ซ้ำสมการเดิมในระดับ Lot แล้วค่อยไล่รายการข้างใต้
+ */
+function scGroupedBody(editable, entries) {
+  var order = [];
+  var byItem = {};
+  /* entries = [{m, i}] ส่งมาเฉพาะบางส่วนได้ (เช่น ทีละหมวด) — i คือเลขแถวใน SC_ROWS ที่ปุ่มแก้ไขใช้ */
+  (entries || SC_ROWS.map(function (m, i) { return { m: m, i: i }; })).forEach(function (x) {
+    var m = x.m;
+    if (!byItem[m.itemId]) { byItem[m.itemId] = []; order.push(m.itemId); }
+    byItem[m.itemId].push(x);
+  });
+
+  /* เรียงตามชื่อยา ให้หาง่ายเวลาเปิดกระดาษ */
+  order.sort(function (a, b) {
+    var na = byItem[a][0].m.name, nb = byItem[b][0].m.name;
+    return String(na).localeCompare(String(nb), 'th');
+  });
+
+  var span = editable ? 11 : 10;
+
+  return order.map(function (id) {
+    var list = byItem[id];
+    var last = list[list.length - 1].m;
+    var size = last.packSize || 1;
+
+    /* แยกราย Lot โดยคงลำดับวันที่เดิมไว้ */
+    var lotOrder = [], byLot = {};
+    var totIn = 0, totOut = 0;
+    list.forEach(function (x) {
+      totIn += x.m.inQty;
+      totOut += x.m.outQty;
+      if (!byLot[x.m.lotNo]) { byLot[x.m.lotNo] = []; lotOrder.push(x.m.lotNo); }
+      byLot[x.m.lotNo].push(x);
+    });
+
+    var lotCount = lotOrder.filter(function (k) {
+      return Number(byLot[k][0].m.lotRemainNow) > 0;
+    }).length;
+
+    var openItem = Number(last.openItem) || 0;
+    var remainNow = Number(last.itemRemainNow) || 0;
+    /* ผลลัพธ์ของสมการต้องเป็น "คงเหลือ ณ สิ้นช่วง" = ยกมา + รับ − จ่าย ในช่วงที่เลือกเท่านั้น
+       เดิมใช้ยอดคงเหลือปัจจุบัน ซึ่งนับรายการหลังสิ้นช่วงด้วย ถ้าเลือกช่วงย้อนหลัง
+       สมการบนกระดาษจะบวกลบไม่ลงตัว — ยอดปัจจุบันจึงแยกแสดงต่างหากเมื่อไม่เท่ากัน */
+    var closeItem = round2(openItem + totIn - totOut);
+
+    var headRow = '<tr class="sc-group"><td colspan="' + span + '">' +
+      '<div class="scg">' +
+      '<div class="scg-name"><b>' + esc(last.name) + '</b> ' + catPill(last.category) +
+      groupPill(last.group) +
+      '<span class="hint"> · ' + nf(list.filter(function (x) { return !x.m.openOnly; }).length) + ' รายการเคลื่อนไหว · ' +
+      nf(lotOrder.length) + ' Lot ในช่วงนี้ · ' + nf(lotCount) + ' Lot ที่ยังมีของ</span></div>' +
+      '<div class="scg-nums">' +
+      scNum('ยกมา', round2(openItem / size), openItem, last.packUnit, last.baseUnit) +
+      '<span class="scg-op">+</span>' +
+      scNum('รับ', round2(totIn / size), totIn, last.packUnit, last.baseUnit) +
+      '<span class="scg-op">−</span>' +
+      scNum('จ่าย', round2(totOut / size), totOut, last.packUnit, last.baseUnit) +
+      '<span class="scg-op">=</span>' +
+      scNum('คงเหลือ ณ สิ้นช่วง', round2(closeItem / size), closeItem,
+        last.packUnit, last.baseUnit, 'scg-bal') +
+      scNowNote(closeItem, remainNow, size, last.packUnit) +
+      '</div></div></td></tr>';
+
+    var lotRows = lotOrder.map(function (lotNo) {
+      var ls = byLot[lotNo];
+      var lm = ls[ls.length - 1].m;
+      var real = ls.filter(function (x) { return !x.m.openOnly; });
+      var lIn = 0, lOut = 0;
+      ls.forEach(function (x) { lIn += x.m.inQty; lOut += x.m.outQty; });
+      var lOpen = Number(lm.openLot) || 0;
+      var lNow = Number(lm.lotRemainNow) || 0;
+      var lClose = round2(lOpen + lIn - lOut);
+
+      var sub = '<tr class="sc-lot"><td colspan="' + span + '">' +
+        '<div class="scg">' +
+        '<div class="scg-name">' + expBand(lm.expDate) +
+        '<b>Lot ' + esc(lotNo || '-') + '</b>' +
+        '<span class="hint"> · หมดอายุ ' + esc(lm.expDate || 'ไม่ระบุ') +
+        ' · ' + (real.length ? nf(real.length) + ' รายการ' : 'ไม่มีรับ-จ่ายในช่วงนี้') + '</span>' +
+        (lNow <= 0 ? '<span class="pill p-mute ms-2">Lot นี้หมดแล้ว</span>' : '') + '</div>' +
+        '<div class="scg-nums">' +
+        scNum('ยกมา', round2(lOpen / size), null, lm.packUnit, lm.baseUnit) +
+        '<span class="scg-op">+</span>' +
+        scNum('รับ', round2(lIn / size), null, lm.packUnit, lm.baseUnit) +
+        '<span class="scg-op">−</span>' +
+        scNum('จ่าย', round2(lOut / size), null, lm.packUnit, lm.baseUnit) +
+        '<span class="scg-op">=</span>' +
+        scNum('คงเหลือ Lot', round2(lClose / size), lClose, lm.packUnit, lm.baseUnit, 'scg-bal') +
+        scNowNote(lClose, lNow, size, lm.packUnit) +
+        '</div></div></td></tr>';
+
+      /* บรรทัดยกมา — ให้เห็นว่ายอดคงเหลือแถวแรกเริ่มมาจากไหน ไม่ใช่โผล่มาเฉย ๆ */
+      var carry = lOpen !== 0
+        ? '<tr class="sc-carry">' +
+          '<td class="hint">ยกมา</td>' +
+          '<td class="hint" colspan="3">ยอดคงเหลือก่อนวันเริ่มช่วงที่เลือก</td>' +
+          '<td class="num"><span class="hint">·</span></td>' +
+          '<td class="num"><span class="hint">·</span></td>' +
+          '<td class="num">' + qtyCell(round2(lOpen / size), lOpen, lm.packUnit, lm.baseUnit) + '</td>' +
+          '<td colspan="' + (span - 7) + '"></td></tr>'
+        : '';
+
+      return sub + carry + real.map(function (x) { return scRowHtml(x.m, x.i, editable, true); }).join('');
+    }).join('');
+
+    return headRow + lotRows;
+  }).join('');
+}
+
+/* ===================== แบบฟอร์ม รบ.301 — ทะเบียนควบคุมยาและเวชภัณฑ์ =====================
+ * หน้าตาตามแบบฟอร์มกระดาษที่หน่วยใช้ (1 รายการ = 1 แผ่น)
+ *   วันที่ | รับจาก/จ่ายให้ | จำนวน (รับ · จ่าย · คงเหลือ) | Lot no. | Exp. | ลงชื่อ | หมายเหตุ
+ * เพิ่มมูลค่า (บาท) ในวงเล็บตัวเล็กใต้จำนวน · ตัวเลขรับสีแดง จ่ายสีน้ำเงิน ตามที่แบบฟอร์มกำหนดสีปากกา
+ * มูลค่าทุกบรรทัดมาจากเซิร์ฟเวอร์ที่คิดแบบ "ผลต่างมูลค่าคงเหลือของ Lot" จึงบวกลบลงตัวทุกสตางค์
+ */
+function scUnitMode() {
+  var el = document.getElementById('sc-unit');
+  return el && (el.value === 'base' || el.value === 'pack') ? el.value : 'auto';
+}
+function scPageBreak() {
+  var el = document.getElementById('sc-pb');
+  return !el || el.checked;
+}
+function onScFormOpt() {
+  try {
+    localStorage.setItem('kakoa_sc_unit', scUnitMode());
+    localStorage.setItem('kakoa_sc_pb', scPageBreak() ? '1' : '0');
+  } catch (e) { }
+  renderStockCard();
+}
+function scFormOptsInit() {
+  try {
+    var u = localStorage.getItem('kakoa_sc_unit'), p = localStorage.getItem('kakoa_sc_pb');
+    if (u && document.getElementById('sc-unit')) document.getElementById('sc-unit').value = u;
+    if (p && document.getElementById('sc-pb')) document.getElementById('sc-pb').checked = p !== '0';
+  } catch (e) { }
+}
+
+/** วันที่แบบสั้น พ.ศ. 2 หลัก (08/10/69) — ช่องวันที่ในแบบฟอร์มแคบ */
+function scBE(dt) {
+  var s = String(dt || '').trim();
+  var d = /^\d{4}-\d{1,2}-\d{1,2}$/.test(s) ? new Date(s.replace(/-/g, '/')) : scjParse(s);
+  if (!d || isNaN(d.getTime())) return esc(s || '-');
+  var p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + String(d.getFullYear() + 543).slice(-2);
+}
+
+/** ปีงบประมาณ (ต.ค.–ก.ย.) ของช่วงวันที่ที่เลือก */
+function scFiscalLabel() {
+  var fy = function (iso) {
+    if (!iso) return null;
+    var d = new Date(String(iso).replace(/-/g, '/'));
+    return isNaN(d.getTime()) ? null : d.getFullYear() + 543 + (d.getMonth() >= 9 ? 1 : 0);
+  };
+  var a = fy(document.getElementById('sc-from').value), b = fy(document.getElementById('sc-to').value);
+  if (a && b && a !== b) return a + '–' + b;
+  return String(b || a || (APP.cfg && APP.cfg.fiscalYear) || '');
+}
+
+function scOrgShort() {
+  var n = String((APP.cfg && APP.cfg.orgName) || '');
+  return n.replace(/^โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/, '').replace(/^รพ\.?\s*สต\.?\s*/, '').trim() || n;
+}
+
+/**
+ * จำนวนรับ/จ่าย แบบ หน่วยใหญ่×ขนาดบรรจุ (เช่น 5 กล่อง×100) + เศษหน่วยย่อย
+ * ขนาดบรรจุมาจากรอบที่รับ Lot นั้นจริง — รับคนละรอบขนาดไม่เท่ากันก็เห็นชัด
+ */
+function scFormMove(m, qty, cls, title) {
+  var ps = Number(m.packSz) || Number(m.packSize) || 1, q = Number(qty) || 0, main, eq = '';
+  if (ps > 1) {
+    var packs = Math.floor((q + 1e-9) / ps), rem = round2(q - packs * ps);
+    if (packs <= 0) main = nfq(q) + ' ' + esc(m.baseUnit);
+    else {
+      main = nfq(packs) + ' ' + esc(m.packUnit) + '×' + nfq(ps) + (rem > 0 ? ' + ' + nfq(rem) + ' ' + esc(m.baseUnit) : '');
+      eq = '= ' + nfq(q) + ' ' + esc(m.baseUnit);
+    }
+  } else main = nfq(q) + ' ' + esc(m.baseUnit || m.packUnit);
+  return '<td class="num rb-mv ' + cls + '"><span class="rb-q">' + main + '</span>' +
+    (eq ? '<span class="rb-eq">' + eq + '</span>' : '') +
+    '<span class="rb-v' + (title ? ' rb-v-diff' : '') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>(' + baht(m.moveValue) + ')</span></td>';
+}
+
+/** คงเหลือรวม + แยกราย Lot ณ หลังรายการนั้น · Lot ของรายการนี้ตัวหนา */
+function scFormBal(qBase, value, lots, size, curLot) {
+  var conv = function (q) { return SC_FORM_BASE ? Number(q) || 0 : round2((Number(q) || 0) / size); };
+  var lt = lots || [];
+  return '<td class="num rb-cbal' + (Number(qBase) < 0 ? ' bal-neg' : '') + '">' +
+    '<span class="rb-q">' + nfq(conv(qBase)) + '</span><span class="rb-v">(' + baht(value) + ')</span>' +
+    (lt.length ? '<div class="rb-lots">' + lt.map(function (l) {
+      /* Lot · วันหมดอายุ · จำนวน — มีหลาย Lot ก็เห็นวันหมดอายุครบทุก Lot (R8.56) */
+      return '<span class="' + (l.lotNo === curLot ? 'on' : '') + (Number(l.qty) < 0 ? ' neg' : '') + '">' +
+        '<em>' + esc(l.lotNo || '-') + '</em><i>' + (l.expDate ? scBE(l.expDate) : '-') + '</i><b>' + nfq(conv(l.qty)) + '</b></span>';
+    }).join('') + '</div>' : '') + '</td>';
+}
+
+/** จำนวน + มูลค่าในวงเล็บตัวเล็ก */
+var SC_FORM_BASE = false;
+function scFormQty(qPack, qBase, value, cls, title) {
+  var q = SC_FORM_BASE ? qBase : qPack;
+  return '<td class="num ' + cls + '"><span class="rb-q">' + nfq(q) + '</span>' +
+    '<span class="rb-v' + (title ? ' rb-v-diff' : '') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>(' + baht(value) + ')</span></td>';
+}
+
+function scFormBody(editable) {
+  var c = APP.cfg || {};
+  var byItem = {}, order = [];
+  SC_ROWS.forEach(function (m, i) {
+    if (!byItem[m.itemId]) { byItem[m.itemId] = []; order.push(m.itemId); }
+    byItem[m.itemId].push({ m: m, i: i });
+  });
+  var cats = scCatOrder(order.map(function (id) { return byItem[id][0].m.category || ''; })
+    .filter(function (x, k, a) { return a.indexOf(x) === k; }));
+  order.sort(function (a, b) {
+    var ma = byItem[a][0].m, mb = byItem[b][0].m;
+    return cats.indexOf(ma.category || '') - cats.indexOf(mb.category || '') ||
+      String(ma.name).localeCompare(String(mb.name), 'th');
+  });
+
+  var umode = scUnitMode();
+  var fiscal = scFiscalLabel(), org = scOrgShort();
+  var fromIso = document.getElementById('sc-from').value;
+  var nameLbl = c.store && c.store.key === 'sup' ? 'ชื่อรายการ' : 'ชื่อยา';
+  var dot = function (v, w) { return v ? '<u class="rb-fill">' + esc(v) + '</u>' : '<span class="rb-dots" style="min-width:' + (w || 90) + 'px"></span>'; };
+
+  return '<div class="rb-wrap' + (scPageBreak() ? ' rb-pb' : '') + '">' + order.map(function (id) {
+    var list = byItem[id], f = list[0].m, last = list[list.length - 1].m;
+    var size = f.packSize || 1;
+    /* อัตโนมัติ: ถ้ามีจำนวนไม่เต็มหน่วยใหญ่ (เช่น จ่าย 0.36 กล่อง) ใช้หน่วยย่อยทั้งแผ่น อ่านง่ายกว่า */
+    var frac = function (v) { return Math.abs(Number(v) - Math.round(Number(v))) > 0.004; };
+    var base = size > 1 && (umode === 'base' || (umode === 'auto' && (frac(f.openItemPack) || list.some(function (x) {
+      return frac(x.m.inPack) || frac(x.m.outPack) || frac(x.m.balancePack);
+    }))));
+    SC_FORM_BASE = base;
+    var unit = base ? f.baseUnit : f.packUnit;
+    var pk = function (v) { return round2((Number(v) || 0) / size); };
+    var totIn = 0, totOut = 0, vIn = 0, vOut = 0;
+
+    var rows = list.filter(function (x) { return !x.m.openOnly; }).map(function (x) {
+      var m = x.m, isIn = Number(m.inQty) > 0;
+      if (isIn) { totIn += Number(m.inQty) || 0; vIn += Number(m.moveValue) || 0; }
+      else { totOut += Number(m.outQty) || 0; vOut += Number(m.moveValue) || 0; }
+      var party = m.kind === 'ยกมา' ? 'ยกยอดมาจากปีงบก่อน' : (m.party || m.detail || '-');
+      var tag = !isIn && m.detail && m.detail !== 'ใช้งานปกติ' ? ' <span class="rb-tag">(' + esc(m.detail) + ')</span>' : '';
+      var diff = Number(m.valueDiff) || 0;
+      var dTitle = diff ? 'มูลค่าที่บันทึกไว้ตอนทำรายการ ' + baht(m.recordedValue) + ' บาท · คิดใหม่ตามราคาทุนเฉลี่ยของ Lot ' +
+        baht(m.moveValue) + ' บาท (ต่าง ' + baht(diff) + ')' : '';
+      var note = [];
+      if (m.docNo && m.docNo !== '-') note.push(esc(m.docNo));
+      if (m.note) note.push(esc(m.note));
+      return '<tr class="' + (isIn ? 'rb-in' : 'rb-out') + (m.editedAt ? ' row-edited' : '') + '">' +
+        '<td class="rb-d">' + scBE(m.dateText) + '</td>' +
+        '<td>' + esc(party) + tag + '</td>' +
+        (isIn ? scFormMove(m, m.inQty, 'rb-cin', dTitle) : '<td></td>') +
+        (isIn ? '<td></td>' : scFormMove(m, m.outQty, 'rb-cout', dTitle)) +
+        scFormBal(m.balance, m.balanceValue, m.lotsAfter, size, m.lotNo) +
+        '<td class="rb-lot">' + esc(m.lotNo || '-') + '</td>' +
+        '<td class="rb-d">' + (m.expDate ? scBE(m.expDate) : '-') + '</td>' +
+        '<td class="rb-by">' + esc(m.by || '') + '</td>' +
+        '<td class="rb-note">' + note.join(' · ') +
+        (m.editedAt ? '<div class="rb-ed">แก้โดย ' + esc(m.editedBy) + ' ' + esc(m.editedAt) + '</div>' : '') + '</td>' +
+        (editable ? '<td class="no-print w-act"><button class="btn btn-sm btn-soft" onclick="openMoveEdit(' + x.i + ')" title="แก้ไขรายการนี้"><i class="fas fa-pen"></i></button></td>' : '') +
+        '</tr>';
+    }).join('');
+
+    var open = Number(f.openItem) || 0, openV = Number(f.openItemValue) || 0;
+    var openRow = '<tr class="rb-open"><td class="rb-d">' + (fromIso ? scBE(fromIso) : '') + '</td><td><b>ยอดยกมา</b></td><td></td><td></td>' +
+      scFormBal(open, openV, f.openLots, size, '') + '<td colspan="4" class="rb-note">ยอดคงเหลือก่อนวันเริ่มช่วงที่เลือก' +
+      ((f.openLots || []).length ? ' · รวม ' + nf((f.openLots || []).length) + ' Lot' : '') + '</td>' +
+      (editable ? '<td class="no-print"></td>' : '') + '</tr>';
+    var close = Number(last.balance) || 0, closeV = Number(last.balanceValue) || 0;
+    var now = Number(last.itemRemainNow) || 0;
+    var sumRow = '<tr class="rb-sum"><td colspan="2"><b>รวมในช่วงนี้ / คงเหลือ ณ สิ้นช่วง</b></td>' +
+      scFormQty(pk(totIn), totIn, vIn, 'rb-cin') + scFormQty(pk(totOut), totOut, vOut, 'rb-cout') +
+      scFormQty(pk(close), close, closeV, 'rb-cbal') +
+      '<td colspan="4" class="rb-note">' + (Math.abs(now - close) > 0.005
+        ? 'วันนี้คงเหลือ ' + nfq(base ? now : pk(now)) + ' ' + esc(unit) + ' (' + baht(last.itemValueNow) + ' บาท)' : '') + '</td>' +
+      (editable ? '<td class="no-print"></td>' : '') + '</tr>';
+
+    return '<section class="rb301">' +
+      '<div class="rb-head">' +
+      '<div class="rb-t1">ทะเบียนควบคุมยาและเวชภัณฑ์ ปี ' + dot(fiscal, 60) + '</div>' +
+      '<div class="rb-t2">ศูนย์สุขภาพชุมชน / รพ.สต. ' + dot(org, 140) + ' อำเภอ' + dot(c.district, 110) + ' จังหวัด' + dot(c.province, 90) + '</div>' +
+      '<div class="rb-t2">' + nameLbl + ' ' + dot(f.name, 200) +
+      ' หน่วยนับ ' + dot(unit + (size > 1 ? (base ? ' (' + f.packUnit + 'ละ ' + nf(size) + ')' : ' (' + nf(size) + ' ' + f.baseUnit + ')') : ''), 80) +
+      '<span class="rb-meta">' + esc(f.itemId || '') + ' · ' + esc(f.category || '') + '</span></div>' +
+      '</div>' +
+      '<div class="tbl-wrap rb-scroll"><table class="rb-tbl"><thead>' +
+      '<tr><th rowspan="2" class="rb-w-d">วันที่</th><th rowspan="2" class="rb-w-p">รับจาก / จ่ายให้</th>' +
+      '<th colspan="3">จำนวน</th>' +
+      '<th rowspan="2" class="rb-w-l">Lot no.</th><th rowspan="2" class="rb-w-d">Exp.</th>' +
+      '<th rowspan="2" class="rb-w-b">ลงชื่อ</th><th rowspan="2">หมายเหตุ</th>' +
+      (editable ? '<th rowspan="2" class="no-print th-act"></th>' : '') + '</tr>' +
+      '<tr><th class="rb-w-q rb-cin">รับ</th><th class="rb-w-q rb-cout">จ่าย</th>' +
+      '<th class="rb-w-bal">คงเหลือ <span class="rb-u">(' + esc(unit) + ')</span><div class="rb-u">รวม · Lot / Exp / จำนวน</div></th></tr>' +
+      '</thead><tbody>' + openRow + rows + sumRow + '</tbody></table></div>' +
+      '<div class="rb-foot"><div>หมายเหตุ : ลงรับ <b class="rb-cin">ปากกาสีแดง</b> // ลงจ่าย <b class="rb-cout">ปากกาสีน้ำเงิน</b></div>' +
+      '<span>รับ/จ่าย = หน่วยใหญ่×ขนาดบรรจุ · คงเหลือ = รวมทุก Lot และแยก Lot / วันหมดอายุ / จำนวน ณ วันที่ทำรายการ · ตัวเลขในวงเล็บ = มูลค่า (บาท)</span></div>' +
+      '</section>';
+  }).join('') + '</div>';
+}
+
+/**
+ * ตรวจมูลค่า — แสดงบนจอเท่านั้น
+ * 1) ยืนยันว่ายกมา + รับ − จ่าย = คงเหลือ ทั้งจำนวนและมูลค่า ทุกรายการ (ตรวจซ้ำฝั่งหน้าเว็บ)
+ * 2) แถวที่ "มูลค่าที่บันทึกไว้ตอนทำรายการ" ไม่ตรงกับที่คิดใหม่ — บอกสาเหตุที่น่าจะเป็น
+ * 3) Lot ที่ไม่มีราคาทุน (มูลค่าเป็น 0) หรือใช้ราคาจากทะเบียนรายการแทน
+ */
+function scAuditHtml() {
+  if (!SC_ROWS.length) return '';
+  var st = {}, bad = [], diffRows = [], diffSum = 0, noCost = {}, itemCost = {}, closeAll = 0;
+  SC_ROWS.forEach(function (m) {
+    var s = st[m.itemId] || (st[m.itemId] = { q: Number(m.openItem) || 0, v: Number(m.openItemValue) || 0, name: m.name });
+    var isIn = Number(m.inQty) > 0;
+    s.q = round2(s.q + (Number(m.inQty) || 0) - (Number(m.outQty) || 0));
+    s.v = round2(s.v + (isIn ? 1 : -1) * (Number(m.moveValue) || 0));
+    if (Math.abs(s.q - m.balance) > 0.005 || Math.abs(s.v - m.balanceValue) > 0.005) bad.push(m.name + ' ' + m.dateText);
+    s.q = Number(m.balance) || 0; s.v = Number(m.balanceValue) || 0;
+    if (Number(m.valueDiff)) { diffRows.push(m); diffSum += Number(m.valueDiff); }
+    if (m.costSrc === 'none') noCost[m.name + ' · Lot ' + (m.lotNo || '-')] = 1;
+    if (m.costSrc === 'item') itemCost[m.name + ' · Lot ' + (m.lotNo || '-')] = 1;
+  });
+  var ids = Object.keys(st);
+  ids.forEach(function (id) { closeAll += st[id].v; });
+  var nNo = Object.keys(noCost).length, nItem = Object.keys(itemCost).length;
+  var ok = !bad.length;
+
+  var sum = '<i class="fas fa-scale-balanced me-1"></i> <b>ตรวจมูลค่า</b> · ' +
+    (ok ? '<span class="rb-ok"><i class="fas fa-circle-check"></i> ' + nf(ids.length) + ' รายการ ยกมา + รับ − จ่าย = คงเหลือ ลงตัวทุกบรรทัด</span>'
+      : '<span class="rb-bad"><i class="fas fa-triangle-exclamation"></i> บวกลบไม่ลงตัว ' + nf(bad.length) + ' บรรทัด</span>') +
+    ' · มูลค่าคงเหลือ ณ สิ้นช่วงรวม <b>' + baht(closeAll) + '</b> บาท' +
+    (diffRows.length ? ' · <span class="rb-warn">มูลค่าเดิมที่บันทึกไว้ไม่ตรง ' + nf(diffRows.length) + ' แถว (ต่างรวม ' + baht(diffSum) + ' บาท)</span>' : '') +
+    (nNo ? ' · <span class="rb-warn">ไม่มีราคาทุน ' + nf(nNo) + ' Lot</span>' : '');
+
+  var body = '<div class="hint mb-2">วิธีคิด: มูลค่าคงเหลือของแต่ละ Lot = จำนวนคงเหลือ × ราคาทุนเฉลี่ยของ Lot (ปัด 2 ตำแหน่ง) · ' +
+    'มูลค่ารายการ = มูลค่าคงเหลือ Lot หลังรายการ − ก่อนรายการ · มูลค่าคงเหลือรวม = ผลรวมทุก Lot ' +
+    '→ ตัวเลขบนหน้านี้จึงบวกลบลงตัวทุกสตางค์ และ Lot ที่จ่ายหมดมีมูลค่าเหลือ 0 พอดี</div>';
+  if (!ok) body += '<div class="note-box mb-2">บรรทัดที่ไม่ลงตัว: ' + esc(bad.slice(0, 10).join(' · ')) + '</div>';
+  if (diffRows.length) {
+    diffRows.sort(function (a, b) { return Math.abs(b.valueDiff) - Math.abs(a.valueDiff); });
+    body += '<div class="mb-1"><b>แถวที่มูลค่าที่บันทึกไว้ตอนทำรายการ ต่างจากที่คิดใหม่</b> ' +
+      '<span class="hint">(ข้อมูลในชีตไม่ถูกแก้ — หน้านี้และรายงานมูลค่าใช้ค่าที่คิดใหม่)</span></div>' +
+      '<div class="tbl-wrap" style="max-height:260px;overflow:auto"><table class="tbl tbl-sm"><thead><tr>' +
+      '<th>วันที่</th><th>รายการ</th><th>Lot</th><th>ประเภท</th><th class="num">บันทึกไว้</th><th class="num">คิดใหม่</th><th class="num">ต่าง</th><th>สาเหตุที่น่าจะเป็น</th>' +
+      '</tr></thead><tbody>' + diffRows.slice(0, 80).map(function (m) {
+        var q = (Number(m.inQty) || 0) + (Number(m.outQty) || 0);
+        var rounding = Math.abs(m.valueDiff) <= q * 0.005 + 0.011;
+        return '<tr><td>' + esc(m.dateText) + '</td><td>' + esc(m.name) + '</td><td>' + esc(m.lotNo || '-') + '</td>' +
+          '<td>' + (Number(m.inQty) > 0 ? 'รับ' : 'จ่าย') + '</td><td class="num">' + baht(m.recordedValue) + '</td>' +
+          '<td class="num">' + baht(m.moveValue) + '</td><td class="num"><b>' + baht(m.valueDiff) + '</b></td>' +
+          '<td class="hint">' + (rounding ? 'ปัดเศษราคาทุนต่อหน่วย หรือปัดเศษคงเหลือของ Lot'
+            : 'ราคาทุนของ Lot เปลี่ยนภายหลัง (แก้ราคา/รับเพิ่มด้วยราคาต่างกัน)') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' +
+      (diffRows.length > 80 ? '<div class="hint">แสดง 80 จาก ' + nf(diffRows.length) + ' แถว (เรียงจากต่างมากสุด) · ส่งออก Excel เพื่อดูทั้งหมด</div>' : '');
+  }
+  if (nNo) body += '<div class="note-box mt-2"><b>Lot ที่ไม่มีราคาทุน (มูลค่าเป็น 0):</b> ' + esc(Object.keys(noCost).slice(0, 12).join(' · ')) +
+    (nNo > 12 ? ' และอีก ' + nf(nNo - 12) + ' Lot' : '') + '<br><span class="hint">ใส่ราคาทุนในทะเบียนรายการ หรือแก้มูลค่าในรายการรับเข้าของ Lot นั้น</span></div>';
+  if (nItem) body += '<div class="hint mt-2">ใช้ราคาทุนจากทะเบียนรายการแทน (Lot ไม่มีราคารับเข้า) ' + nf(nItem) + ' Lot: ' +
+    esc(Object.keys(itemCost).slice(0, 8).join(' · ')) + (nItem > 8 ? ' …' : '') + '</div>';
+
+  return '<details class="rb-audit no-print mb-2"' + (ok ? '' : ' open') + '><summary>' + sum + '</summary><div class="rb-audit-b">' + body + '</div></details>';
+}
+
+/* ===================== แก้ไขรายการที่บันทึกผิด ===================== */
+var MV = null;
+
+function openMoveEdit(i) {
+  var m = SC_ROWS[i];
+  if (!m) return;
+  veil(true, 'กำลังเปิดรายการ');
+  call('getMovement', m.src, m.row).then(function (d) {
+    veil(false);
+    MV = d;
+    modal('<i class="fas fa-pen text-warning me-1"></i> แก้ไขรายการที่บันทึกผิด',
+      '<div class="note-box mb-3"><i class="fas fa-circle-info me-1"></i> ' +
+      'แก้ได้เฉพาะ <b>วันที่ · Lot · วันหมดอายุ · จำนวน · หมายเหตุ</b>' +
+      (d.src === 'IN' ? ' และ<b>ขนาดบรรจุของรอบรับนี้</b> (เช่น เปลี่ยนแพ็กเกจใหม่)' : '') + '<br>' +
+      'ถ้าลงผิดรายการยา หรือผิดประเภทรับ/จ่าย ให้ย้อนทั้งชุดที่ ตั้งค่าระบบ → ชุดบันทึก แล้วลงใหม่ ' +
+      'เพราะตามรอยได้ชัดกว่า</div>' +
+
+      '<div class="mv-head">' +
+      '<div><span class="k">รายการ</span><b>' + esc(d.name) + '</b></div>' +
+      '<div><span class="k">ประเภท</span>' + esc(d.kind) + ' · ' + esc(d.detail || '-') + '</div>' +
+      '<div><span class="k">ชุดบันทึก</span>' + esc(d.batchId || '-') + '</div>' +
+      '<div><span class="k">ผู้บันทึกเดิม</span>' + esc(d.by || '-') +
+      (d.savedAt ? ' <span class="hint">(' + esc(d.savedAt) + ')</span>' : '') + '</div>' +
+      (d.editedAt ? '<div class="full"><span class="k">แก้ล่าสุด</span>' +
+        esc(d.editedBy) + ' เมื่อ ' + esc(d.editedAt) + '</div>' : '') +
+      '</div>' +
+
+      '<input type="hidden" id="mv-src" value="' + esc(d.src) + '">' +
+      '<input type="hidden" id="mv-row" value="' + esc(d.row) + '">' +
+      '<div class="row g-3 mt-1">' +
+      '<div class="col-md-4"><label class="form-label req" for="mv-date">วันที่ทำรายการ</label>' +
+      '<input type="date" class="form-control" id="mv-date" value="' + esc(d.date) + '"></div>' +
+      '<div class="col-md-4"><label class="form-label req" for="mv-lot">Lot No.</label>' +
+      '<input class="form-control" id="mv-lot" value="' + esc(d.lotNo) + '"></div>' +
+      '<div class="col-md-4"><label class="form-label req" for="mv-exp">วันหมดอายุ</label>' +
+      '<input type="date" class="form-control" id="mv-exp" value="' + esc(d.expDate) + '"></div>' +
+      mvPackFields(d) +
+      '<div class="col-md-4"><label class="form-label req" for="mv-qty">จำนวน (' + esc(d.baseUnit || 'หน่วยย่อย') + ')</label>' +
+      '<input type="number" step="0.01" min="0" class="form-control" id="mv-qty" value="' + esc(d.baseQty) + '" oninput="mvSync(\'qty\')">' +
+      '<div class="hint mt-1">เดิม ' + nf(d.baseQty, 2) + ' ' + esc(d.baseUnit || '') + '</div></div>' +
+      '<div class="col-12" id="mv-pack-hint"></div>' +
+      '<div class="col-12"><label class="form-label" for="mv-note">หมายเหตุ</label>' +
+      '<input class="form-control" id="mv-note" value="' + esc(stripTrail(d.note)) + '"></div>' +
+
+      (d.canEditCost
+        ? '<div class="col-12"><div class="cost-edit">' +
+          '<div class="row g-3 align-items-end">' +
+          '<div class="col-md-4"><label class="form-label" for="mv-cost">ราคาทุน / ' + esc(d.typedUnit || 'หน่วยใหญ่') + '</label>' +
+          '<input type="number" step="0.01" min="0" class="form-control" id="mv-cost" value="' + esc(d.costPack || '') +
+          '" oninput="mvCostPreview()"></div>' +
+          '<div class="col-md-8"><div class="hint" id="mv-cost-hint"></div></div>' +
+          (d.lotOutCount > 0
+            ? '<div class="col-12"><label class="d-flex gap-2 align-items-start" style="cursor:pointer">' +
+              '<input type="checkbox" class="form-check-input mt-1" id="mv-recalc" checked>' +
+              '<span><b>คิดมูลค่ารายการจ่ายจาก Lot นี้ใหม่ด้วย (' + nf(d.lotOutCount) + ' แถว)</b>' +
+              '<span class="hint d-block">ถ้าไม่ติ๊ก รายการที่จ่ายออกไปแล้วจะยังคิดด้วยราคาเดิม ' +
+              'ทำให้รายงานมูลค่าใช้และมูลค่าสูญเสียไม่ตรงกับราคาที่แก้</span></span></label></div>'
+            : '<div class="col-12"><div class="hint"><i class="fas fa-circle-check me-1"></i> ' +
+              'Lot นี้ยังไม่มีรายการจ่ายออก แก้ราคาได้เลยไม่กระทบรายงานอื่น</div></div>') +
+          '</div></div></div>'
+        : '') +
+      '<div class="col-12"><label class="form-label req" for="mv-reason">เหตุผลที่แก้ไข</label>' +
+      '<input class="form-control" id="mv-reason" placeholder="เช่น คีย์เลข Lot สลับตัว / อ่านวันหมดอายุจากกล่องผิด">' +
+      '<div class="hint mt-1">ระบบจะเก็บเหตุผล ชื่อผู้แก้ และเวลาไว้ในรายการนั้น เพื่อให้ตรวจสอบย้อนหลังได้</div></div>' +
+      /* แก้ไขเปลี่ยน "รายการยา" ไม่ได้ ถ้าหยิบผิดตัวตั้งแต่แรกต้องลบทิ้งแล้วลงใหม่
+         จึงต้องบอกทางออกไว้ตรงนี้ ไม่งั้นผู้ใช้จะหาไม่เจอ */
+      '<div class="col-12"><div class="danger-box">' +
+      '<div class="d-flex justify-content-between align-items-start flex-wrap gap-2">' +
+      '<div><b><i class="fas fa-triangle-exclamation me-1"></i> บันทึกผิดรายการยาไปเลย?</b>' +
+      '<div class="hint mt-1">การแก้ไขเปลี่ยนได้แค่วันที่ Lot วันหมดอายุ และจำนวน ' +
+      '<b>เปลี่ยนรายการยาไม่ได้</b> เพราะจะทำให้ยอดของยาสองตัวเพี้ยนพร้อมกัน — ' +
+      'ถ้าหยิบผิดตัว ให้ลบแถวนี้ทิ้งแล้วบันทึกใหม่</div></div>' +
+      '<button class="btn btn-sm btn-outline-danger" onclick="askDeleteMovement()">' +
+      '<i class="fas fa-trash me-1"></i> ลบรายการนี้</button>' +
+      '</div></div></div>' +
+      '</div>',
+      '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+      '<button class="btn btn-grad-count" onclick="submitMoveEdit()">' +
+      '<i class="fas fa-floppy-disk me-1"></i> บันทึกการแก้ไข</button>', 'modal-lg');
+    setTimeout(function () { mvCostPreview(); mvPackHint(); }, 120);
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/** ชื่อหน่วยใหญ่ของรายการที่แก้ (หน่วยที่ลงไว้ตอนรับ ถ้าลงเป็นหน่วยย่อยใช้หน่วยในทะเบียน) */
+function mvPackUnit(d) {
+  d = d || MV || {};
+  return (d.typedUnit && d.typedUnit !== d.baseUnit) ? d.typedUnit : (d.packUnit || 'หน่วยใหญ่');
+}
+function mvOldPack() { return Number(MV && MV.packSize) > 0 ? Number(MV.packSize) : (Number(MV && MV.regPackSize) || 1); }
+function mvPackOf() {
+  var e = document.getElementById('mv-pack');
+  var v = e ? Number(e.value) : mvOldPack();
+  return v > 0 ? v : 1;
+}
+function mvR2(n) { return Math.round((Number(n) + Number.EPSILON) * 100) / 100; }
+
+/** ช่องจำนวนหน่วยใหญ่ + ขนาดบรรจุ (รับเข้าแก้ขนาดบรรจุได้ · จ่ายใช้ขนาดบรรจุของ Lot) */
+function mvPackFields(d) {
+  var isIn = d.src === 'IN';
+  var ps = Number(d.packSize) > 0 ? Number(d.packSize) : (Number(d.regPackSize) || 1);
+  if (!isIn && !(ps > 1)) return '';
+  var pu = mvPackUnit(d);
+  return '<div class="col-md-4"><label class="form-label" for="mv-packs">จำนวน (' + esc(pu) + ')</label>' +
+    '<input type="number" step="0.01" min="0" class="form-control" id="mv-packs" value="' + mvR2(d.baseQty / ps) + '" oninput="mvSync(\'packs\')">' +
+    '<div class="hint mt-1">' + (isIn ? 'กรอกช่องนี้หรือช่องหน่วยย่อยก็ได้' : '1 ' + esc(pu) + ' = ' + nf(ps) + ' ' + esc(d.baseUnit || '') + ' ตามขนาดบรรจุของ Lot นี้') + '</div></div>' +
+    (isIn
+      ? '<div class="col-md-4"><label class="form-label" for="mv-pack">ขนาดบรรจุ (' + esc(d.baseUnit || 'หน่วยย่อย') + ' ต่อ 1 ' + esc(pu) + ')</label>' +
+        '<input type="number" step="1" min="1" class="form-control" id="mv-pack" value="' + ps + '" oninput="mvSync(\'pack\')">' +
+        '<div class="hint mt-1">เดิม ' + nf(ps) + ' · แก้เมื่อรอบรับนี้เป็นแพ็กเกจใหม่</div></div>'
+      : '');
+}
+
+/** แก้ช่องใดช่องหนึ่ง คำนวณอีกช่องให้ — แก้ขนาดบรรจุ: คงจำนวนหน่วยใหญ่ไว้ คิดหน่วยย่อยใหม่ */
+function mvSync(from) {
+  var q = document.getElementById('mv-qty'), n = document.getElementById('mv-packs');
+  if (q && n) {
+    var ps = mvPackOf();
+    if (from === 'qty') n.value = q.value === '' ? '' : mvR2(Number(q.value) / ps);
+    else if (n.value !== '') q.value = mvR2(Number(n.value) * ps);
+  }
+  mvCostPreview(); mvPackHint();
+}
+
+/** สรุปผลเมื่อเปลี่ยนขนาดบรรจุ + เตือนรายการจ่ายจาก Lot เดียวกัน */
+function mvPackHint() {
+  var box = document.getElementById('mv-pack-hint');
+  if (!box || !MV) return;
+  var pe = document.getElementById('mv-pack');
+  var oldPs = mvOldPack(), ps = mvPackOf();
+  if (!pe || Math.abs(ps - oldPs) < 0.0001) { box.innerHTML = ''; return; }
+  var pu = mvPackUnit(), bu = MV.baseUnit || '';
+  var q = Number(document.getElementById('mv-qty').value) || 0;
+  box.innerHTML = '<div class="note-box"><i class="fas fa-box-open me-1"></i> ขนาดบรรจุ <b>' + nf(oldPs) + ' → ' + nf(ps) + '</b> ' + esc(bu) + '/' + esc(pu) +
+    ' · แถวนี้จะเป็น <b>' + nfq(mvR2(q / ps)) + ' ' + esc(pu) + ' × ' + nf(ps) + ' = ' + nf(q, 2) + ' ' + esc(bu) + '</b>' +
+    (Number(MV.costPack) > 0 ? '<br>ราคาต่อ' + esc(pu) + 'คงเดิม ' + baht(MV.costPack) + ' → ราคาต่อ' + esc(bu) + ' ใหม่ ' + nf(Number(MV.costPack) / ps, 4) + ' บาท' : '') +
+    (MV.lotOutCount > 0 ? '<br><b class="text-danger">Lot นี้มีรายการจ่ายแล้ว ' + nf(MV.lotOutCount) + ' แถว</b> — รายการจ่ายบันทึกเป็นจำนวน' + esc(bu) +
+      ' ถ้าตอนจ่ายนับเป็น' + esc(pu) + ' ให้เปิดแก้แถวจ่ายนั้นต่อ (กรอกจำนวน' + esc(pu) + 'ใหม่ ระบบคิดเป็น' + esc(bu) + 'ตามขนาดบรรจุใหม่)' : '') +
+    '</div>';
+}
+
+/**
+ * ลบรายการเคลื่อนไหวทีละแถว
+ * บังคับให้พิมพ์เหตุผลเหมือนการแก้ไข และเตือนให้ชัดว่าลบแล้วยอดคลังจะเปลี่ยนทันที
+ */
+function askDeleteMovement() {
+  if (!MV) return;
+  var isIn = MV.src === 'IN';
+  Swal.fire({
+    icon: 'warning',
+    title: 'ลบรายการนี้?',
+    html: '<div class="text-start">' +
+      '<div class="mb-2"><b>' + esc(MV.name) + '</b><br>' +
+      'Lot ' + esc(MV.lotNo) + ' · ' + esc(MV.dateText || MV.date) + ' · ' +
+      nf(MV.baseQty, 2) + ' ' + esc(MV.baseUnit || 'หน่วย') + '</div>' +
+      '<div class="note-box">ลบแล้ว<b>ยอดคงเหลือจะเปลี่ยนทันที</b> — ' +
+      (isIn ? 'ยอดของ Lot นี้จะ<b>ลดลง</b>ตามจำนวนที่รับเข้าไว้'
+            : 'ยอดของ Lot นี้จะ<b>เพิ่มขึ้น</b>เพราะไม่ถูกตัดจ่ายอีก') +
+      '<br>ระบบจะสำรองข้อมูลให้อัตโนมัติก่อนลบ และเก็บประวัติไว้ในชีตประวัติแก้ไข</div>' +
+      '</div>',
+    input: 'text',
+    inputPlaceholder: 'เหตุผลที่ลบ เช่น บันทึกผิดรายการยา',
+    inputValidator: function (v) {
+      if (!v || !v.trim()) return 'กรุณาระบุเหตุผลที่ลบ';
+    },
+    showCancelButton: true,
+    confirmButtonText: 'ลบรายการ',
+    cancelButtonText: 'ยกเลิก',
+    confirmButtonColor: '#e11d48',
+    width: 560
+  }).then(function (r) {
+    if (!r.isConfirmed) return;
+    veil(true, 'กำลังลบรายการ', 'สำรองข้อมูลก่อน');
+    call('deleteMovement', {
+      src: MV.src, row: MV.row, reason: r.value,
+      expectItemId: MV.itemId, expectLotNo: MV.lotNo
+    }, APP.user.username).then(function (res) {
+      veil(false);
+      closeModal();
+      Swal.fire({
+        icon: 'success', title: 'ลบเรียบร้อย',
+        html: esc(res.message) +
+          (res.backupUrl ? '<div class="hint mt-2">สำรองข้อมูลก่อนลบไว้แล้ว ' +
+            '<a href="' + esc(res.backupUrl) + '" target="_blank">เปิดไฟล์สำรอง</a></div>' : ''),
+        confirmButtonColor: '#3b82f6'
+      });
+      loadStockCard();
+    }).catch(function (e) { veil(false); alertError(e); });
+  });
+}
+
+/** แสดงผลของราคาที่กำลังพิมพ์ ก่อนกดบันทึก */
+function mvCostPreview() {
+  var el = document.getElementById('mv-cost');
+  var hint = document.getElementById('mv-cost-hint');
+  if (!el || !hint || !MV) return;
+  var packSize = mvPackOf();
+  var qty = Number(document.getElementById('mv-qty').value) || 0;
+  var cp = Number(el.value) || 0;
+  if (!(cp > 0)) { hint.innerHTML = 'เว้นว่างหรือ 0 = ไม่มีราคาทุน มูลค่าของแถวนี้จะเป็นศูนย์'; return; }
+  var cb = cp / packSize;
+  hint.innerHTML = 'เดิม <b>' + baht(MV.costPack) + '</b> → ใหม่ <b>' + baht(cp) + '</b> ต่อ ' + esc(mvPackUnit()) +
+    '<br>= ' + nf(cb, 4) + ' บาท ต่อ' + esc(MV.baseUnit || 'หน่วยย่อย') + ' · มูลค่าแถวนี้ <b>' + baht(qty * cb) + '</b> บาท';
+}
+
+/** ตัดร่องรอยการแก้ครั้งก่อนออกจากช่องหมายเหตุ ไม่ให้ซ้อนกันไปเรื่อย ๆ */
+function stripTrail(note) {
+  return String(note || '').replace(/\s*\[แก้ไข[^\]]*\]/g, '').trim();
+}
+
+function submitMoveEdit() {
+  var p = {
+    src: document.getElementById('mv-src').value,
+    row: Number(document.getElementById('mv-row').value),
+    date: document.getElementById('mv-date').value,
+    lotNo: document.getElementById('mv-lot').value,
+    expDate: document.getElementById('mv-exp').value,
+    baseQty: document.getElementById('mv-qty').value,
+    note: document.getElementById('mv-note').value,
+    reason: document.getElementById('mv-reason').value,
+    expectItemId: MV ? MV.itemId : '',
+    expectBatchId: MV ? MV.batchId : ''
+  };
+  var pEl = document.getElementById('mv-pack');
+  if (pEl) {
+    if (!(Number(pEl.value) > 0)) { toast('ขนาดบรรจุต้องมากกว่า 0', 'warn'); return; }
+    p.packSize = pEl.value;
+  }
+  var cEl = document.getElementById('mv-cost');
+  if (cEl) {
+    p.costPack = cEl.value;
+    var rc = document.getElementById('mv-recalc');
+    p.recalcOut = rc ? rc.checked : true;
+  }
+  if (!p.reason.trim()) { toast('กรุณาระบุเหตุผลที่แก้ไข', 'warn'); return; }
+  if (looksScientific(p.lotNo)) { warnScientificLot(p.lotNo); return; }
+
+  veil(true, 'กำลังบันทึกการแก้ไข', 'ตรวจยอดคงเหลือและคิดมูลค่าใหม่');
+  call('updateMovement', p, APP.user.username).then(function (res) {
+    veil(false);
+    closeModal();
+    Swal.fire({ icon: 'success', title: 'แก้ไขเรียบร้อย', html: esc(res.message), confirmButtonColor: '#3b82f6' });
+    loadStockCard();
+    call('getAllAvailableLots').then(function (l) { APP.lots = l || {}; });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+
+/**
+ * จัดกลุ่ม Lot ตามรายการยา โดยคงลำดับเดิมของรายงานไว้
+ * แถวของยาตัวเดียวกันต้องติดกัน จึงจะผสานเซลล์ (rowspan) ได้
+ */
+function scLotGroups(lots) {
+  var order = [], by = {};
+  lots.forEach(function (l) {
+    if (!by[l.itemId]) { by[l.itemId] = []; order.push(l.itemId); }
+    by[l.itemId].push(l);
+  });
+  return order.map(function (id) {
+    var ls = by[id];
+    var remain = 0, remainPack = 0, value = 0;
+    ls.forEach(function (l) {
+      remain += Number(l.remain) || 0;
+      remainPack += Number(l.remainPack) || 0;
+      value += Number(l.value) || 0;
+    });
+    return { itemId: id, lots: ls, first: ls[0],
+      remain: round2(remain), remainPack: round2(remainPack), value: round2(value) };
+  });
+}
+
+/**
+ * รายงานยอดคงเหลือแยก Lot
+ * ยาที่มีหลาย Lot ผสานช่อง ที่ / รายการ / หมวดหมู่ / รวมทุก Lot เป็นช่องเดียว
+ * อ่านได้ทันทีว่ายาตัวนั้นเหลือรวมเท่าไร ไม่ต้องบวกเองทีละแถว
+ * (เดิมมีช่อง "ราคาทุน" = ราคาต่อหน่วยย่อย เช่น 0.02 บาท/ml ซึ่งอ่านแล้วงง จึงเอาออก)
+ */
+function renderStockCardLots() {
+  scFormUi();
+  if (!SC_LOTS.length) {
+    document.getElementById('sc-result').innerHTML = emptyBox('ไม่มีของคงเหลือในเงื่อนไขที่เลือก', 'fa-box-open');
+    return;
+  }
+  var groups = scLotGroups(SC_LOTS);
+  var totalValue = groups.reduce(function (s, g) { return s + g.value; }, 0);
+  var byCat = scGroupMode() === 'cat';
+  if (byCat) {
+    /* เรียงหมวดตามตั้งค่า ภายในหมวดคงลำดับเดิมของรายงาน */
+    var order = scCatOrder(groups.map(function (g) { return g.first.category || 'ไม่ระบุหมวด'; })
+      .filter(function (c, i, a) { return a.indexOf(c) === i; }));
+    groups = groups.map(function (g, i) { return { g: g, i: i }; }).sort(function (a, b) {
+      return order.indexOf(a.g.first.category || 'ไม่ระบุหมวด') - order.indexOf(b.g.first.category || 'ไม่ระบุหมวด') || a.i - b.i;
+    }).map(function (x) { return x.g; });
+  }
+
+  /* หัวหมวดและยอดรวมมูลค่าท้ายหมวด — ใช้เฉพาะรูปแบบแยกตามหมวด */
+  function catHead(c, list) {
+    var lots = list.reduce(function (s, g) { return s + g.lots.length; }, 0);
+    return '<tbody class="sc-cat-b"><tr class="sc-cat"><td colspan="9">' +
+      '<span class="sc-cat-n">หมวด ' + esc(c) + '</span>' +
+      '<span class="sc-cat-s">' + nf(list.length) + ' รายการ · ' + nf(lots) + ' Lot</span></td></tr></tbody>';
+  }
+  function catFoot(c, list) {
+    var v = list.reduce(function (s, g) { return s + g.value; }, 0);
+    return '<tbody class="sc-cat-b"><tr class="sc-cat-sum"><td colspan="7" class="num">รวมมูลค่าหมวด ' + esc(c) + '</td>' +
+      '<td class="num"><b>' + baht(v) + '</b></td><td></td></tr></tbody>';
+  }
+
+  var curCat = null, catList = [], pre = '';
+  var body = groups.map(function (g, gi) {
+    pre = '';
+    if (byCat) {
+      var c = g.first.category || 'ไม่ระบุหมวด';
+      if (c !== curCat) {
+        if (curCat !== null) pre += catFoot(curCat, catList);
+        curCat = c;
+        catList = groups.filter(function (x) { return (x.first.category || 'ไม่ระบุหมวด') === c; });
+        pre += catHead(c, catList);
+      }
+    }
+    var n = g.lots.length;
+    var f = g.first;
+    var rows = g.lots.map(function (l, li) {
+      var head = li === 0
+        ? '<td class="num hint lot-m" rowspan="' + n + '">' + (gi + 1) + '</td>' +
+          '<td class="lot-m" rowspan="' + n + '"><b>' + esc(f.name) + '</b>' +
+          (n > 1 ? '<div class="hint">' + n + ' Lot</div>' : '') + '</td>' +
+          '<td class="lot-m" rowspan="' + n + '">' + catPill(f.category) + '</td>'
+        : '';
+      var sum = li === 0
+        ? '<td class="num lot-m lot-sum" rowspan="' + n + '">' +
+          '<b>' + nfq(g.remainPack) + '</b> ' + esc(f.packUnit) +
+          '<div class="hint">' + nfq(g.remain) + ' ' + esc(f.baseUnit) + '</div>' +
+          (n > 1 && g.value ? '<div class="lot-sum-v">' + baht(g.value) + ' บาท</div>' : '') +
+          '</td>'
+        : '';
+      return '<tr>' + head +
+        '<td>' + expBand(l.expDate) + esc(l.lotNo) + '</td>' +
+        '<td>' + esc(l.expDate || '-') + ' ' + expYearPill(l.expDate) +
+        (l.daysLeft === null ? '' : '<div class="hint">' + (l.daysLeft < 0 ? 'เลยมา ' + Math.abs(l.daysLeft) : 'อีก ' + l.daysLeft) + ' วัน</div>') + '</td>' +
+        '<td class="num"><b>' + nfq(l.remainPack) + '</b> ' + esc(l.packUnit) +
+        '<div class="hint">' + nfq(l.remain) + ' ' + esc(l.baseUnit) + '</div></td>' +
+        sum +
+        '<td class="num">' + (l.value ? baht(l.value) : '<span class="pill p-warn">ไม่มีราคา</span>') + '</td>' +
+        '<td>' + statusPill(l.status) + '</td></tr>';
+    }).join('');
+    /* หนึ่ง tbody ต่อยาหนึ่งตัว — สลับสีทีละกลุ่ม และกันไม่ให้กลุ่มถูกตัดข้ามหน้าตอนพิมพ์ */
+    return pre + '<tbody class="lot-grp' + (gi % 2 ? ' alt' : '') + '">' + rows + '</tbody>';
+  }).join('') + (byCat && curCat !== null ? catFoot(curCat, catList) : '');
+
+  document.getElementById('sc-result').innerHTML =
+    '<div class="hint mb-2 no-print"><i class="fas fa-circle-info me-1"></i> ' + nf(groups.length) +
+    ' รายการ · ' + nf(SC_LOTS.length) + ' Lot ที่ยังมีของ · มูลค่ารวม ' + baht(totalValue) + ' บาท</div>' +
+    expYearLegend() +
+    '<div class="tbl-wrap tbl-scroll"><table class="tbl tbl-lots"><thead><tr>' +
+    '<th class="num">ที่</th><th>รายการ</th><th>หมวดหมู่</th><th>Lot No.</th><th>วันหมดอายุ</th>' +
+    '<th class="num">คงเหลือ</th><th class="num">รวมทุก Lot</th>' +
+    '<th class="num">มูลค่า</th><th>สถานะ</th>' +
+    '</tr></thead>' + body +
+    '<tbody class="lot-total"><tr><td colspan="7" class="num"><b>รวมมูลค่าคงคลัง</b></td>' +
+    '<td class="num"><b>' + baht(totalValue) + '</b></td><td></td></tr></tbody>' +
+    '</table></div>';
+}
+
+/**
+ * พิมพ์ Stock Card
+ * ตารางนี้กว้าง (9-10 คอลัมน์) แนวนอนจึงได้บรรทัดต่อหน้ามากกว่าและไม่ต้องบีบตัวอักษร
+ * สลับเป็นแนวตั้งได้ที่ดรอปดาวน์ข้างปุ่มพิมพ์ ระบบจำค่าที่เลือกไว้ให้
+ */
+function scOrientation() {
+  var el = document.getElementById('sc-orient');
+  if (el) return el.value;
+  try { return localStorage.getItem('kakoa_sc_orient') || 'landscape'; } catch (e) { return 'landscape'; }
+}
+
+function onScOrientChange() {
+  try { localStorage.setItem('kakoa_sc_orient', scOrientation()); } catch (e) { }
+}
+
+var SC_PAGE_STYLE = null;
+
+function printStockCard() {
+  updateStockCardHead();
+  var land = scOrientation() === 'landscape' && !scFormOn();
+
+  /* @page ปรับจาก JS ไม่ได้ ต้องฉีด <style> เข้าไปแทน */
+  if (!SC_PAGE_STYLE) {
+    SC_PAGE_STYLE = document.createElement('style');
+    document.head.appendChild(SC_PAGE_STYLE);
+  }
+  SC_PAGE_STYLE.textContent = land
+    ? '@media print{@page{size:A4 landscape;margin:10mm}}'
+    : '@media print{@page{size:A4 portrait;margin:12mm}}';
+  document.body.classList.toggle('print-land', land);
+
+  setTimeout(function () {
+    printPage(function () {
+      setTimeout(function () { document.body.classList.remove('print-land'); }, 500);
+    });
+  }, 150);
+}
+
+function exportStockCard() {
+  if (scMode() === 'lot') {
+    if (!SC_LOTS.length) { toast('ยังไม่มีข้อมูลให้ส่งออก', 'warning'); return; }
+    /* ไฟล์ Excel ไม่ผสานเซลล์ (กรองและทำ pivot ต่อไม่ได้) จึงใส่ยอดรวมทุก Lot ซ้ำทุกแถวของยาตัวนั้นแทน */
+    var a2 = [['ที่', 'รหัส', 'รายการ', 'หมวดหมู่', 'Lot', 'วันหมดอายุ', 'คงเหลือ', 'หน่วยย่อย',
+      'คงเหลือ (หน่วยใหญ่)', 'หน่วยใหญ่', 'รวมทุก Lot (หน่วยใหญ่)', 'รวมทุก Lot (หน่วยย่อย)', 'มูลค่า', 'สถานะ']];
+    var seq = 0;
+    scLotGroups(SC_LOTS).forEach(function (g) {
+      g.lots.forEach(function (l) {
+        seq++;
+        a2.push([seq, l.itemId, l.name, l.category, l.lotNo, l.expDate, l.remain, l.baseUnit,
+          l.remainPack, l.packUnit, g.remainPack, g.remain, l.value, l.status]);
+      });
+    });
+    downloadSheet(a2, 'คงเหลือแยกLot', 'คงเหลือแยกLot_' + todayISO() + '.xlsx');
+    return;
+  }
+
+  if (!SC_ROWS.length) { toast('ยังไม่มีข้อมูลให้ส่งออก', 'warning'); return; }
+  /* คอลัมน์เรียงตามสมการเดียวกับบนหน้าจอ ยกมา + รับ − จ่าย = คงเหลือ
+     เพื่อให้เอาไปทำ pivot หรือตรวจยอดใน Excel ได้ตรง ๆ */
+  var aoa = [['วันที่', 'รหัส', 'รายการ', 'หมวดหมู่', 'กลุ่มยา', 'Lot', 'วันหมดอายุ', 'ประเภท',
+    'ยกมา (Lot)', 'รับเข้า', 'เบิกจ่าย', 'คงเหลือ Lot นี้', 'คงเหลือรวมทุก Lot', 'หน่วยย่อย',
+    'คงเหลือ Lot นี้ (หน่วยใหญ่)', 'หน่วยใหญ่', 'อ้างอิง', 'หมายเหตุ', 'คงเหลือรวม (หน่วยใหญ่)', 'ชุดบันทึก', 'ผู้บันทึก', 'มูลค่ารายการ (บาท)', 'มูลค่าคงเหลือ Lot (บาท)', 'มูลค่าคงเหลือรวม (บาท)',
+    'ราคาทุน/หน่วยย่อย', 'มูลค่าที่บันทึกไว้เดิม (บาท)', 'ต่างจากที่คิดใหม่ (บาท)']];
+  SC_ROWS.forEach(function (m) {
+    if (!scDirOk(m)) return;
+    aoa.push([m.dateText, m.itemId, m.name, m.category, m.group || '', m.lotNo, m.expDate, m.detail,
+      m.openLot, m.inQty, m.outQty, m.lotBalance, m.balance, m.baseUnit,
+      m.lotBalancePack, m.packUnit, m.party + ' ' + (m.docNo || ''), m.note, m.balancePack, m.batchId || '', m.by || '', m.moveValue || 0, m.lotBalanceValue || 0, m.balanceValue || 0,
+      m.unitCost || 0, m.recordedValue || 0, m.valueDiff || 0]);
+  });
+  downloadSheet(aoa, 'StockCard', 'stockcard_' + todayISO() + '.xlsx');
+}
+
+function downloadSheet(aoa, sheetName, fileName) {
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), sheetName);
+  XLSX.writeFile(wb, fileName);
+}
+
+/**
+ * ส่งออก CSV โดยไม่พึ่งไลบรารีภายนอก ใช้ได้แม้ตอน CDN ล่ม
+ * ต้องมี BOM นำหน้า ไม่อย่างนั้น Excel บน Windows จะอ่านภาษาไทยเป็นตัวต่างดาว
+ */
+function csvCell(v) {
+  if (v === null || v === undefined) return '';
+  var s = String(v);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function downloadCsv(rows, fileName) {
+  var body = rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n');
+  var blob = new Blob(['﻿' + body], { type: 'text/csv;charset=utf-8;' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url; a.download = fileName;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+}
+
+function showLotTable() {
+  veil(true, 'กำลังโหลดยอดคงเหลือแยก Lot');
+  call('getLotReport').then(function (rows) {
+    veil(false);
+    var live = rows.filter(function (l) { return l.remain > 0; });
+    modal('<i class="fas fa-boxes-stacked me-1"></i> ยอดคงเหลือแยก Lot',
+      live.length ? ('<div class="tbl-wrap tbl-scroll"><table class="tbl"><thead><tr>' +
+        '<th>รายการ</th><th>Lot</th><th>หมดอายุ</th><th class="num">คงเหลือ</th><th class="num">มูลค่า</th><th>สถานะ</th>' +
+        '</tr></thead><tbody>' + live.map(function (l) {
+          return '<tr><td><b>' + esc(l.name) + '</b><div class="hint">' + esc(l.category) + '</div></td>' +
+            '<td>' + expBand(l.expDate) + esc(l.lotNo) + '</td><td>' + esc(l.expDate || '-') + ' ' + expYearPill(l.expDate) + '</td>' +
+            '<td class="num"><b>' + nfq(l.remainPack) + '</b> ' + esc(l.packUnit) + '<div class="hint">' + nfq(l.remain) + ' ' + esc(l.baseUnit) + '</div></td>' +
+            '<td class="num">' + (l.value ? baht(l.value) : '<span class="pill p-warn">ไม่มีราคา</span>') + '</td>' +
+            '<td>' + statusPill(l.status) + '</td></tr>';
+        }).join('') + '</tbody></table></div>') : emptyBox('ยังไม่มีของในคลัง', 'fa-box-open'),
+      '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>', 'modal-xl');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+/* ===================== ใบตรวจนับยอดประจำเดือน =====================
+ * เอกสารสำหรับพิมพ์ถือไปนับของจริง แยกราย Lot และมียอดตามระบบพิมพ์มาให้เทียบ
+ * เว้นช่อง "ยอดนับจริง" กับ "ผลต่าง" ไว้เขียนมือ แล้วกลับมากรอกในโหมดตรวจนับ
+ */
+var CSHEET = null;
+
+function openCountSheet() {
+  modal('<i class="fas fa-clipboard-list text-warning me-1"></i> ใบตรวจนับยอดคงคลัง',
+    '<div class="row g-3">' +
+    '<div class="col-md-5"><label class="form-label" for="cs-mode">รูปแบบใบ</label>' +
+    '<select class="form-select" id="cs-mode" onchange="csModeChange()">' +
+    '<option value="month">รายเดือน — มียอดตามระบบให้ติ๊กเทียบ</option>' +
+    '<option value="q">สะสม 3 เดือน — พิมพ์ครั้งเดียว นับได้ 3 รอบ</option></select>' +
+    '<div class="hint mt-1">ใบ 3 เดือนไม่พิมพ์ยอดระบบ (นับแบบไม่เห็นยอด) แล้วไปเทียบในโหมดตรวจนับ</div></div>' +
+    '<div class="col-md-4 cs-m-only"><label class="form-label" for="cs-sys">ยอดในใบ</label>' +
+    '<select class="form-select" id="cs-sys" onchange="csSysChange()">' +
+    '<option value="show">ลงจำนวนที่มีในระบบ — ติ๊กเทียบได้</option>' +
+    '<option value="hide">ไม่ระบุจำนวน — เว้นว่างให้นับเขียนเอง</option></select>' +
+    '<div class="hint mt-1">ไม่ระบุจำนวน ใช้ได้เลยแม้ยังไม่ได้ลงข้อมูลย้อนหลังให้ยอดระบบครบ</div></div>' +
+    '<div class="col-md-4 cs-q-only"><label class="form-label" for="cs-q">รอบไตรมาส</label>' +
+    '<select class="form-select" id="cs-q" onchange="csQChange()">' +
+    csQuarters().map(function (q, i) {
+      return '<option value="' + i + '"' + (q.current ? ' selected' : '') + '>' + esc(q.label) + (q.current ? ' (ปัจจุบัน)' : '') + '</option>';
+    }).join('') + '</select></div>' +
+    '<div class="col-md-5 cs-q-only"><label class="form-label">ระบุยอดตามระบบในช่อง "นับได้"</label>' +
+    '<div id="cs-qfill" class="cs-qfill-opts"></div>' +
+    '<div class="hint mt-1">ติ๊กเดือนที่มีข้อมูลในระบบแล้ว — พิมพ์ยอด ณ สิ้นเดือนนั้นให้ · ไม่ติ๊ก = เว้นว่างไว้เขียน</div></div>' +
+    '<div class="col-md-3 cs-q-only"><label class="form-label" for="cs-extra">บรรทัดว่างต่อรายการ</label>' +
+    '<select class="form-select" id="cs-extra" onchange="renderCountSheet()">' +
+    '<option value="1">1 บรรทัด</option><option value="2" selected>2 บรรทัด</option><option value="3">3 บรรทัด</option></select>' +
+    '<div class="hint mt-1">ไว้เขียน Lot ใหม่ที่รับเข้าระหว่างรอบ</div></div>' +
+    '<div class="col-md-5 col-lg-5"><label class="form-label">หมวดหมู่</label>' +
+    catPkHtml('cs-cat', 'loadCountSheet', 'ทุกหมวด') +
+    '<div class="hint mt-1">แยกหมวดพิมพ์ทีละใบ ช่วยให้แบ่งกันเดินนับได้</div></div>' +
+    '<div class="col-md-4 drug-only"><label class="form-label" for="cs-group">กลุ่มยา</label>' +
+    '<select class="form-select" id="cs-group" onchange="loadCountSheet()">' +
+    '<option value="ALL">ทุกกลุ่ม</option>' +
+    '<option value="ทั่วไป">ยาทั่วไป</option>' +
+    '<option value="NCDs">ยาโรคเรื้อรัง (NCDs)</option></select>' +
+    '<div class="hint mt-1">แยกใบนับยา NCDs ได้ต่างหาก</div></div>' +
+    '<div class="col-md-3"><label class="form-label" for="cs-orient">แนวกระดาษ</label>' +
+    '<select class="form-select" id="cs-orient" onchange="csOrientChange()">' +
+    '<option value="portrait">แนวตั้ง</option><option value="landscape">แนวนอน</option></select>' +
+    '<div class="hint mt-1">มีผลตอนพิมพ์ · จำแยกใบรายเดือน/ราย 3 เดือน</div></div>' +
+    '<div class="col-md-3"><label class="form-label" for="cs-size">ขนาดตัวอักษร</label>' +
+    '<select class="form-select" id="cs-size" onchange="renderCountSheet()">' +
+    Object.keys(CS_SIZES).map(function (k) {
+      return '<option value="' + k + '"' + (k === 'l' ? ' selected' : '') + '>' +
+        esc(CS_SIZES[k].label) + '</option>';
+    }).join('') + '</select>' +
+    '<div class="hint mt-1">มีผลตอนพิมพ์เท่านั้น</div></div>' +
+    '<div class="col-md-4"><label class="form-label">ตัวเลือก</label>' +
+    '<div class="form-check"><input class="form-check-input" type="checkbox" id="cs-nolot" onchange="loadCountSheet()">' +
+    '<label class="form-check-label" for="cs-nolot">รวมรายการที่ระบบบอกว่าไม่เหลือของ' +
+    '<span class="hint d-block">พิมพ์ไว้ให้เซ็นยืนยันว่านับแล้วเป็นศูนย์จริง ไม่ใช่ลืมนับ</span></label></div>' +
+    '<div class="form-check"><input class="form-check-input" type="checkbox" id="cs-zero" onchange="loadCountSheet()">' +
+    '<label class="form-check-label" for="cs-zero">รวม Lot ที่จ่ายหมดแล้ว' +
+    '<span class="hint d-block">ใช้ตอนสงสัยว่ามีของตกค้างที่ระบบตัดไปแล้ว</span></label></div>' +
+    '</div></div>' +
+    '<div id="cs-actions" class="doc-actions d-none">' +
+    '<button class="btn btn-sm btn-teal" onclick="printCountSheet()"><i class="fas fa-print me-1"></i> พิมพ์</button>' +
+    '<button class="btn btn-sm btn-soft" onclick="exportCountSheet()"><i class="fas fa-file-excel me-1"></i> ส่งออก Excel</button>' +
+    '<button class="btn btn-sm btn-soft" onclick="exportCountCsv()"><i class="fas fa-file-csv me-1"></i> ส่งออก CSV</button>' +
+    '</div>' +
+    '<div id="cs-sign" class="mt-3"></div>' +
+    '<div id="cs-preview" class="mt-2"></div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>', 'modal-xl');
+  /* จำรูปแบบที่ใช้ล่าสุดไว้ในเครื่อง — คนที่เลือกใบ 3 เดือนไม่ต้องเลือกใหม่ทุกครั้ง */
+  try { if (localStorage.getItem('cs_mode') === 'q') document.getElementById('cs-mode').value = 'q'; } catch (e) { }
+  try { if (localStorage.getItem('cs_sys') === 'hide') document.getElementById('cs-sys').value = 'hide'; } catch (e) { }
+  csModeChange(true);
+  csQFillOpts();
+  loadCountSheet();
+}
+
+function csMode() {
+  var el = document.getElementById('cs-mode');
+  return el && el.value === 'q' ? 'q' : 'month';
+}
+
+/** ใบรายเดือน: true = พิมพ์ยอดตามระบบ + ช่องติ๊ก "ตรง" · false = เว้นว่าง (ซ่อนยอดระบบ ช่องติ๊ก และผลต่าง) */
+function csShowSys() {
+  var el = document.getElementById('cs-sys');
+  return !el || el.value !== 'hide';
+}
+function csSysChange() {
+  try { localStorage.setItem('cs_sys', csShowSys() ? 'show' : 'hide'); } catch (e) { }
+  renderCountSheet();
+}
+
+/* ---------- แนวกระดาษ — ค่าตั้งต้น: รายเดือนแนวตั้ง · ราย 3 เดือนแนวนอน ---------- */
+function csOrient() {
+  var def = csMode() === 'q' ? 'landscape' : 'portrait';
+  try { return localStorage.getItem('cs_orient_' + csMode()) || def; } catch (e) { return def; }
+}
+function csOrientChange() {
+  var el = document.getElementById('cs-orient');
+  try { localStorage.setItem('cs_orient_' + csMode(), el.value); } catch (e) { }
+}
+
+/* ---------- ใบราย 3 เดือน: เติมยอดตามระบบ ณ สิ้นเดือนที่เลือก ----------
+ * CS_QFILL[i] = { 'itemId|lotNo': ยอดหน่วยย่อย } ของเดือนที่ i ในไตรมาส */
+var CS_QFILL = {};
+
+/** วันที่ใช้ดึงยอดของเดือน: สิ้นเดือน หรือวันนี้ถ้าเป็นเดือนปัจจุบัน · null = ยังไม่ถึง */
+function csQMonthDate(mo) {
+  var y = mo.y - 543, today = todayISO();
+  var first = y + '-' + String(mo.m + 1).padStart(2, '0') + '-01';
+  if (first > today) return null;
+  var end = new Date(y, mo.m + 1, 0);
+  var iso = end.getFullYear() + '-' + String(end.getMonth() + 1).padStart(2, '0') + '-' + String(end.getDate()).padStart(2, '0');
+  return iso > today ? today : iso;
+}
+
+function csQFillOpts() {
+  var host = document.getElementById('cs-qfill');
+  if (!host) return;
+  host.innerHTML = csQuarter().months.map(function (mo, i) {
+    var dt = csQMonthDate(mo), on = !!CS_QFILL[i];
+    return '<label class="form-check form-check-inline' + (dt ? '' : ' text-muted') + '">' +
+      '<input class="form-check-input" type="checkbox" id="cs-qf-' + i + '"' + (on ? ' checked' : '') + (dt ? '' : ' disabled') +
+      ' onchange="csQFillChange()"> ' + CS_MON_S[mo.m] + ' ' + String(mo.y).slice(-2) +
+      (dt && dt === todayISO() ? ' <span class="hint">(ยอดวันนี้)</span>' : '') + (dt ? '' : ' <span class="hint">(ยังไม่ถึง)</span>') + '</label>';
+  }).join('');
+}
+
+function csQChange() {
+  CS_QFILL = {};
+  csQFillOpts();
+  renderCountSheet();
+}
+
+function csQFillChange() {
+  var months = csQuarter().months, want = [], idx = [];
+  months.forEach(function (mo, i) {
+    var el = document.getElementById('cs-qf-' + i), dt = csQMonthDate(mo);
+    if (el && el.checked && dt) { want.push(dt); idx.push(i); }
+  });
+  if (!want.length) { CS_QFILL = {}; renderCountSheet(); return; }
+  veil(true, 'กำลังดึงยอดตามระบบ');
+  call('getLotBalancesAt', want).then(function (res) {
+    veil(false);
+    CS_QFILL = {};
+    idx.forEach(function (i, k) { CS_QFILL[i] = res[want[k]] || {}; });
+    renderCountSheet();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/** ยอดที่เติมในช่อง "นับได้" (หน่วยใหญ่) หรือ null */
+function csQFillVal(it, l, i) {
+  var map = CS_QFILL[i];
+  if (!map || !l) return null;
+  var base = Number(map[it.itemId + '|' + l.lotNo]) || 0;
+  return round2(base / (it.packSize || 1));
+}
+
+function csModeChange(silent) {
+  var q = csMode() === 'q';
+  document.querySelectorAll('.cs-q-only').forEach(function (el) { el.style.display = q ? '' : 'none'; });
+  document.querySelectorAll('.cs-m-only').forEach(function (el) { el.style.display = q ? 'none' : ''; });
+  var or = document.getElementById('cs-orient');
+  if (or) or.value = csOrient();
+  try { localStorage.setItem('cs_mode', csMode()); } catch (e) { }
+  if (!silent) renderCountSheet();
+}
+
+/* ---------- รอบไตรมาสตามปีงบประมาณ (ต.ค.–ธ.ค. = ไตรมาส 1) ----------
+ * ให้เลือกไตรมาสปัจจุบันกับอีก 3 ไตรมาสถัดไป เผื่อพิมพ์ล่วงหน้าตอนปลายไตรมาส */
+var CS_MON = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+var XR_MON_S = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+var CS_MON_S = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+
+function csQuarters() {
+  var now = new Date();
+  /* เดือนแรกของไตรมาสปัจจุบัน: ม.ค.(0) เม.ย.(3) ก.ค.(6) ต.ค.(9) */
+  var m0 = Math.floor(now.getMonth() / 3) * 3, y0 = now.getFullYear();
+  var out = [];
+  /* ไตรมาสก่อนหน้า 1 ไตรมาส (ใบย้อนหลังที่มีข้อมูลแล้ว) + ปัจจุบัน + อีก 3 ไตรมาสถัดไป */
+  for (var k = -1; k < 4; k++) {
+    var mm = m0 + k * 3, y = y0 + Math.floor(mm / 12), m = ((mm % 12) + 12) % 12;
+    var fy = (m >= 9 ? y + 1 : y) + 543;
+    var qn = m >= 9 ? 1 : m / 3 + 2;
+    var months = [0, 1, 2].map(function (i) { return { m: m + i, y: y + 543 }; });
+    out.push({
+      q: qn, fy: fy, months: months, current: k === 0,
+      range: CS_MON[m] + ' – ' + CS_MON[m + 2] + ' ' + (y + 543),
+      label: 'ไตรมาส ' + qn + '/' + fy + ' · ' + CS_MON_S[m] + '–' + CS_MON_S[m + 2] + ' ' + String(y + 543).slice(-2)
+    });
+  }
+  return out;
+}
+
+function csQuarter() {
+  var el = document.getElementById('cs-q'), list = csQuarters();
+  return list[el ? +el.value || 0 : 0] || list[0];
+}
+
+function csExtra() {
+  var el = document.getElementById('cs-extra');
+  return el ? +el.value || 0 : 2;
+}
+
+/* ===================== ใบตรวจนับสะสม 3 เดือน =====================
+ * พิมพ์แนวนอนครั้งเดียวต่อไตรมาส แต่ละเดือนมีช่อง "นับได้" กับช่องติ๊ก "ลงระบบ"
+ * ไม่พิมพ์ยอดตามระบบ เพราะยอดเปลี่ยนทุกเดือน และนับแบบไม่เห็นยอดช่วยให้ไม่เผลอเขียนตาม
+ * ใต้แต่ละรายการเว้นบรรทัดว่างไว้เขียน Lot ใหม่ที่รับเข้าระหว่างรอบ */
+function csQCells(it, l) {
+  var h = '';
+  for (var i = 0; i < 3; i++) {
+    var mid = i === 1 ? ' cs-mid' : '', v = it ? csQFillVal(it, l, i) : null;
+    h += (v === null ? '<td class="cs-qc' + mid + '"></td>' : '<td class="cs-qc cs-qfill' + mid + '">' + nfq(v) + '</td>') +
+      '<td class="cs-qt' + mid + '"><span class="cs-box"></span></td>';
+  }
+  return h + '<td class="cs-qnote"></td>';
+}
+
+function csQLotRow(it, l, n) {
+  var flag = l.expired
+    ? '<span class="cs-flag cs-exp">หมดอายุ</span>'
+    : (l.nearExp ? '<span class="cs-flag cs-near">ใกล้หมด</span>' : '');
+  return '<tr>' +
+    '<td class="cs-n">' + n + '</td>' +
+    '<td class="cs-lot">' + expBand(l.expDate) + esc(l.lotNo || '-') + '</td>' +
+    '<td class="cs-exp-td">' + esc(l.expDate || '-') + (flag ? '<div class="cs-flagline">' + flag + '</div>' : '') + '</td>' +
+    csQCells(it, l) + '</tr>';
+}
+
+function csQItemBlock(it, extra) {
+  var head = '<tr class="cs-item"><td colspan="10"><span class="cs-name">' + esc(it.name) + '</span>' +
+    '<span class="cs-sub cs-qsub"><span class="cs-cat">' + esc(it.category) + '</span>' +
+    '<span class="cs-unit">นับเป็น <b>' + esc(it.packUnit) + '</b>' +
+    (it.packSize > 1 ? ' (1 ' + esc(it.packUnit) + ' = ' + nf(it.packSize) + ' ' + esc(it.baseUnit) + ')' : '') +
+    '</span></span></td></tr>';
+  var rows = it.lots.map(function (l, n) { return csQLotRow(it, l, n + 1); }).join('');
+  for (var k = 0; k < extra; k++) {
+    rows += '<tr class="cs-extra"><td class="cs-n">+</td>' +
+      '<td class="cs-lot"><span class="cs-dot"></span></td><td class="cs-exp-td"><span class="cs-dot"></span></td>' +
+      csQCells() + '</tr>';
+  }
+  return '<tbody class="cs-grp">' + head + rows + '</tbody>';
+}
+
+function csQuarterHtml() {
+  var d = CSHEET, cfg = APP.cfg || {}, q = csQuarter(), extra = csExtra();
+  var sg = signGet('count');
+  var th1 = '', th2 = '';
+  q.months.forEach(function (mo, i) {
+    var mid = i === 1 ? ' cs-mid' : '';
+    th1 += '<th colspan="2" class="cs-mon' + mid + '">' + CS_MON[mo.m] + ' ' + mo.y + '</th>';
+    th2 += '<th class="cs-qc' + mid + '">นับได้</th><th class="cs-qt' + mid + '">ลงระบบ</th>';
+  });
+  function who(name) {
+    return 'ลงชื่อ ...................................' + (txtOr(name) ? '<div class="cs-who">( ' + esc(name) + ' )</div>' : '');
+  }
+  return '<div class="cs-doc cs-qdoc"><section class="cs-page">' +
+    '<div class="cs-head">' +
+      '<div class="cs-org">' + esc(cfg.orgName || '') + (cfg.orgParent ? ' · ' + esc(cfg.orgParent) : '') + '</div>' +
+      '<div class="cs-title">ใบตรวจนับยอดคงคลัง ราย 3 เดือน</div>' +
+      '<div class="cs-month">ไตรมาสที่ ' + q.q + ' ปีงบประมาณ ' + q.fy + ' (' + esc(q.range) + ')' +
+        (d.category !== 'ALL' ? ' · หมวด ' + esc(catPkText(d.category)) : '') +
+        (d.group && d.group !== 'ALL' ? ' · เฉพาะยา' + esc(d.group) : '') + '</div>' +
+    '</div>' +
+    '<div class="cs-meta">' +
+      '<span>รายการ <b>' + nf(d.itemCount) + '</b></span>' +
+      '<span>Lot <b>' + nf(d.lotCount) + '</b></span>' +
+      '<span class="cs-gen">รายการ Lot ณ วันที่พิมพ์ ' + esc(d.generatedAt) + '</span>' +
+    '</div>' +
+    (Object.keys(CS_QFILL).length ? '<div class="cs-howto">ช่อง "นับได้" ของเดือน <b>' +
+      Object.keys(CS_QFILL).map(function (i) { var mo = q.months[i]; return CS_MON_S[mo.m] + ' ' + String(mo.y).slice(-2); }).join(', ') +
+      '</b> พิมพ์ยอดตามระบบ ณ สิ้นเดือนไว้แล้ว — ตรวจของจริง ถ้าไม่ตรงให้ขีดฆ่าแล้วเขียนยอดที่นับได้</div>' : '') +
+    '<div class="cs-howto"><b>วิธีใช้</b> — ทุกสิ้นเดือน นับของจริงแล้ว<b>เขียนจำนวนที่นับได้เป็นหน่วยใหญ่</b>ในช่องของเดือนนั้น · ' +
+      'ของหมดให้เขียน <b>0</b> · กรอกในโหมดตรวจนับของระบบแล้ว<b>ติ๊กช่อง “ลงระบบ”</b> · ' +
+      'Lot ใหม่ที่รับเข้าระหว่างรอบ เขียนเพิ่มในบรรทัด <b>+</b> ใต้รายการนั้น</div>' +
+    '<table class="cs-tbl cs-qtbl"><thead>' +
+      '<tr><th class="cs-n" rowspan="2">#</th><th class="cs-lot" rowspan="2">Lot No.</th>' +
+      '<th class="cs-exp-td" rowspan="2">วันหมดอายุ</th>' + th1 + '<th class="cs-qnote" rowspan="2">หมายเหตุ</th></tr>' +
+      '<tr>' + th2 + '</tr>' +
+    '</thead>' +
+    d.rows.map(function (it) { return csQItemBlock(it, extra); }).join('') +
+    '</table>' +
+    '<table class="cs-qsign"><thead><tr><th>เดือน</th><th>วันที่ตรวจนับ</th><th>ผู้ตรวจนับ</th><th>ผู้ตรวจสอบ</th></tr></thead><tbody>' +
+    q.months.map(function (mo) {
+      return '<tr><td>' + CS_MON[mo.m] + ' ' + mo.y + '</td><td>......... / ......... / .........</td>' +
+        '<td>' + who(sg.leftName) + '</td><td>' + who(sg.rightName) + '</td></tr>';
+    }).join('') + '</tbody></table>' +
+    '</section></div>';
+}
+
+function csOpt() {
+  function ck(id) { var el = document.getElementById(id); return el ? el.checked : false; }
+  function val(id, d) { var el = document.getElementById(id); return el ? el.value : d; }
+  return {
+    category: val('cs-cat', 'ALL'), group: val('cs-group', 'ALL'),
+    includeNoLot: ck('cs-nolot'), includeZero: ck('cs-zero')
+  };
+}
+
+function loadCountSheet() {
+  var o = csOpt();
+  veil(true, 'กำลังจัดใบตรวจนับ', 'ดึงยอดคงเหลือแยก Lot');
+  call('getCountWorksheet', o).then(function (d) {
+    veil(false);
+    CSHEET = d;
+    document.getElementById('cs-actions').classList.toggle('d-none', !d.rows.length);
+    document.getElementById('cs-sign').innerHTML = d.rows.length
+      ? signEditorHtml('count', 'ผู้ตรวจนับ', 'ผู้ตรวจสอบ', 'renderCountSheet') : '';
+    renderCountSheet();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/** หนึ่งบรรทัดของ Lot — ยอดระบบพิมพ์มาให้ ส่วนยอดนับกับผลต่างเว้นว่างไว้เขียน */
+/* ---------- ขนาดตัวอักษรของใบที่พิมพ์ ----------
+ * บทเรียนจากการใช้งานจริง: บีบให้ลง 1 หน้าแล้วตัวเล็กจนอ่านยาก ไม่คุ้ม
+ * ใบตรวจนับเอาไว้ถือเดินอ่านกลางคลัง ตัวต้องใหญ่พอ กี่หน้าก็ยอม
+ */
+var CS_SIZES = {
+  m:  { base: 11.5, lot: 13.5, pad: 3, name: 12.5, label: 'กระชับ — ใช้กระดาษน้อยที่สุด' },
+  l:  { base: 13,   lot: 16,   pad: 6, name: 14,   label: 'ใหญ่ (แนะนำ) — อ่านสบายตอนถือเดินนับ' },
+  xl: { base: 15,   lot: 18.5, pad: 9, name: 16,   label: 'ใหญ่พิเศษ — สำหรับคนสายตายาว' }
+};
+
+function csSize() {
+  var el = document.getElementById('cs-size');
+  return CS_SIZES[el ? el.value : 'l'] || CS_SIZES.l;
+}
+
+function csLotRow(it, l, n) {
+  var flag = l.expired
+    ? '<span class="cs-flag cs-exp">หมดอายุ</span>'
+    : (l.nearExp ? '<span class="cs-flag cs-near">ใกล้หมด ' + nf(l.daysLeft) + ' วัน</span>' : '');
+  return '<tr>' +
+    '<td class="cs-n">' + n + '</td>' +
+    '<td class="cs-lot">' + expBand(l.expDate) + esc(l.lotNo || '-') + '</td>' +
+    '<td class="cs-exp-td">' + esc(l.expDate || '-') +
+      (flag ? '<div class="cs-flagline">' + flag + '</div>' : '') + '</td>' +
+    '<td class="cs-sys"><b>' + nfq(l.remainPack) + '</b> ' + esc(it.packUnit) +
+      (it.packSize > 1 ? '<div class="hint">' + nfq(l.remain) + ' ' + esc(it.baseUnit) + '</div>' : '') + '</td>' +
+    /* ช่องติ๊ก "ตรง" — ถ้านับแล้วเท่ากับระบบก็แค่ติ๊ก ไม่ต้องเขียนเลขซ้ำ
+     * ของส่วนใหญ่มักตรงอยู่แล้ว วิธีนี้ลดการเขียนไปได้เกือบทั้งใบ */
+    '<td class="cs-tick"><span class="cs-box"></span></td>' +
+    '<td class="cs-blank"></td>' +
+    '<td class="cs-blank cs-diff"></td>' +
+    '<td class="cs-blank cs-note"></td>' +
+    '</tr>';
+}
+
+function csItemBlock(it) {
+  var head = '<tr class="cs-item">' +
+    /* ชื่อยาอยู่บรรทัดของตัวเอง หมวดกับขนาดบรรจุลงบรรทัดล่าง
+     * ถ้าวางต่อกันในบรรทัดเดียว ชื่อยาว ๆ จะตัดคำแล้วป้ายหมวดไปค้างบรรทัดสอง ดูรก */
+    '<td colspan="3"><div class="cs-name">' + esc(it.name) + '</div>' +
+    '<div class="cs-sub"><span class="cs-cat">' + esc(it.category) + '</span>' +
+    (it.packSize > 1 ? '<span class="cs-unit">1 ' + esc(it.packUnit) + ' = ' + nf(it.packSize) + ' ' + esc(it.baseUnit) + '</span>' : '') +
+    '</div></td>' +
+    '<td class="cs-sys"><b>' + nfq(it.totalPack) + '</b> ' + esc(it.packUnit) +
+      (it.packSize > 1 ? '<div class="hint">' + nfq(it.totalBase) + ' ' + esc(it.baseUnit) + '</div>' : '') + '</td>' +
+    '<td class="cs-tick"></td><td class="cs-blank"></td>' +
+    '<td class="cs-blank cs-diff"></td><td class="cs-blank"></td></tr>';
+
+  if (!it.lots.length) {
+    return '<tbody class="cs-grp">' + head +
+      '<tr><td class="cs-n"></td><td colspan="2" class="hint">ระบบไม่มี Lot คงเหลือ — ' +
+      'ถ้านับแล้วพบของ ให้เขียน Lot และจำนวนลงในช่องหมายเหตุ</td>' +
+      '<td class="cs-sys">0 ' + esc(it.packUnit) + '</td>' +
+      '<td class="cs-tick"><span class="cs-box"></span></td>' +
+      '<td class="cs-blank"></td><td class="cs-blank cs-diff"></td><td class="cs-blank cs-note"></td></tr></tbody>';
+  }
+  /* หนึ่ง tbody ต่อหนึ่งรายการ เพื่อสั่งไม่ให้ Lot ของยาตัวเดียวกันถูกตัดคนละหน้า */
+  return '<tbody class="cs-grp">' + head +
+    it.lots.map(function (l, n) { return csLotRow(it, l, n + 1); }).join('') + '</tbody>';
+}
+
+function renderCountSheet() {
+  if (!CSHEET) return;
+  var d = CSHEET, cfg = APP.cfg || {};
+  var host = document.getElementById('cs-preview');
+  if (!host) return;
+  if (!d.rows.length) {
+    host.innerHTML = emptyBox('ไม่มีรายการคงเหลือในเงื่อนไขที่เลือก', 'fa-clipboard-list');
+    return;
+  }
+  if (csMode() === 'q') { host.innerHTML = csQuarterHtml(); return; }
+  var sys = csShowSys();
+  host.innerHTML = '<div class="cs-doc' + (sys ? '' : ' cs-nosys') + '"><section class="cs-page">' +
+    '<div class="cs-head">' +
+      '<div class="cs-org">' + esc(cfg.orgName || '') + (cfg.orgParent ? ' · ' + esc(cfg.orgParent) : '') + '</div>' +
+      '<div class="cs-title">ใบตรวจนับยอดคงคลังประจำเดือน</div>' +
+      '<div class="cs-month">รอบเดือน ................................ · วันที่ตรวจนับ ......... / ......... / .........' +
+        (d.category !== 'ALL' ? ' · หมวด ' + esc(catPkText(d.category)) : '') +
+        (d.group && d.group !== 'ALL' ? ' · เฉพาะยา' + esc(d.group) : '') + '</div>' +
+    '</div>' +
+    '<div class="cs-meta">' +
+      '<span>รายการ <b>' + nf(d.itemCount) + '</b></span>' +
+      '<span>Lot <b>' + nf(d.lotCount) + '</b></span>' +
+      (sys ? '<span>มูลค่าตามระบบ <b>' + baht(d.totalValue) + '</b></span>' +
+        '<span class="cs-gen">ยอดตามระบบ ณ ' + esc(d.generatedAt) + '</span>'
+        : '<span class="cs-gen">รายชื่อ Lot ตามระบบ ณ ' + esc(d.generatedAt) + '</span>') +
+    '</div>' +
+    (sys ? '<div class="cs-howto"><b>วิธีนับ</b> — เทียบกับ <b>ยอดตามระบบ</b> ทีละ Lot · ' +
+      'ถ้าตรงกันให้ <b>ติ๊ก ✓</b> ในช่อง “ตรง” พอ ไม่ต้องเขียนเลขซ้ำ · ' +
+      'ถ้าไม่ตรง ให้เว้นช่องติ๊กไว้แล้ว<b>เขียนยอดที่นับได้จริง</b>เป็นหน่วยใหญ่</div>'
+      : '<div class="cs-howto"><b>วิธีนับ</b> — <b>เขียนยอดที่นับได้จริง</b>เป็นหน่วยใหญ่ทุก Lot · ' +
+      'Lot ที่นับแล้วไม่มีของ ให้เขียน 0 · ใบนี้ไม่พิมพ์ยอดตามระบบ</div>') +
+    '<table class="cs-tbl"><thead><tr>' +
+      '<th class="cs-n">#</th><th class="cs-lot">Lot No.</th><th class="cs-exp-td">วันหมดอายุ</th>' +
+      '<th class="cs-sys">ยอดตามระบบ</th><th class="cs-tick">ตรง</th>' +
+      '<th class="cs-blank">ยอดนับจริง</th>' +
+      '<th class="cs-blank cs-diff">ผลต่าง</th><th class="cs-blank cs-note">หมายเหตุ</th>' +
+    '</tr></thead>' +
+    d.rows.map(csItemBlock).join('') +
+    '</table>' +
+    '<div class="cs-tip">' + (sys ? 'ผลต่างเป็นบวกคือนับได้มากกว่าระบบ · ' : '') +
+      'Lot ที่ไม่มีในใบนี้แต่พบของจริง ให้เขียนเพิ่มท้ายรายการนั้น</div>' +
+    signPrintHtml('count', 'ผู้ตรวจนับ', 'ผู้ตรวจสอบ') +
+    '</section></div>';
+}
+
+function printCountSheet() {
+  if (!CSHEET || !CSHEET.rows.length) { toast('ยังไม่มีรายการให้พิมพ์', 'warn'); return; }
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  var html = document.getElementById('cs-preview').innerHTML;
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">' +
+    '<title>ใบตรวจนับยอดคงคลัง</title><style>' +
+    (csOrient() === 'landscape' ? '@page{size:A4 landscape;margin:9mm 10mm}' : '@page{size:A4 portrait;margin:10mm 12mm}') +
+    (csMode() === 'q' && csOrient() === 'portrait'
+      ? '.cs-qtbl .cs-lot{width:104px!important}.cs-qtbl .cs-exp-td{width:80px!important}.cs-qc{width:78px!important}.cs-qt{width:30px!important}.cs-qnote{width:70px!important}' : '') +
+    printBaseCss() + pskCss(csPrintCss(csSize()) + (csMode() === 'q' ? csQPrintCss(csSize()) : '')) + '</style></head><body>' +
+    html + '</body></html>');
+  w.document.close();
+  printWhenReady(w);
+}
+
+/* CSS ของใบที่พิมพ์ — สร้างตามขนาดตัวอักษรที่เลือก
+ * ความกว้างคอลัมน์รวมกันราว 700px = 186mm ซึ่งคือพื้นที่ใช้งานของ A4 แนวตั้ง
+ * ช่องที่ต้องเขียนมือกว้างพอสำหรับตัวเลข 4-5 หลักด้วยลายมือปกติ
+ */
+function csPrintCss(z) {
+  return '' +
+  'body{font-family:"Sarabun","TH SarabunPSK","Tahoma",sans-serif;color:#000;' +
+    'font-size:' + z.base + 'px;margin:0;line-height:1.4}' +
+  '.cs-head{text-align:center;margin-bottom:7px}' +
+  '.cs-org{font-size:' + z.base + 'px}' +
+  '.cs-title{font-size:' + (z.base + 5) + 'px;font-weight:700;margin-top:2px}' +
+  '.cs-month{font-size:' + z.base + 'px;margin-top:3px}' +
+  '.cs-meta{display:flex;gap:14px;flex-wrap:wrap;font-size:' + (z.base - 1) + 'px;' +
+    'border:1px solid #333;padding:3px 7px;margin-bottom:5px}' +
+  '.cs-meta .cs-gen{margin-left:auto;color:#444}' +
+  '.cs-howto{font-size:' + (z.base - 0.5) + 'px;border:1px solid #666;background:#f3f6fa;' +
+    'padding:4px 7px;margin-bottom:6px;line-height:1.5;' +
+    '-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.cs-tbl{width:100%;border-collapse:collapse;font-size:' + z.base + 'px;table-layout:fixed}' +
+  '.cs-tbl th,.cs-tbl td{border:1px solid #333;padding:' + z.pad + 'px 4px;vertical-align:top}' +
+  '.cs-tbl th{background:#e8eef7;text-align:center;font-weight:700;' +
+    'font-size:' + (z.base - 1) + 'px;padding:3px 4px;' +
+    '-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  /* หัวตารางซ้ำทุกหน้า ไม่ต้องพลิกกลับไปดูว่าคอลัมน์ไหนคืออะไร */
+  'thead{display:table-header-group}' +
+  '.cs-grp{page-break-inside:avoid;break-inside:avoid}' +
+  '.cs-n{width:26px;text-align:center;color:#555}' +
+  '.cs-lot{width:128px;font-size:' + z.lot + 'px;font-weight:700;word-break:break-all}' +
+  '.cs-exp-td{width:132px;font-size:' + z.lot + 'px}' +
+  '.cs-sys{width:96px;text-align:right}' +
+  '.cs-tick{width:40px;text-align:center}' +
+  '.cs-nosys .cs-sys,.cs-nosys .cs-tick,.cs-nosys .cs-diff{display:none}' +
+  '.cs-blank{width:82px}.cs-note{width:100px}' +
+  '.cs-box{display:inline-block;width:' + (z.base + 3) + 'px;height:' + (z.base + 3) + 'px;' +
+    'border:1.4px solid #333;border-radius:3px;margin-top:1px}' +
+  '.cs-item td{background:#e8edf3;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.cs-name{font-size:' + z.name + 'px;font-weight:700;line-height:1.3}' +
+  '.cs-sub{margin-top:2px}' +
+  '.cs-cat{font-size:' + (z.base - 2) + 'px;border:1px solid #94a3b8;border-radius:7px;' +
+    'padding:0 5px;white-space:nowrap}' +
+  '.cs-unit{font-size:' + (z.base - 2) + 'px;color:#444;margin-left:8px;white-space:nowrap}' +
+  '.cs-flagline{margin-top:2px}' +
+  '.cs-flag{font-size:' + (z.base - 2.5) + 'px;border-radius:6px;padding:0 4px;white-space:nowrap;' +
+    '-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.cs-exp{background:#fee2e2;border:1px solid #d33}' +
+  '.cs-near{background:#fef3c7;border:1px solid #d9a441}' +
+  '.cs-tbl .hint{font-size:' + (z.base - 2) + 'px;color:#444;margin-top:1px}' +
+  '.exp-band{display:inline-block;width:5px;height:' + (z.lot - 2) + 'px;border-radius:2px;' +
+    'margin-right:5px;vertical-align:-1px;' +
+    '-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.cs-tip{font-size:' + (z.base - 1) + 'px;margin-top:7px;line-height:1.5}' +
+  '.sign-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px;margin-top:24px;' +
+    'text-align:center;font-size:' + z.base + 'px;page-break-inside:avoid}' +
+  '.sign-grid>div>div{margin-bottom:4px}' +
+  '.sign-grid .role{font-weight:700;margin-bottom:9px}' +
+  '.sign-line{display:inline-block;min-width:150px;border-bottom:1px dotted #000}';
+}
+
+/* CSS เพิ่มของใบ 3 เดือน (แนวนอน) — กว้างรวมราว 1000px = พื้นที่ใช้งาน A4 แนวนอน */
+function csQPrintCss(z) {
+  return '' +
+  '.cs-qtbl .cs-lot{width:150px}.cs-qtbl .cs-exp-td{width:118px}' +
+  '.cs-qc{width:118px}.cs-qt{width:46px;text-align:center}.cs-qnote{width:150px}' +
+  '.cs-mid{background:#f3f5f8;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.cs-tbl th.cs-mid{background:#dfe7f2}' +
+  '.cs-qsub{margin-left:10px}' +
+  '.cs-qfill{text-align:right;font-weight:700;padding-right:6px!important}' +
+  '.cs-extra td{height:' + (z.lot + z.pad * 2 + 4) + 'px}' +
+  '.cs-dot{display:block;border-bottom:1px dotted #888;height:' + (z.lot + 2) + 'px}' +
+  '.cs-qsign{width:100%;border-collapse:collapse;margin-top:14px;font-size:' + z.base + 'px;page-break-inside:avoid}' +
+  '.cs-qsign th,.cs-qsign td{border:1px solid #333;padding:10px 6px 6px;text-align:center;vertical-align:bottom}' +
+  '.cs-qsign th{background:#e8eef7;padding:4px 6px;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.cs-who{font-size:' + (z.base - 1) + 'px;margin-top:2px}';
+}
+
+/** ตารางข้อมูลของใบตรวจนับ ใช้ร่วมกันทั้ง Excel และ CSV */
+function csAoa() {
+  var d = CSHEET;
+  if (csMode() === 'q') {
+    var q = csQuarter(), extra = csExtra();
+    var hd = ['รหัสรายการ', 'ชื่อรายการ', 'หมวดหมู่', 'หน่วยที่นับ', 'Lot No.', 'วันหมดอายุ'];
+    q.months.forEach(function (mo) { hd.push('นับได้ ' + CS_MON_S[mo.m] + ' ' + String(mo.y).slice(-2), 'ลงระบบ ' + CS_MON_S[mo.m]); });
+    var qa = [hd.concat(['หมายเหตุ'])];
+    d.rows.forEach(function (it) {
+      var base = [it.itemId, it.name, it.category, it.packUnit];
+      it.lots.forEach(function (l) {
+        var cells = [];
+        for (var i = 0; i < 3; i++) { var v = csQFillVal(it, l, i); cells.push(v === null ? '' : v, ''); }
+        qa.push(base.concat([l.lotNo, l.expDate]).concat(cells).concat(['']));
+      });
+      for (var k = 0; k < extra; k++) qa.push(base.concat(['', '', '', '', '', '', '', '', '']));
+    });
+    return qa;
+  }
+  if (!csShowSys()) {
+    var na = [['รหัสรายการ', 'ชื่อรายการ', 'หมวดหมู่', 'Lot No.', 'วันหมดอายุ', 'หน่วยที่นับ', 'ยอดนับจริง', 'หมายเหตุ']];
+    d.rows.forEach(function (it) {
+      if (!it.lots.length) { na.push([it.itemId, it.name, it.category, '', '', it.packUnit, '', '']); return; }
+      it.lots.forEach(function (l) { na.push([it.itemId, it.name, it.category, l.lotNo, l.expDate, it.packUnit, '', '']); });
+    });
+    return na;
+  }
+  var aoa = [['รหัสรายการ', 'ชื่อรายการ', 'หมวดหมู่', 'Lot No.', 'วันหมดอายุ', 'เหลืออีกกี่วัน',
+    'ยอดตามระบบ (หน่วยใหญ่)', 'หน่วยใหญ่', 'ยอดตามระบบ (หน่วยย่อย)', 'หน่วยย่อย',
+    'ยอดนับจริง', 'ผลต่าง', 'หมายเหตุ']];
+  d.rows.forEach(function (it) {
+    if (!it.lots.length) {
+      aoa.push([it.itemId, it.name, it.category, '', '', '',
+        0, it.packUnit, 0, it.baseUnit, '', '', '']);
+      return;
+    }
+    it.lots.forEach(function (l) {
+      aoa.push([it.itemId, it.name, it.category, l.lotNo, l.expDate,
+        l.daysLeft === null ? '' : l.daysLeft,
+        l.remainPack, it.packUnit, l.remain, it.baseUnit, '', '', '']);
+    });
+  });
+  return aoa;
+}
+
+function exportCountSheet() {
+  if (!CSHEET || !CSHEET.rows.length) { toast('ยังไม่มีรายการให้ส่งออก', 'warn'); return; }
+  if (typeof XLSX === 'undefined') {
+    toast('ยังโหลดตัวช่วยไฟล์ Excel ไม่สำเร็จ กดส่งออก CSV แทนได้เลย', 'warn');
+    return;
+  }
+  downloadSheet(csAoa(), 'ใบตรวจนับ', 'ใบตรวจนับ_' + todayISO() + '.xlsx');
+  toast('ส่งออก Excel แล้ว — ช่องยอดนับจริงเว้นว่างไว้ให้กรอก');
+}
+
+function exportCountCsv() {
+  if (!CSHEET || !CSHEET.rows.length) { toast('ยังไม่มีรายการให้ส่งออก', 'warn'); return; }
+  downloadCsv(csAoa(), 'ใบตรวจนับ_' + todayISO() + '.csv');
+  toast('ส่งออก CSV แล้ว');
+}
+
+
+/* ===================== ทะเบียนยาใกล้หมดอายุ =====================
+ * ดึง Lot ที่ยังมีของและหมดอายุภายในจำนวนเดือนที่ระบุ เรียงจากที่หมดก่อน แบ่งกลุ่มตามเดือนที่หมดอายุ
+ * พิมพ์ A4 แนวนอน มีช่องว่าง "การจัดการ" ไว้เขียนมือ (เร่งใช้ / แลกเปลี่ยน / ส่งคืน / ตัดจำหน่าย)
+ */
+var XREG = null;
+var XR_MON = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+
+function openExpiryRegister() {
+  modal('<i class="fas fa-hourglass-half text-warning me-1"></i> ทะเบียนยาใกล้หมดอายุ',
+    '<div class="row g-3">' +
+    '<div class="col-md-3"><label class="form-label" for="xr-months">หมดอายุภายใน (เดือน)</label>' +
+    '<div class="input-group"><input type="number" class="form-control" id="xr-months" min="1" max="60" value="6" ' +
+    'onchange="loadExpiryRegister()"><span class="input-group-text">เดือน</span></div>' +
+    '<div class="xr-quick mt-1">' + [1, 3, 6, 9, 12].map(function (m) {
+      return '<button type="button" class="btn btn-sm btn-soft" onclick="xrSetMonths(' + m + ')">' + m + '</button>';
+    }).join('') + '</div></div>' +
+    '<div class="col-md-4"><label class="form-label">หมวดหมู่</label>' +
+    catPkHtml('xr-cat', 'loadExpiryRegister', 'ทุกหมวด') + '</div>' +
+    '<div class="col-md-3 drug-only"><label class="form-label" for="xr-group">กลุ่มยา</label>' +
+    '<select class="form-select" id="xr-group" onchange="loadExpiryRegister()">' +
+    '<option value="ALL">ทุกกลุ่ม</option><option value="ทั่วไป">ยาทั่วไป</option>' +
+    '<option value="NCDs">ยาโรคเรื้อรัง (NCDs)</option></select></div>' +
+    '<div class="col-md-2"><label class="form-label">ตัวเลือก</label>' +
+    '<div class="form-check"><input class="form-check-input" type="checkbox" id="xr-expired" checked onchange="loadExpiryRegister()">' +
+    '<label class="form-check-label" for="xr-expired">รวมที่หมดอายุแล้ว</label></div></div>' +
+    '</div>' +
+    '<div id="xr-actions" class="doc-actions d-none">' +
+    '<button class="btn btn-sm btn-teal" onclick="printExpiryRegister()"><i class="fas fa-print me-1"></i> พิมพ์</button>' +
+    '<button class="btn btn-sm btn-soft" onclick="exportExpiryRegister()"><i class="fas fa-file-excel me-1"></i> ส่งออก Excel</button>' +
+    '</div>' +
+    '<div id="xr-sign" class="mt-3"></div>' +
+    '<div id="xr-preview" class="mt-2"></div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>', 'modal-xl');
+  try { var m = Number(localStorage.getItem('xr_months')); if (m >= 1 && m <= 60) document.getElementById('xr-months').value = m; } catch (e) { }
+  loadExpiryRegister();
+}
+
+function xrSetMonths(m) {
+  document.getElementById('xr-months').value = m;
+  loadExpiryRegister();
+}
+
+function loadExpiryRegister() {
+  var mEl = document.getElementById('xr-months');
+  if (!mEl) return;
+  var months = Math.round(Number(mEl.value) || 0);
+  if (months < 1 || months > 60) { toast('ระบุจำนวนเดือน 1–60', 'warn'); return; }
+  try { localStorage.setItem('xr_months', months); } catch (e) { }
+  var gEl = document.getElementById('xr-group');
+  var o = {
+    months: months,
+    category: document.getElementById('xr-cat').value,
+    group: gEl && storeKey() !== 'sup' ? gEl.value : 'ALL',
+    includeExpired: document.getElementById('xr-expired').checked
+  };
+  var host = document.getElementById('xr-preview');
+  host.innerHTML = '<div class="hint p-3"><i class="fas fa-spinner fa-spin me-1"></i> กำลังดึงข้อมูล…</div>';
+  call('getExpiryRegister', o).then(function (d) {
+    XREG = d;
+    document.getElementById('xr-actions').classList.toggle('d-none', !d.rows.length);
+    renderExpirySign();
+    renderExpiryRegister();
+  }).catch(function (e) { host.innerHTML = ''; alertError(e); });
+}
+
+function renderExpirySign() {
+  var el = document.getElementById('xr-sign');
+  if (el) el.innerHTML = signEditorHtml('expreg', 'ผู้จัดทำ / ผู้รับผิดชอบคลัง', 'ผู้ตรวจสอบ / ผู้บริหาร', 'xrSignChanged');
+}
+function xrSignChanged() { renderExpirySign(); renderExpiryRegister(); }
+
+/** วันที่แบบไทยจาก yyyy-mm-dd */
+function xrThaiDate(iso, short) {
+  var p = String(iso || '').split('-');
+  if (p.length !== 3) return '';
+  var m = (short ? XR_MON_S : XR_MON)[Number(p[1]) - 1] || '';
+  return Number(p[2]) + ' ' + m + ' ' + (Number(p[0]) + 543);
+}
+function xrMonthLabel(ym) {
+  var p = String(ym || '').split('-');
+  return p.length === 2 ? XR_MON[Number(p[1]) - 1] + ' ' + (Number(p[0]) + 543) : 'ไม่ระบุเดือน';
+}
+function xrLeft(d) {
+  if (d < 0) return 'เลยมา ' + nf(-d) + ' วัน';
+  if (d === 0) return 'หมดวันนี้';
+  return 'อีก ' + nf(d) + ' วัน';
+}
+
+function renderExpiryRegister() {
+  if (!XREG) return;
+  var d = XREG, cfg = APP.cfg || {};
+  var host = document.getElementById('xr-preview');
+  if (!host) return;
+  if (!d.rows.length) {
+    host.innerHTML = emptyBox('ไม่มี Lot ที่หมดอายุภายใน ' + d.months + ' เดือน', 'fa-circle-check');
+    return;
+  }
+  /* แบ่งกลุ่ม: หมดอายุแล้ว 1 กลุ่ม ที่เหลือแยกตามเดือนที่หมดอายุ */
+  var groups = [], byKey = {};
+  d.rows.forEach(function (r) {
+    var k = r.daysLeft < 0 ? 'EXPIRED' : (r.expMonth || '-');
+    if (!byKey[k]) {
+      byKey[k] = { label: k === 'EXPIRED' ? 'หมดอายุแล้ว' : 'หมดอายุเดือน' + xrMonthLabel(k), expired: k === 'EXPIRED', rows: [], value: 0 };
+      groups.push(byKey[k]);
+    }
+    byKey[k].rows.push(r);
+    byKey[k].value += Number(r.value) || 0;
+  });
+  var n = 0;
+  var body = groups.map(function (g) {
+    return '<tbody class="xr-grp"><tr class="xr-gh' + (g.expired ? ' xr-gh-x' : '') + '"><td colspan="9">' + esc(g.label) +
+      ' <span class="xr-gs">· ' + nf(g.rows.length) + ' Lot · ' + baht(g.value) + ' บาท</span></td></tr>' +
+      g.rows.map(function (r) {
+        n++;
+        return '<tr' + (r.daysLeft < 0 ? ' class="xr-x"' : (r.daysLeft <= 30 ? ' class="xr-c"' : '')) + '>' +
+          '<td class="xr-n">' + n + '</td>' +
+          '<td><b>' + esc(r.name) + '</b><div class="xr-sub">' + esc(r.category) + (r.group ? ' · ' + esc(r.group) : '') + '</div></td>' +
+          '<td class="xr-lot">' + expBand(r.expDate) + esc(r.lotNo || '-') + '</td>' +
+          '<td class="xr-d">' + esc(xrThaiDate(r.expISO, true) || r.expDate) + '</td>' +
+          '<td class="xr-left">' + xrLeft(r.daysLeft) + '</td>' +
+          '<td class="xr-q"><b>' + nfq(r.remainPack) + '</b> ' + esc(r.packUnit) +
+            (r.packUnit !== r.baseUnit ? '<div class="xr-sub">' + nfq(r.remain) + ' ' + esc(r.baseUnit) + '</div>' : '') + '</td>' +
+          '<td class="xr-v">' + (Number(r.value) > 0 ? baht(r.value) : '<span class="xr-sub">ไม่มีราคา</span>') + '</td>' +
+          '<td class="xr-act"></td><td class="xr-act"></td></tr>';
+      }).join('') + '</tbody>';
+  }).join('');
+  host.innerHTML = '<div class="xr-doc"><section class="xr-page">' +
+    '<div class="xr-head">' +
+      '<div class="xr-org">' + esc(cfg.orgName || '') + (cfg.orgParent ? ' · ' + esc(cfg.orgParent) : '') + '</div>' +
+      '<div class="xr-title">ทะเบียนยาและเวชภัณฑ์ใกล้หมดอายุ</div>' +
+      '<div class="xr-month">Lot ที่ยังมีของและหมดอายุภายใน ' + d.months + ' เดือน (ถึง ' + esc(xrThaiDate(d.cutDate)) + ')' +
+        (d.category !== 'ALL' ? ' · หมวด ' + esc(catPkText(d.category)) : '') +
+        (d.group && d.group !== 'ALL' ? ' · เฉพาะยา' + esc(d.group) : '') + '</div>' +
+    '</div>' +
+    '<div class="xr-meta">' +
+      '<span>รายการ <b>' + nf(d.itemCount) + '</b></span>' +
+      '<span>Lot <b>' + nf(d.lotCount) + '</b></span>' +
+      (d.includeExpired ? '<span>หมดอายุแล้ว <b>' + nf(d.expiredCount) + '</b> Lot</span>' : '') +
+      '<span>มูลค่ารวม <b>' + baht(d.totalValue) + '</b> บาท</span>' +
+      '<span class="xr-gen">ข้อมูล ณ ' + esc(d.generatedAt) + '</span>' +
+    '</div>' +
+    '<table class="xr-tbl"><thead><tr>' +
+      '<th class="xr-n">ที่</th><th>รายการ</th><th class="xr-lot">Lot</th><th class="xr-d">วันหมดอายุ</th>' +
+      '<th class="xr-left">เหลือเวลา</th><th class="xr-q">คงเหลือ</th><th class="xr-v">มูลค่า (บาท)</th>' +
+      '<th class="xr-act">การจัดการ<div class="xr-sub">เร่งใช้ / แลก / คืน / ตัดจำหน่าย</div></th>' +
+      '<th class="xr-act">ผู้รับผิดชอบ / วันที่</th>' +
+    '</tr></thead>' + body +
+    '<tbody><tr class="xr-tot"><td colspan="6">รวมทั้งสิ้น ' + nf(d.lotCount) + ' Lot</td>' +
+      '<td class="xr-v">' + baht(d.totalValue) + '</td><td colspan="2"></td></tr></tbody>' +
+    '</table>' +
+    '<div class="xr-tip">แนวทาง: หมดอายุภายใน 3 เดือน ให้จ่ายก่อน (FEFO) หรือแลกเปลี่ยนกับหน่วยบริการอื่น · ' +
+      'หมดอายุแล้ว ให้แยกเก็บและทำใบตัดจำหน่าย</div>' +
+    signPrintHtml('expreg', 'ผู้จัดทำ / ผู้รับผิดชอบคลัง', 'ผู้ตรวจสอบ / ผู้บริหาร') +
+    '</section></div>';
+}
+
+var XR_PRINT_CSS = '' +
+  'body{font-family:"Sarabun","TH SarabunPSK","Tahoma",sans-serif;color:#000;font-size:14px;margin:0;line-height:1.35}' +
+  '.xr-head{text-align:center;margin-bottom:6px}.xr-title{font-size:19px;font-weight:700;margin-top:2px}' +
+  '.xr-meta{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;border:1px solid #333;padding:3px 7px;margin-bottom:5px}' +
+  '.xr-meta .xr-gen{margin-left:auto;color:#444}' +
+  '.xr-tbl{width:100%;border-collapse:collapse;font-size:13.5px}' +
+  '.xr-tbl th,.xr-tbl td{border:1px solid #333;padding:3px 5px;vertical-align:top}' +
+  '.xr-tbl th{background:#e8eef7;text-align:center;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  'thead{display:table-header-group}tr{page-break-inside:avoid;break-inside:avoid}' +
+  '.xr-n{width:28px;text-align:center}.xr-lot{width:95px}.xr-d{width:82px;white-space:nowrap}.xr-left{width:84px;white-space:nowrap}' +
+  '.xr-q{width:95px;text-align:right}.xr-v{width:80px;text-align:right}.xr-act{width:130px}' +
+  '.xr-sub{font-size:11.5px;color:#444;font-weight:400}' +
+  '.xr-gh td{background:#f1f5f9;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.xr-gh-x td{background:#fde2e7}.xr-gs{font-weight:400;color:#444}' +
+  '.xr-x .xr-left{color:#b4123c;font-weight:700}.xr-c .xr-left{color:#b45309;font-weight:700}' +
+  '.xr-tot td{font-weight:700;text-align:right}' +
+  '.xr-tip{font-size:12.5px;margin-top:5px;color:#333}' +
+  '.exp-band{display:inline-block;width:5px;height:12px;margin-right:4px;vertical-align:-1px;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.sign-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px;margin-top:22px;text-align:center;font-size:14px;page-break-inside:avoid}' +
+  '.sign-line{display:inline-block;min-width:170px;border-bottom:1px dotted #000}';
+
+function printExpiryRegister() {
+  if (!XREG || !XREG.rows.length) { toast('ยังไม่มีรายการให้พิมพ์', 'warn'); return; }
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  var html = document.getElementById('xr-preview').innerHTML;
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">' +
+    '<title>ทะเบียนยาใกล้หมดอายุ</title><style>@page{size:A4 landscape;margin:9mm 10mm}' +
+    printBaseCss() + pskCss(XR_PRINT_CSS) + '</style></head><body>' + html + '</body></html>');
+  w.document.close();
+  printWhenReady(w);
+}
+
+function exportExpiryRegister() {
+  if (!XREG || !XREG.rows.length) { toast('ยังไม่มีรายการให้ส่งออก', 'warn'); return; }
+  if (typeof XLSX === 'undefined') { toast('ยังโหลดตัวช่วยไฟล์ Excel ไม่สำเร็จ ลองใหม่อีกครั้ง', 'warn'); return; }
+  var d = XREG;
+  var aoa = [['ทะเบียนยาและเวชภัณฑ์ใกล้หมดอายุ — หมดอายุภายใน ' + d.months + ' เดือน (ถึง ' + xrThaiDate(d.cutDate) + ')'],
+    ['ข้อมูล ณ ' + d.generatedAt], [],
+    ['ที่', 'รายการ', 'หมวดหมู่', 'กลุ่มยา', 'Lot', 'วันหมดอายุ', 'เหลือ (วัน)', 'สถานะ',
+      'คงเหลือ (หน่วยใหญ่)', 'หน่วยใหญ่', 'คงเหลือ (หน่วยย่อย)', 'หน่วยย่อย', 'มูลค่า (บาท)', 'การจัดการ']];
+  d.rows.forEach(function (r, i) {
+    aoa.push([i + 1, r.name, r.category, r.group, r.lotNo, r.expISO || r.expDate, r.daysLeft, r.status,
+      r.remainPack, r.packUnit, r.remain, r.baseUnit, Number(r.value) || 0, '']);
+  });
+  aoa.push(['', 'รวม', '', '', '', '', '', '', '', '', '', '', d.totalValue, '']);
+  downloadSheet(aoa, 'ใกล้หมดอายุ', 'ทะเบียนใกล้หมดอายุ_' + d.months + 'เดือน_' + todayISO() + '.xlsx');
+  toast('ส่งออก Excel แล้ว');
+}
+</script>

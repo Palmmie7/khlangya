@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // ชื่อนี้กลายเป็นที่อยู่เว็บ: khlangya.<ชื่อบัญชี>.workers.dev
+  "name": "khlangya",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "send_metrics": false,
+
+  // หน้าเว็บ — ไฟล์ที่ตรงกับคำขอส่งให้ทันที ไม่เรียกโค้ด Worker และไม่นับโควตา
+  // run_worker_first "/" — ลิงก์ QR (/?p=t&k=…) ต้องผ่าน Worker ก่อน ไม่งั้นได้หน้าแอปหลักแทนหน้าบันทึกอุณหภูมิ
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/"] },
+
+  // ฐานข้อมูล — ใส่รหัสจาก "wrangler d1 create khlangya-db" (ตัวติดตั้งสร้างและใส่ให้เอง)
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "khlangya-db",
+      "database_id": "local",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // งานทุกคืน 01:00 น. เวลาไทย (18:00 UTC)
+  "triggers": { "crons": ["0 18 * * *"] },
+
+  "observability": { "enabled": true }
+}

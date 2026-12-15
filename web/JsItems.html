@@ -1,0 +1,1721 @@
+<script>
+/* ===================== ทะเบียนยาและวัสดุ ===================== */
+function loadItems() {
+  veil(true, 'กำลังโหลดทะเบียนยา');
+  call('getItems').then(function (list) {
+    APP.items = list || [];
+    veil(false);
+    renderItems();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+var ITEM_SEL = {};
+
+function itemStatusFilter() {
+  var el = document.getElementById('item-status');
+  return el ? el.value : 'ใช้งาน';
+}
+
+/** กรองตามคำค้น หมวดหมู่ และสถานะ */
+function filteredItems() {
+  var q = (document.getElementById('item-search').value || '').trim().toLowerCase();
+  var cat = document.getElementById('item-cat').value;
+  var gEl = document.getElementById('item-group');
+  var grp = gEl ? gEl.value : 'ALL';
+  var st = itemStatusFilter();
+  return APP.items.filter(function (i) {
+    if (cat && cat !== 'ALL' && i.category !== cat) return false;
+    if (grp && grp !== 'ALL' && i.group !== grp) return false;
+    if (st === 'NOPRICE') { if (Number(i.costPack) > 0 || Number(i.centralPrice) > 0) return false; }
+    else if (st && st !== 'ALL' && i.status !== st) return false;
+    if (!q) return true;
+    /* ค้นทุกคำ ทุกตำแหน่ง รวมชื่อพ้อง — พิมพ์ชื่อสามัญหรือชื่อการค้าก็เจอตัวเดียวกัน */
+    return matchTokens(itemHaystack(i), searchTokens(q));
+  });
+}
+
+function itemStatusChips() {
+  var all = APP.items;
+  var act = all.filter(function (i) { return i.status === 'ใช้งาน'; }).length;
+  var off = all.length - act;
+  var np = all.filter(function (i) { return !(Number(i.costPack) > 0 || Number(i.centralPrice) > 0); }).length;
+  var cur = itemStatusFilter();
+  function chip(val, label, n, bg, fg) {
+    return '<button class="chip chip-btn' + (cur === val ? ' on' : '') + '" style="background:' + bg + ';color:' + fg + '" ' +
+      'onclick="setItemStatusFilter(\'' + val + '\')">' + esc(label) + ' <b>' + nf(n) + '</b></button>';
+  }
+  return '<div class="d-flex gap-2 flex-wrap mb-3">' +
+    chip('ใช้งาน', 'ใช้งาน', act, 'var(--ok-wash)', 'var(--ok-ink)') +
+    chip('ยกเลิก', 'ยกเลิก', off, 'var(--surface-3)', 'var(--muted)') +
+    chip('NOPRICE', 'ยังไม่มีราคาทุน', np, 'var(--warn-wash)', 'var(--warn-ink)') +
+    chip('ALL', 'ทุกสถานะ', all.length, 'var(--info-wash)', 'var(--info-ink)') +
+    '</div>';
+}
+
+function setItemStatusFilter(v) {
+  var el = document.getElementById('item-status');
+  if (el) el.value = v;
+  renderItems();
+}
+
+function itemToggleSel(id, on) {
+  if (on) ITEM_SEL[id] = true; else delete ITEM_SEL[id];
+  renderItemBulk();
+}
+
+function itemSelectAll(on) {
+  ITEM_SEL = {};
+  if (on) filteredItems().forEach(function (i) { ITEM_SEL[i.itemId] = true; });
+  renderItems();
+}
+
+function renderItemBulk() {
+  var host = document.getElementById('item-bulk');
+  if (!host) return;
+  var ids = Object.keys(ITEM_SEL);
+  if (!ids.length || !canEdit()) {
+    host.className = 'd-none w-100';
+    host.innerHTML = '';
+    return;
+  }
+  host.className = 'w-100';
+  host.innerHTML = '<div class="bulk-bar">' +
+    '<span><i class="fas fa-check-double me-1"></i> เลือกไว้ <b>' + nf(ids.length) + '</b> รายการ</span>' +
+    '<div class="d-flex gap-2 flex-wrap">' +
+    '<button class="btn btn-sm btn-soft" onclick="itemSelectAll(false)">ล้างที่เลือก</button>' +
+    '<button class="btn btn-sm btn-grad-in" onclick="bulkItemStatus(\'ใช้งาน\')">' +
+    '<i class="fas fa-circle-check me-1"></i> ตั้งเป็นใช้งาน</button>' +
+    '<button class="btn btn-sm btn-soft" onclick="bulkItemStatus(\'ยกเลิก\')">' +
+    '<i class="fas fa-ban me-1"></i> ตั้งเป็นยกเลิก</button>' +
+    '<span class="bulk-sep"></span>' +
+    '<button class="btn btn-sm btn-soft" onclick="bulkItemGroup(\'ทั่วไป\')">' +
+    '<i class="fas fa-tablets me-1"></i> เป็นยาทั่วไป</button>' +
+    '<button class="btn btn-sm btn-grad-ai" onclick="bulkItemGroup(\'NCDs\')">' +
+    '<i class="fas fa-heart-pulse me-1"></i> เป็นยา NCDs</button>' +
+    '</div></div>';
+}
+
+function bulkItemGroup(group) {
+  var ids = Object.keys(ITEM_SEL);
+  if (!ids.length) { toast('ยังไม่ได้เลือกรายการ', 'warn'); return; }
+  veil(true, 'กำลังเปลี่ยนกลุ่มยา', nf(ids.length) + ' รายการ');
+  call('setItemsGroup', ids, group, APP.user.username).then(function (msg) {
+    veil(false); toast(msg);
+    ITEM_SEL = {};
+    loadItems();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function bulkItemStatus(status) {
+  var ids = Object.keys(ITEM_SEL);
+  if (!ids.length) return;
+  confirmBox('เปลี่ยนสถานะ ' + ids.length + ' รายการ?',
+    'จะตั้งเป็น <b>' + esc(status) + '</b>' +
+    (status === 'ยกเลิก'
+      ? '<div class="hint mt-2">รายการที่ยังมีของคงเหลือจะถูกข้ามไว้ ไม่ให้ยอดคลังหาย</div>'
+      : ''),
+    'เปลี่ยนสถานะ', status === 'ยกเลิก' ? '#e11d48' : '#059669').then(function (ok) {
+      if (!ok) return;
+      veil(true, 'กำลังเปลี่ยนสถานะ', ids.length + ' รายการ');
+      call('setItemsStatus', ids, status, APP.user.username).then(function (res) {
+        ITEM_SEL = {};
+        return call('getItems').then(function (list) {
+          APP.items = list || [];
+          veil(false);
+          renderItems();
+          Swal.fire({
+            icon: res.blocked && res.blocked.length ? 'warning' : 'success',
+            title: 'เปลี่ยนสถานะแล้ว', html: esc(res.message), confirmButtonColor: '#3b82f6'
+          });
+        });
+      }).catch(function (e) { veil(false); alertError(e); });
+    });
+}
+
+function quickToggleStatus(itemId) {
+  var it = itemById(itemId);
+  if (!it) return;
+  var next = it.status === 'ใช้งาน' ? 'ยกเลิก' : 'ใช้งาน';
+  ITEM_SEL = {};
+  ITEM_SEL[itemId] = true;
+  bulkItemStatus(next);
+}
+
+function renderItems() {
+  var uh = document.getElementById('items-unit-help');
+  if (uh && !uh.innerHTML) uh.innerHTML = unitHelpBox(false);
+  var rows = filteredItems();
+  var editable = canEdit();
+  var allSelected = rows.length > 0 && rows.every(function (i) { return ITEM_SEL[i.itemId]; });
+
+  document.getElementById('items-table').innerHTML = itemStatusChips() + (rows.length ? (
+    '<div class="hint mb-2">แสดง ' + nf(rows.length) + ' จาก ' + nf(APP.items.length) + ' รายการ</div>' +
+    '<div class="tbl-wrap tbl-scroll"><table class="tbl"><thead><tr>' +
+    (editable ? '<th style="width:34px"><input type="checkbox" class="form-check-input" ' +
+      (allSelected ? 'checked' : '') + ' onchange="itemSelectAll(this.checked)" title="เลือกทั้งหมดที่กรองอยู่"></th>' : '') +
+    '<th>รหัส</th><th>ชื่อรายการ</th><th>หมวดหมู่</th><th>ขนาดบรรจุ</th>' +
+    '<th>หน่วยนับ</th><th class="num">ราคาทุนล่าสุด</th><th>สถานะ</th>' +
+    (editable ? '<th></th>' : '') + '</tr></thead><tbody>' +
+    rows.map(function (i) {
+      var off = i.status !== 'ใช้งาน';
+      return '<tr' + (off ? ' class="row-off"' : '') + '>' +
+        (editable ? '<td><input type="checkbox" class="form-check-input" ' + (ITEM_SEL[i.itemId] ? 'checked' : '') +
+          ' onchange="itemToggleSel(\'' + esc(i.itemId) + '\',this.checked)"></td>' : '') +
+        '<td class="hint">' + esc(i.itemId) + '</td>' +
+        '<td><b>' + esc(i.name) + '</b>' +
+          (i.centralName && i.centralName !== i.name ? '<div class="hint">ไฟล์ส่วนกลาง: ' + esc(i.centralName) + '</div>' : '') +
+          (i.aliases ? '<div class="hint"><i class="fas fa-tag me-1"></i>' + esc(i.aliases) + '</div>' : '') + '</td>' +
+        '<td>' + catPill(i.category) + groupPill(i.group) +
+          (i.trackLot === false ? '<div class="mt-1"><span class="pill p-mute">ไม่ติดตาม Lot</span></div>' : '') + '</td>' +
+        '<td>' + esc(i.sizeText || '-') + '</td>' +
+        '<td>1 ' + esc(i.packUnit) + ' = ' + nf(i.packSize) + ' ' + esc(i.baseUnit) + '</td>' +
+        '<td class="num">' + (i.costPack
+          ? baht(i.costPack) + '<div class="hint">/' + esc(i.packUnit) + ' · ' + esc(i.lastInAt || '') + '</div>'
+          : (Number(i.centralPrice) > 0
+            ? baht(i.centralPrice) + '<div class="hint">บัญชีส่วนกลาง ' + esc(i.centralPriceRound || '') + '</div>'
+            : '<span class="pill p-warn">ยังไม่มีราคา</span>')) + '</td>' +
+        '<td>' + (off ? '<span class="pill p-mute">ยกเลิก</span>' : '<span class="pill p-ok">ใช้งาน</span>') + '</td>' +
+        (editable ? '<td class="text-end" style="white-space:nowrap">' +
+          '<button class="btn btn-sm btn-soft" onclick="quickToggleStatus(\'' + esc(i.itemId) + '\')" title="' +
+          (off ? 'กลับมาใช้งาน' : 'ตั้งเป็นยกเลิก') + '"><i class="fas fa-' + (off ? 'rotate-left' : 'ban') + '"></i></button> ' +
+          '<button class="btn btn-sm btn-soft" onclick="openItemForm(\'' + esc(i.itemId) + '\')" title="แก้ไข"><i class="fas fa-pen"></i></button></td>' : '') +
+        '</tr>';
+    }).join('') + '</tbody></table></div>'
+  ) : itemsEmptyHtml());
+
+  renderItemBulk();
+}
+
+/**
+ * หน้าจอตอนค้นไม่เจอ — เสนอทางออกให้เลย ไม่ใช่แค่บอกว่าไม่พบ
+ * กรณีที่เจอบ่อยคือพิมพ์ชื่อสามัญ แต่บัญชีส่วนกลางเก็บเป็นชื่อการค้า
+ */
+function itemsEmptyHtml() {
+  var q = (document.getElementById('item-search').value || '').trim();
+  if (!q) return emptyBox('ไม่พบรายการตามเงื่อนไขที่กรอง — ลองเปลี่ยนตัวกรองสถานะด้านบน', 'fa-pills');
+  return '<div class="empty empty-rich">' +
+    '<i class="fas fa-magnifying-glass"></i>' +
+    '<div>ไม่พบรายการที่ตรงกับ <b>' + esc(q) + '</b></div>' +
+    '<div class="hint mt-2">ใบเบิกส่วนกลางใช้ชื่อการค้า (เช่น Augmantin, Lac-Oph) ' +
+    'ส่วนบนกล่องยามักเป็นชื่อสามัญ ถ้ารู้ว่าคำนี้คือยาตัวไหนในทะเบียน ' +
+    'ผูกไว้เป็นชื่อพ้องได้ ครั้งหน้าพิมพ์คำนี้จะเจอทันที</div>' +
+    (canEdit()
+      ? '<button class="btn btn-sm btn-teal mt-3" onclick="openAliasLink(' + JSON.stringify(q).replace(/"/g, '&quot;') + ')">' +
+        '<i class="fas fa-tag me-1"></i> ผูก "' + esc(q) + '" เป็นชื่อพ้องของรายการ…</button>'
+      : '') +
+    '</div>';
+}
+
+/** ผูกคำค้นที่หาไม่เจอ เข้ากับรายการที่มีอยู่แล้ว */
+function openAliasLink(word) {
+  var actives = APP.items.filter(function (i) { return i.status === 'ใช้งาน'; })
+    .sort(function (a, b) { return a.name.localeCompare(b.name, 'th'); });
+  modal('<i class="fas fa-tag text-success me-1"></i> เพิ่มชื่อพ้อง',
+    '<div class="info-box mb-3">จะเพิ่ม <b>' + esc(word) + '</b> เป็นชื่อพ้องของรายการที่เลือก ' +
+    'ชื่อรายการหลักไม่เปลี่ยน การจับคู่กับไฟล์ใบเบิกส่วนกลางจึงไม่กระทบ</div>' +
+    '<input type="hidden" id="al-word" value="' + esc(word) + '">' +
+    '<label class="form-label">ค้นหารายการ</label>' +
+    '<input class="form-control mb-2" id="al-q" placeholder="พิมพ์ชื่อยาหรือรหัส" oninput="alFilter()">' +
+    '<select class="form-select" id="al-item" size="10">' +
+    actives.map(function (i) {
+      return '<option value="' + esc(i.itemId) + '">' + esc(i.name) + ' (' + esc(i.itemId) + ')</option>';
+    }).join('') + '</select>',
+    '<button class="btn btn-teal" onclick="submitAliasLink()"><i class="fas fa-check me-1"></i> เพิ่มชื่อพ้อง</button>');
+}
+
+function alFilter() {
+  var q = document.getElementById('al-q').value;
+  var hits = searchItems(APP.items.filter(function (i) { return i.status === 'ใช้งาน'; }), q, 200);
+  document.getElementById('al-item').innerHTML = hits.map(function (i) {
+    return '<option value="' + esc(i.itemId) + '">' + esc(i.name) + ' (' + esc(i.itemId) + ')</option>';
+  }).join('') || '<option disabled>ไม่พบรายการ</option>';
+}
+
+function submitAliasLink() {
+  var id = document.getElementById('al-item').value;
+  var word = document.getElementById('al-word').value;
+  if (!id) { toast('กรุณาเลือกรายการ', 'warn'); return; }
+  veil(true, 'กำลังเพิ่มชื่อพ้อง');
+  call('addItemAlias', id, word, APP.user.username).then(function (r) {
+    veil(false); closeModal(); toast(r.message);
+    loadItems();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function openItemForm(itemId) {
+  var it = itemId ? itemById(itemId) : null;
+  var cats = APP.cfg.categories.map(function (c) {
+    return '<option value="' + esc(c) + '"' + (it && it.category === c ? ' selected' : '') + '>' + esc(c) + '</option>';
+  }).join('');
+
+  modal((it ? '<i class="fas fa-pen text-success me-1"></i> แก้ไขรายการ' : '<i class="fas fa-plus text-success me-1"></i> เพิ่มรายการใหม่'),
+    '<input type="hidden" id="if-id" value="' + esc(it ? it.itemId : '') + '">' +
+    '<div class="row g-3">' +
+    '<div class="col-md-8"><label class="form-label req" for="if-name">ชื่อรายการ</label>' +
+    '<input class="form-control" id="if-name" value="' + esc(it ? it.name : '') + '"></div>' +
+    '<div class="col-md-4"><label class="form-label req" for="if-cat">หมวดหมู่</label>' +
+    '<select class="form-select" id="if-cat">' + cats + '</select></div>' +
+    '<div class="col-md-4"><label class="form-label" for="if-size">ขนาดบรรจุ (ตามไฟล์ส่วนกลาง)</label>' +
+    '<input class="form-control" id="if-size" placeholder="เช่น 500 tab" value="' + esc(it ? it.sizeText : '') + '"></div>' +
+    '<div class="col-12">' + unitHelpBox(true) + '</div>' +
+    '<div class="col-md-4"><label class="form-label req" for="if-packunit">' + UNIT_BIG + '</label>' +
+    '<input class="form-control" id="if-packunit" placeholder="กล่อง / ขวด / vial" value="' + esc(it ? it.packUnit : '') + '">' +
+    '<div class="hint mt-1">' + unitHint('big') + '</div></div>' +
+    '<div class="col-md-4"><label class="form-label req" for="if-baseunit">' + UNIT_SMALL + '</label>' +
+    '<input class="form-control" id="if-baseunit" placeholder="เม็ด / ml / โดส" value="' + esc(it ? it.baseUnit : '') + '">' +
+    '<div class="hint mt-1">' + unitHint('small') + '</div></div>' +
+    '<div class="col-md-6"><label class="form-label req" for="if-packsize">1 หน่วยใหญ่ = กี่หน่วยย่อย</label>' +
+    '<input type="number" step="0.01" min="0.01" class="form-control" id="if-packsize" value="' + (it ? it.packSize : 1) + '">' +
+    '<div class="hint mt-1" id="if-preview">—</div></div>' +
+    '<div class="col-md-6"><label class="form-label">Lot และวันหมดอายุ</label>' +
+    '<div class="form-check mt-1"><input class="form-check-input" type="checkbox" id="if-track"' +
+    ((it ? it.trackLot !== false : APP.store === 'คลังยา') ? ' checked' : '') + '>' +
+    '<label class="form-check-label" for="if-track">ติดตาม Lot / วันหมดอายุ</label></div>' +
+    '<div class="hint mt-1">ไม่ติ๊ก = ไม่ต้องกรอก Lot ตอนรับ-จ่าย ระบบออก Lot ตามวันที่รับและจ่ายแบบรับก่อนจ่ายก่อน ' +
+    '(เหมาะกับสำลี พลาสเตอร์ กระดาษ ถุงขยะ)</div></div>' +
+    '<div class="col-md-6 drug-only"><label class="form-label" for="if-group">กลุ่มยา</label>' +
+    '<select class="form-select" id="if-group">' +
+    ['ทั่วไป', 'NCDs'].map(function (g) {
+      return '<option value="' + esc(g) + '"' +
+        ((it && it.group === g) || (!it && g === 'ทั่วไป') ? ' selected' : '') + '>' +
+        (g === 'ทั่วไป' ? 'ยาทั่วไป' : 'ยาโรคเรื้อรัง (NCDs)') + '</option>';
+    }).join('') + '</select>' +
+    '<div class="hint mt-1">แยกจากหมวดหมู่ ใช้ประเมินมูลค่ายา NCDs ต่างหาก ' +
+    'ยาเม็ดตัวหนึ่งเป็นได้ทั้ง “ยาเม็ด” และ “NCDs” พร้อมกัน</div></div>' +
+    '<div class="col-md-6"><label class="form-label" for="if-status">สถานะ</label>' +
+    '<select class="form-select" id="if-status">' +
+    '<option value="ใช้งาน"' + (it && it.status !== 'ใช้งาน' ? '' : ' selected') + '>ใช้งาน</option>' +
+    '<option value="ยกเลิก"' + (it && it.status === 'ยกเลิก' ? ' selected' : '') + '>ยกเลิก</option></select></div>' +
+    '<div class="col-12"><label class="form-label" for="if-alias">ชื่อพ้อง / ชื่อสามัญ</label>' +
+    '<input class="form-control" id="if-alias" placeholder="เช่น hypromellose, น้ำตาเทียม, artificial tears" value="' +
+    esc(it ? (it.aliases || '') : '') + '">' +
+    '<div class="hint mt-1">คั่นแต่ละชื่อด้วยจุลภาค — ใช้สำหรับ<b>ค้นหา</b>เท่านั้น ' +
+    'ไม่แสดงในใบเบิกและไม่กระทบการจับคู่กับไฟล์ส่วนกลาง ' +
+    'ใส่ชื่อสามัญไว้จะช่วยให้คนที่จำได้แต่ชื่อบนกล่องยาค้นเจอ</div></div>' +
+    '<div class="col-12"><label class="form-label" for="if-note">หมายเหตุ</label>' +
+    '<input class="form-control" id="if-note" value="' + esc(it ? it.note : '') + '"></div>' +
+    '</div>' +
+    '<div class="info-box mt-3"><i class="fas fa-circle-info me-1"></i> ราคาทุนไม่ต้องกรอกที่นี่ — ระบบจะเก็บให้อัตโนมัติจากราคาที่กรอกตอนรับเข้าแต่ละรอบ</div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+    (it && APP.user.role === 'Admin' ? '<button class="btn btn-outline-danger" onclick="removeItem(\'' + esc(it.itemId) + '\')">ลบ</button>' : '') +
+    '<button class="btn btn-teal" onclick="submitItem()">บันทึก</button>', 'modal-lg');
+
+  ['if-packsize', 'if-baseunit', 'if-packunit'].forEach(function (id) {
+    document.getElementById(id).addEventListener('input', updateItemPreview);
+  });
+  updateItemPreview();
+}
+
+function updateItemPreview() {
+  var s = Number(document.getElementById('if-packsize').value) || 1;
+  var b = document.getElementById('if-baseunit').value || 'หน่วยย่อย';
+  var p = document.getElementById('if-packunit').value || 'หน่วยใหญ่';
+  document.getElementById('if-preview').innerHTML =
+    'ตัวอย่าง: <b>1 ' + esc(p) + ' = ' + nf(s) + ' ' + esc(b) + '</b> · กรอก 3 ' + esc(p) + ' จะเท่ากับ ' + nf(s * 3) + ' ' + esc(b);
+}
+
+function submitItem() {
+  var form = {
+    itemId: document.getElementById('if-id').value,
+    name: document.getElementById('if-name').value,
+    category: document.getElementById('if-cat').value,
+    sizeText: document.getElementById('if-size').value,
+    packUnit: document.getElementById('if-packunit').value,
+    baseUnit: document.getElementById('if-baseunit').value,
+    packSize: document.getElementById('if-packsize').value,
+    status: document.getElementById('if-status').value,
+    note: document.getElementById('if-note').value,
+    aliases: document.getElementById('if-alias').value,
+    group: document.getElementById('if-group').value,
+    trackLot: document.getElementById('if-track').checked
+  };
+  veil(true, 'กำลังบันทึกรายการ');
+  call('saveItem', form, APP.user.username).then(function (msg) {
+    veil(false); closeModal(); toast(msg); loadItems();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function removeItem(id) {
+  confirmBox('ลบรายการนี้?', 'ลบได้เฉพาะรายการที่ยังไม่มีประวัติรับ-จ่าย', 'ลบ', '#e11d48').then(function (ok) {
+    if (!ok) return;
+    veil(true, 'กำลังลบ');
+    call('deleteItem', id, APP.user.username).then(function (msg) {
+      veil(false); closeModal(); toast(msg); loadItems();
+    }).catch(function (e) { veil(false); alertError(e); });
+  });
+}
+
+/* ===================== นำเข้าจากไฟล์ส่วนกลาง ===================== */
+var IMPORT_ROWS = [];
+
+/* ===================== นำเข้ากลุ่มยาจากไฟล์แผนเบิก =====================
+ * ไฟล์แผนเบิกของหน่วยบริการแยกเป็นชีต "แผนยาโรคเรื้อรัง" กับ "แผนยาทั่วไป"
+ * ใช้แค่รายชื่อยา ไม่สนจำนวน เพราะจำนวนเป็นของหน่วยอื่น แต่ทะเบียนยาชุดเดียวกัน
+ *
+ * ค่าเริ่มต้นของทุกรายการคือ "ทั่วไป" อยู่แล้ว จึงนำเข้าเฉพาะชีตโรคเรื้อรังก็พอ
+ * ปลอดภัยกว่าเพราะไม่ไปแตะรายการที่ไม่ได้อยู่ในไฟล์
+ */
+var DG_FILE = null;
+
+function openDrugGroupImport() {
+  modal('<i class="fas fa-heart-pulse text-violet me-1"></i> นำเข้ากลุ่มยาจากไฟล์แผนเบิก',
+    '<div class="info-box mb-3"><i class="fas fa-circle-info me-1"></i> ' +
+    'ใช้ไฟล์แผนเบิกที่แยกชีตยาโรคเรื้อรัง (NCDs) กับยาทั่วไป ระบบอ่านเฉพาะ<b>รายชื่อยา</b> ' +
+    'ไม่สนใจจำนวนหรือราคา จึงใช้ไฟล์ของหน่วยบริการอื่นที่ใช้ทะเบียนยาชุดเดียวกันได้</div>' +
+    '<div class="row g-3 mb-3">' +
+    '<div class="col-md-7"><label class="form-label" for="dg-file">เลือกไฟล์ .xlsx</label>' +
+    '<input type="file" class="form-control" id="dg-file" accept=".xlsx,.xls" onchange="dgParseFile(this.files[0])"></div>' +
+    '<div class="col-md-5" id="dg-sheets"></div>' +
+    '</div><div id="dg-result"></div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>' +
+    '<button class="btn btn-teal" id="dg-save" onclick="dgSubmit()" disabled>บันทึกกลุ่มยา</button>',
+    'modal-xl');
+}
+
+/** เดาว่าชีตไหนคือกลุ่มไหนจากชื่อชีต */
+function dgGuessGroup(sheetName) {
+  var n = String(sheetName || '');
+  if (/เรื้อรัง|chronic|ncd/i.test(n)) return 'NCDs';
+  if (/ทั่วไป|general/i.test(n)) return 'ทั่วไป';
+  return '';
+}
+
+function dgParseFile(file) {
+  if (!file) return;
+  veil(true, 'กำลังอ่านไฟล์', file.name);
+  var reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      DG_FILE = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+      var opts = DG_FILE.SheetNames.map(function (n) {
+        var g = dgGuessGroup(n);
+        return '<div class="dg-sheet"><span>' + esc(n) + '</span>' +
+          '<select class="form-select form-select-sm" data-dg-sheet="' + esc(n) + '" onchange="dgPreview()">' +
+          '<option value=""' + (g ? '' : ' selected') + '>ไม่ใช้ชีตนี้</option>' +
+          '<option value="NCDs"' + (g === 'NCDs' ? ' selected' : '') + '>ยาโรคเรื้อรัง (NCDs)</option>' +
+          '<option value="ทั่วไป"' + (g === 'ทั่วไป' ? ' selected' : '') + '>ยาทั่วไป</option>' +
+          '</select></div>';
+      }).join('');
+      document.getElementById('dg-sheets').innerHTML =
+        '<label class="form-label">ชีตในไฟล์ — เลือกว่าชีตไหนคือกลุ่มไหน</label>' + opts;
+      veil(false);
+      dgPreview();
+    } catch (err) { veil(false); alertError(err); }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+/** ดึงชื่อยาจากชีตหนึ่ง — ตัดหัวตาราง หัวหมวด และแถวรวมออก */
+function dgRowsFromSheet(name) {
+  var grid = XLSX.utils.sheet_to_json(DG_FILE.Sheets[name], { header: 1, defval: '' });
+  var out = [];
+  grid.forEach(function (row) {
+    var seq = String(row[0] === undefined ? '' : row[0]).trim();
+    var nm = String(row[1] === undefined ? '' : row[1]).trim();
+    var size = String(row[2] === undefined ? '' : row[2]).trim();
+    if (!nm) return;
+    /* หัวหมวด (ยาเม็ด/ยาน้ำ) ไม่มีทั้งลำดับและขนาดบรรจุ */
+    if (!seq && !size) return;
+    if (isCentralNoise(nm)) return;
+    /* หัวตารางของไฟล์แผนเบิกเขียนว่า "รายการยา" คู่กับ "ขนาด" — ไม่ใช่ชื่อยา */
+    if (/^(รายการยา|รายการ|ชื่อยา)$/.test(nm)) return;
+    if (/^(รวม|total)/i.test(nm)) return;
+    out.push({ name: nm, unit: size });
+  });
+  return out;
+}
+
+function dgCollect() {
+  var rows = [];
+  document.querySelectorAll('[data-dg-sheet]').forEach(function (sel) {
+    var g = sel.value;
+    if (!g) return;
+    dgRowsFromSheet(sel.getAttribute('data-dg-sheet')).forEach(function (r) {
+      rows.push({ name: r.name, unit: r.unit, group: g });
+    });
+  });
+  return rows;
+}
+
+function dgPreview() {
+  if (!DG_FILE) return;
+  var rows = dgCollect();
+  var btn = document.getElementById('dg-save');
+  if (!rows.length) {
+    document.getElementById('dg-result').innerHTML =
+      '<div class="note-box">ยังไม่ได้เลือกชีต หรือชีตที่เลือกไม่มีรายชื่อยา</div>';
+    if (btn) btn.disabled = true;
+    return;
+  }
+  veil(true, 'กำลังจับคู่กับทะเบียนยา', nf(rows.length) + ' รายการ');
+  call('importDrugGroups', rows, true, APP.user.username).then(function (r) {
+    veil(false);
+    window.__dgRows = rows;
+    if (btn) btn.disabled = !r.matched;
+    document.getElementById('dg-result').innerHTML = dgResultHtml(r, false);
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function dgResultHtml(r, done) {
+  var h = '<div class="d-flex gap-2 flex-wrap mb-3">' +
+    '<span class="chip" style="background:var(--ok-wash);color:var(--ok-ink)">จับคู่ได้ <b>' + nf(r.matched) + '</b></span>' +
+    '<span class="chip" style="background:var(--violet-wash);color:var(--violet-ink)">เป็นยา NCDs <b>' + nf(r.chronic) + '</b></span>' +
+    (r.ambiguous ? '<span class="chip" style="background:var(--warn-wash);color:var(--warn-ink)">ต้องตรวจเอง <b>' + nf(r.ambiguous) + '</b></span>' : '') +
+    (r.unmatched ? '<span class="chip" style="background:var(--bad-wash);color:var(--bad-ink)">จับคู่ไม่ได้ <b>' + nf(r.unmatched) + '</b></span>' : '') +
+    '</div>';
+
+  if (done) h = '<div class="info-box mb-3"><i class="fas fa-circle-check me-1"></i> ' + esc(r.message) + '</div>' + h;
+
+  if (r.ambiguousRows && r.ambiguousRows.length) {
+    h += '<div class="note-box mb-3"><b>ต้องตรวจเอง ' + nf(r.ambiguous) + ' รายการ</b> — ' +
+      'ชื่อใกล้เคียงหลายตัวจนระบบไม่กล้าเดา ระบบจะ<b>ข้ามรายการเหล่านี้</b> ' +
+      'ถ้าตัวไหนใช่ ให้ไปตั้งกลุ่มเองในทะเบียนยา' +
+      '<table class="tbl mt-2" style="width:100%"><thead><tr><th>ชื่อในไฟล์</th><th>ใกล้เคียงกับ</th><th class="num">คะแนน</th><th>กลุ่ม</th></tr></thead><tbody>' +
+      r.ambiguousRows.map(function (x) {
+        return '<tr><td>' + esc(x.from) + '</td><td>' + esc(x.guess) + '</td>' +
+          '<td class="num">' + x.score + '</td><td>' + esc(x.group) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  if (r.unmatchedRows && r.unmatchedRows.length) {
+    h += '<div class="hint mb-2">จับคู่ไม่ได้ (ไม่มีในทะเบียนยา) — ' +
+      r.unmatchedRows.slice(0, 30).map(function (x) { return esc(x.from); }).join(' · ') +
+      (r.unmatched > 30 ? ' และอีก ' + (r.unmatched - 30) : '') + '</div>';
+  }
+  if (r.rows && r.rows.length) {
+    var chronic = r.rows.filter(function (x) { return x.group === 'NCDs'; });
+    if (chronic.length) {
+      h += '<div class="sec-sub mb-2">รายการที่จะตั้งเป็น <b>ยาโรคเรื้อรัง (NCDs)</b></div>' +
+        '<div class="tbl-wrap tbl-scroll"><table class="tbl"><thead><tr>' +
+        '<th>ชื่อในไฟล์</th><th>จับคู่กับรายการในทะเบียน</th><th class="num">คะแนน</th></tr></thead><tbody>' +
+        chronic.map(function (x) {
+          return '<tr><td>' + esc(x.from) + '</td><td><b>' + esc(x.name) + '</b>' +
+            '<div class="hint">' + esc(x.itemId) + '</div></td>' +
+            '<td class="num">' + x.score + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+  }
+  return h;
+}
+
+function dgSubmit() {
+  var rows = window.__dgRows || [];
+  if (!rows.length) { toast('ยังไม่มีข้อมูลให้บันทึก', 'warn'); return; }
+  veil(true, 'กำลังบันทึกกลุ่มยา');
+  call('importDrugGroups', rows, false, APP.user.username).then(function (r) {
+    veil(false);
+    toast(r.message);
+    document.getElementById('dg-result').innerHTML = dgResultHtml(r, true);
+    document.getElementById('dg-save').disabled = true;
+    loadItems();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function openImportCentral() {
+  modal('<i class="fas fa-file-import text-primary me-1"></i> นำเข้ารายการจากไฟล์ใบเบิกส่วนกลาง',
+    '<div class="info-box mb-3"><i class="fas fa-circle-info me-1"></i> ' +
+    'ระบบจะอ่านคอลัมน์ <b>ลำดับ · รายการ · ขนาด</b> ตัดแถวหัวข้อหมวดออกอัตโนมัติ ' +
+    'แล้วแยก "ขนาด" เป็นจำนวนต่อหีบห่อกับหน่วย ซึ่งแก้ไขได้ทุกช่องก่อนบันทึก</div>' +
+    '<div class="row g-3 mb-3">' +
+    '<div class="col-md-4"><label class="form-label" for="ic-year">ปีงบประมาณ</label>' +
+    '<input class="form-control" id="ic-year" value="' + esc(APP.cfg.fiscalYear) + '"></div>' +
+    '<div class="col-md-8"><label class="form-label" for="ic-file">เลือกไฟล์ .xlsx</label>' +
+    '<input type="file" class="form-control" id="ic-file" accept=".xlsx,.xls" onchange="parseCentralFile(this.files[0])"></div>' +
+    '<div class="col-md-4" id="ic-sheet"></div>' +
+    '</div><div id="ic-result"></div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>' +
+    '<button class="btn btn-teal" id="ic-save" onclick="submitCentralImport()" disabled>บันทึกเข้าทะเบียน</button>',
+    'modal-xl');
+}
+
+function parseCentralFile(file) {
+  if (!file) return;
+  veil(true, 'กำลังอ่านไฟล์', file.name);
+  var reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      var wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+      window.__importWb = wb;
+      var pick = bestCentralSheet(wb);
+      var host = document.getElementById('ic-sheet');
+      if (host) {
+        host.innerHTML = '<label class="form-label" for="ic-sheet-sel">ชีตที่อ่าน</label>' +
+          '<select class="form-select" id="ic-sheet-sel" onchange="reparseCentralSheet(this.value)">' +
+          centralSheetOptions(wb, pick) + '</select>';
+      }
+      var info = parseAnySheet(wb, pick);
+      var parsed = info.rows;
+      if (!parsed.length) throw new Error('อ่านรายการจากชีตนี้ไม่ได้ — ลองเลือกชีตอื่นจากดรอปดาวน์ข้างๆ');
+      window.__importKind = info.kind;
+      window.__importFileName = file.name;
+      return call('previewCentralImport', parsed).then(function (rows) {
+        IMPORT_ROWS = rows;
+        veil(false);
+        renderImportPreview();
+      });
+    } catch (err) {
+      veil(false); alertError(err);
+    }
+  };
+  reader.onerror = function () { veil(false); alertError(new Error('อ่านไฟล์ไม่สำเร็จ')); };
+  reader.readAsArrayBuffer(file);
+}
+
+/** เปลี่ยนชีตที่อ่านโดยไม่ต้องเลือกไฟล์ใหม่ */
+function reparseCentralSheet(name) {
+  var wb = window.__importWb;
+  if (!wb) return;
+  veil(true, 'กำลังอ่านชีต', name);
+  try {
+    var info = parseAnySheet(wb, name);
+    var parsed = info.rows;
+    if (!parsed.length) { veil(false); toast('ชีตนี้ไม่มีรายการในรูปแบบที่อ่านได้', 'warn'); return; }
+    window.__importKind = info.kind;
+    call('previewCentralImport', parsed).then(function (rows) {
+      IMPORT_ROWS = rows; veil(false); renderImportPreview();
+    }).catch(function (e) { veil(false); alertError(e); });
+  } catch (err) { veil(false); alertError(err); }
+}
+
+
+/* ===================== อ่านแบบฟอร์มขอเบิกวัคซีน (ว.3/1) ===================== */
+/*
+ * ชีตวัคซีนหน้าตาไม่เหมือนชีตรายการยาเลย จึงต้องมีตัวอ่านแยก
+ * โครงคอลัมน์: กลุ่มเป้าหมาย | วัคซีน | เป้าหมาย(คน) | ที่ต้องการใช้ |
+ *              ยอดคงเหลือยกมา | ที่ขอเบิก | ผู้รับบริการ | ที่เปิดใช้ | อัตราสูญเสีย
+ * วัคซีนตัวเดียวกันโผล่หลายบรรทัดได้ (คนละกลุ่มเป้าหมาย) ระบบจึงรวมยอดให้เป็นรายการเดียว
+ * เพราะในคลังยาเก็บเป็นกองเดียวกัน
+ */
+function vaccineHeaderPos(grid) {
+  for (var i = 0; i < Math.min(grid.length, 40); i++) {
+    var r = grid[i] || [];
+    for (var c = 0; c < r.length; c++) {
+      var t = String(r[c] === undefined || r[c] === null ? '' : r[c]).replace(/\s/g, '');
+      if (t === 'วัคซีน') return { row: i, col: c };
+    }
+  }
+  return null;
+}
+
+/** ตัดเลขลำดับหน้าชื่อ เช่น "3.1 DTP-HB-Hib" → "DTP-HB-Hib" */
+function cleanVaccineName(t) {
+  return String(t || '').replace(/^\s*\d+(\.\d+)?\s*[.)]?\s*/, '').replace(/\s+/g, ' ').trim();
+}
+
+/** ดึงจำนวนโดสต่อขวดจากวงเล็บ เช่น "(10 doses)" */
+function vaccineDoses(t) {
+  var m = String(t || '').match(/\(\s*(\d+(?:\.\d+)?)\s*(?:dose|doses|โดส)\s*\)/i);
+  if (m) return Number(m[1]);
+  if (/single\s*dose/i.test(t)) return 1;
+  return 0;
+}
+
+function extractVaccineRows(grid) {
+  var pos = vaccineHeaderPos(grid);
+  if (!pos) return [];
+  var nc = pos.col;
+  var map = {}, order = [];
+  var group = '';
+
+  function cell(r, k) {
+    var v = (r || [])[k];
+    return String(v === undefined || v === null ? '' : v).trim();
+  }
+  function num(r, k) {
+    var v = cell(r, k).replace(/,/g, '');
+    var n = Number(v);
+    return isFinite(n) ? n : 0;
+  }
+
+  for (var i = pos.row + 1; i < grid.length; i++) {
+    var r = grid[i] || [];
+    var g = nc > 0 ? cell(r, nc - 1) : '';
+    if (g) group = g.replace(/\s+/g, ' ');
+
+    var raw = cell(r, nc);
+    if (!raw) continue;
+    if (/^(หมายเหตุ|ขอแสดงความนับถือ|ลงชื่อ|ตำแหน่ง|เป้าหมาย|จำนวน)/.test(raw)) continue;
+    // ต้องมีตัวอักษรภาษาอังกฤษอย่างน้อยหนึ่งตัว จึงจะถือว่าเป็นชื่อวัคซีน
+    if (!/[A-Za-z]/.test(raw)) continue;
+
+    var doses = vaccineDoses(raw);
+    var name = cleanVaccineName(raw);
+    if (!name) continue;
+
+    var key = name.toLowerCase().replace(/\s/g, '') + '|' + doses;
+    if (!map[key]) {
+      map[key] = {
+        seq: 0,
+        name: name,
+        size: (doses > 0 ? doses : 1) + (doses === 1 ? ' dose' : ' doses'),
+        group: 'วัคซีน',
+        price: 0, rate: 0, value: 0,
+        onhand: 0, request: 0,
+        target: 0, need: 0, served: 0, opened: 0,
+        groups: []
+      };
+      order.push(key);
+    }
+    var o = map[key];
+    o.target += num(r, nc + 1);
+    o.need += num(r, nc + 2);
+    o.onhand += num(r, nc + 3);
+    o.request += num(r, nc + 4);
+    o.served += num(r, nc + 5);
+    o.opened += num(r, nc + 6);
+    if (group && o.groups.indexOf(group) === -1) o.groups.push(group);
+  }
+
+  return order.map(function (k, idx) {
+    var o = map[k];
+    o.seq = 900 + idx;                       // ลำดับเทียม ไม่ชนกับรายการยาส่วนกลาง
+    o.rate = o.opened;                       // ขวดที่เปิดใช้ในรอบ ใช้เป็นอัตราการใช้อ้างอิง
+    o.note = o.groups.join(' / ');
+    return o;
+  });
+}
+
+/** เดาว่าชีตนี้เป็นแบบฟอร์มวัคซีนหรือไม่ */
+function scoreVaccineSheet(wb, name) {
+  try {
+    var grid = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '' });
+    return extractVaccineRows(grid).length;
+  } catch (e) { return 0; }
+}
+
+/** อ่านชีตใดก็ได้ — เลือกตัวอ่านที่เหมาะเอง */
+function parseAnySheet(wb, name) {
+  var grid = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '' });
+  var drugs = extractCentralRows(grid);
+  if (drugs.length) return { kind: 'drug', rows: drugs };
+  var vax = extractVaccineRows(grid);
+  if (vax.length) return { kind: 'vaccine', rows: vax };
+  return { kind: 'none', rows: [] };
+}
+
+/** แถวที่เป็นคำอธิบายหัวตาราง ไม่ใช่ชื่อหมวด */
+function isCentralNoise(t) {
+  if (!t) return true;
+  return /^(ลำดับ|ลำ|ดับ|รายการ|ขนาด|บรรจุ|ราคา|ต่อหน่วย|อัตรา|การใช้|ต่อเดือน|ยอด|คงคลัง|จำนวน|เบิก|มูลค่า|หมาย|เหตุ|บาท)$/.test(t) ||
+    /^(ED\s*=|NED\s*=|สมุนไพร\s*=|วม\s*=)/.test(t) ||
+    t.indexOf('ใบเบิก') === 0 || t.indexOf('รวมจำนวน') === 0 || t.indexOf('รวมมูลค่า') === 0;
+}
+
+/**
+ * แยกแถวรายการออกจากแถวหัวข้อหมวดในไฟล์ส่วนกลาง
+ * รองรับทั้งไฟล์ทะเบียนเปล่า (ลำดับ/รายการ/ขนาด) และไฟล์รอบที่กรอกแล้ว
+ * (เพิ่ม ราคาต่อหน่วย / อัตราการใช้ต่อเดือน / ยอดคงคลัง / จำนวนเบิก / มูลค่า)
+ * ชื่อหมวดอยู่คอลัมน์ A หรือ B ก็ได้
+ */
+function extractCentralRows(grid) {
+  var out = [];
+  var group = 'ยาเม็ด';
+  for (var i = 0; i < grid.length; i++) {
+    var r = grid[i] || [];
+    function cell(k) { return String(r[k] === undefined || r[k] === null ? '' : r[k]).trim(); }
+    var a = cell(0), b = cell(1), c = cell(2);
+
+    var seq = Number(a.replace(/,/g, ''));
+    var isItem = a !== '' && a !== '-' && !isNaN(seq) && b !== '' && c !== '';
+
+    if (!isItem) {
+      // แถวหัวข้อหมวด — ชื่อหมวดอยู่ช่อง A หรือ B ช่องใดช่องหนึ่ง โดยช่องอื่นต้องว่าง
+      var label = '';
+      if (b && !c && (a === '' || isNaN(seq))) label = b;
+      else if (a && !b && isNaN(seq)) label = a;
+      if (label && !isCentralNoise(label)) group = label;
+      continue;
+    }
+
+    out.push({
+      seq: seq, name: b, size: c, group: group,
+      price: Number(cell(3).replace(/,/g, '')) || 0,
+      rate: Number(cell(4).replace(/,/g, '')) || 0,
+      onhand: Number(cell(5).replace(/,/g, '')) || 0,
+      request: Number(cell(6).replace(/,/g, '')) || 0,
+      value: Number(cell(7).replace(/,/g, '')) || 0
+    });
+  }
+  return out;
+}
+
+/** เดาว่าชีตไหนคือรายการยา — ชีตที่มีแถวรูปแบบ ลำดับ/ชื่อ/ขนาด มากที่สุด */
+function scoreCentralSheet(wb, name) {
+  try {
+    var grid = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '', range: 0 });
+    var n = extractCentralRows(grid).length;
+    return n || extractVaccineRows(grid).length;
+  } catch (e) { return 0; }
+}
+
+function centralSheetOptions(wb, selected) {
+  return wb.SheetNames.map(function (n) {
+    var info = parseAnySheet(wb, n);
+    var tag = info.kind === 'vaccine' ? ' — วัคซีน' : (info.kind === 'drug' ? ' — รายการยา' : '');
+    return '<option value="' + esc(n) + '"' + (n === selected ? ' selected' : '') + '>' +
+      esc(n) + ' (' + info.rows.length + ' รายการ' + tag + ')</option>';
+  }).join('');
+}
+
+function bestCentralSheet(wb) {
+  var best = wb.SheetNames[0], bestN = -1;
+  wb.SheetNames.forEach(function (n) {
+    var c = scoreCentralSheet(wb, n);
+    if (c > bestN) { bestN = c; best = n; }
+  });
+  return best;
+}
+
+function renderImportPreview() {
+  var cats = APP.cfg.categories;
+  var isNew = IMPORT_ROWS.filter(function (r) { return r.status === 'รายการใหม่'; }).length;
+  var review = IMPORT_ROWS.filter(function (r) { return r.needReview; }).length;
+
+  var html = '<div class="d-flex flex-wrap gap-2 mb-3">' +
+    '<span class="chip"><i class="fas fa-list"></i> ทั้งหมด ' + nf(IMPORT_ROWS.length) + ' รายการ</span>' +
+    '<span class="chip" style="background:var(--ok-wash);color:var(--ok-ink)"><i class="fas fa-plus"></i> ใหม่ ' + nf(isNew) + '</span>' +
+    '<span class="chip" style="background:var(--info-wash);color:var(--info-ink)"><i class="fas fa-rotate"></i> มีอยู่แล้ว ' + nf(IMPORT_ROWS.length - isNew) + '</span>' +
+    (review ? '<span class="chip" style="background:var(--warn-wash);color:var(--warn-ink)"><i class="fas fa-flag"></i> ต้องตรวจหน่วย ' + nf(review) + '</span>' : '') +
+    '</div>';
+
+  if (review) {
+    html += '<div class="note-box mb-3"><i class="fas fa-flag me-1"></i> ' +
+      'แถวที่ขึ้นธงสีเหลืองคือแถวที่ช่อง "ขนาด" ไม่มีตัวเลขนำหน้าหรือใช้หน่วยที่ระบบไม่รู้จัก ' +
+      'ระบบตั้งจำนวนต่อหีบห่อเป็น 1 ไว้ก่อน กรุณาตรวจก่อนบันทึก</div>';
+  }
+
+  html += '<div class="tbl-wrap tbl-scroll"><table class="tbl"><thead><tr>' +
+    '<th style="width:34px"></th><th class="num">ลำดับ</th><th>ชื่อรายการ</th><th>ขนาด</th>' +
+    '<th>หมวดหมู่</th><th class="num">ต่อหน่วยใหญ่</th><th>หน่วยใหญ่ (เบิก)</th><th>หน่วยย่อย (จ่าย)</th><th>สถานะ</th>' +
+    '</tr></thead><tbody>' +
+    IMPORT_ROWS.map(function (r, idx) {
+      return '<tr' + (r.needReview ? ' style="background:#fffbeb"' : '') + '>' +
+        '<td><input type="checkbox" class="form-check-input" ' + (r.include ? 'checked' : '') +
+        ' onchange="IMPORT_ROWS[' + idx + '].include=this.checked"></td>' +
+        '<td class="num hint">' + nf(r.seq) + '</td>' +
+        '<td><input class="grid-input" value="' + esc(r.name) + '" onchange="IMPORT_ROWS[' + idx + '].name=this.value"></td>' +
+        '<td class="hint" style="white-space:nowrap">' + esc(r.sizeText) + '</td>' +
+        '<td><select class="grid-input" onchange="IMPORT_ROWS[' + idx + '].category=this.value">' +
+        cats.map(function (c) { return '<option' + (r.category === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') +
+        '</select></td>' +
+        '<td><input type="number" step="0.01" class="grid-input num" style="width:88px" value="' + r.packSize + '" onchange="IMPORT_ROWS[' + idx + '].packSize=this.value"></td>' +
+        '<td><input class="grid-input" style="width:96px" value="' + esc(r.packUnit) + '" onchange="IMPORT_ROWS[' + idx + '].packUnit=this.value"></td>' +
+        '<td><input class="grid-input" style="width:96px" value="' + esc(r.baseUnit) + '" onchange="IMPORT_ROWS[' + idx + '].baseUnit=this.value"></td>' +
+        '<td>' + (r.status === 'รายการใหม่' ? '<span class="pill p-ok">ใหม่</span>' : '<span class="pill p-info">มีอยู่แล้ว</span>') + '</td>' +
+        '</tr>';
+    }).join('') + '</tbody></table></div>';
+
+  document.getElementById('ic-result').innerHTML = html;
+  document.getElementById('ic-save').disabled = false;
+}
+
+/* ===================== ย้ายข้อมูลจากระบบเดิม ===================== */
+var LEGACY = { items: [], stockIn: [], stockOut: [], points: [], temps: [], recorders: [], fileName: '' };
+
+function openLegacyImport() {
+  veil(true, 'กำลังตรวจสถานะระบบ');
+  call('getLegacyImportState').then(function (st) {
+    veil(false);
+    var hasData = st.stockIn > 0 || st.stockOut > 0;
+    modal('<i class="fas fa-database text-primary me-1"></i> ย้ายข้อมูลจากระบบคลังยาเดิม',
+      '<div class="info-box mb-3"><i class="fas fa-circle-info me-1"></i> ' +
+      'เลือกไฟล์ Excel ที่ส่งออกจากระบบเดิม ระบบจะอ่านให้ครบทั้ง <b>ทะเบียนยา · บันทึกรับเข้า · บันทึกเบิกจ่าย · ' +
+      'ตู้เย็นและห้องยา · บันทึกอุณหภูมิ · รายชื่อเจ้าหน้าที่</b> แล้ว<b>จับคู่รายการเดิมกับทะเบียนส่วนกลางให้อัตโนมัติ</b> ' +
+      'หน่วยนับและขนาดบรรจุจะดึงมาจากส่วนกลาง คุณจึงไม่ต้องกรอกใหม่</div>' +
+      (st.centralLinked === 0 ? '<div class="note-box mb-3"><i class="fas fa-triangle-exclamation me-1"></i> ' +
+        '<b>ยังไม่ได้นำเข้าไฟล์ส่วนกลาง</b> — ถ้านำเข้าตอนนี้ ทุกรายการจะถูกสร้างใหม่โดยใช้หน่วยนับเดิม ' +
+        'แนะนำให้กด "นำเข้าไฟล์ส่วนกลาง" ก่อน แล้วค่อยกลับมาที่นี่ ระบบจะจับคู่ให้อัตโนมัติ</div>' : '') +
+      (hasData ? '<div class="danger-box mb-3"><i class="fas fa-triangle-exclamation me-1"></i> ' +
+        '<b>ระบบนี้มีข้อมูลอยู่แล้ว</b> — รับเข้า ' + nf(st.stockIn) + ' แถว เบิกจ่าย ' + nf(st.stockOut) + ' แถว<br>' +
+        'การนำเข้าจะเพิ่มข้อมูลทับเข้าไป ทำให้ยอดคงเหลือซ้ำซ้อน แนะนำให้ย้อนชุดบันทึกเดิมออกก่อน' +
+        '<label class="d-flex gap-2 align-items-center mt-2" style="cursor:pointer">' +
+        '<input type="checkbox" class="form-check-input" id="lg-force"> ' +
+        '<span>เข้าใจแล้ว ยืนยันนำเข้าทับ</span></label></div>' : '') +
+      '<label class="form-label" for="lg-file">ไฟล์จากระบบเดิม (.xlsx)</label>' +
+      '<input type="file" class="form-control mb-3" id="lg-file" accept=".xlsx,.xls" onchange="parseLegacyFile(this.files[0])">' +
+      '<div id="lg-result"></div>',
+      '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>' +
+      '<button class="btn btn-teal" id="lg-save" onclick="submitLegacyImport()" disabled>เริ่มนำเข้า</button>',
+      'modal-xl');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function sheetGrid(wb, names) {
+  for (var i = 0; i < names.length; i++) {
+    for (var j = 0; j < wb.SheetNames.length; j++) {
+      if (wb.SheetNames[j].indexOf(names[i]) === 0) {
+        return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[j]], { header: 1, defval: '', raw: false });
+      }
+    }
+  }
+  return [];
+}
+
+function cell(row, i) {
+  var v = row && row[i];
+  return (v === undefined || v === null) ? '' : String(v).trim();
+}
+
+/** แปลงวันที่จากไฟล์เดิม ('2025-10-01 00:00:00' หรือ '01/10/2025') เป็น yyyy-MM-dd */
+function legacyDate(v) {
+  var s = cell([v], 0);
+  if (!s) return '';
+  var m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return m[1] + '-' + m[2] + '-' + m[3];
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) {
+    var y = Number(m[3]); if (y > 2400) y -= 543;
+    return y + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[1]).padStart(2, '0');
+  }
+  return s;
+}
+
+function legacyTime(v) {
+  var s = cell([v], 0);
+  var m = s.match(/(\d{1,2}):(\d{2})/);
+  return m ? (String(m[1]).padStart(2, '0') + ':' + m[2]) : '';
+}
+
+function parseLegacyFile(file) {
+  if (!file) return;
+  veil(true, 'กำลังอ่านไฟล์ระบบเดิม', file.name);
+  var reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      var wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+      LEGACY.fileName = file.name;
+
+      /* --- ทะเบียนยา --- */
+      var g = sheetGrid(wb, ['รายการยาและวัสดุ']);
+      var rawItems = [];
+      for (var i = 1; i < g.length; i++) {
+        var id = cell(g[i], 0);
+        if (!/^ITEM-/.test(id)) continue;
+        rawItems.push({ itemId: id, name: cell(g[i], 1), category: cell(g[i], 2), unitText: cell(g[i], 3), status: cell(g[i], 7) });
+      }
+      if (!rawItems.length) throw new Error('อ่านชีต "รายการยาและวัสดุ" ไม่พบรายการ — ตรวจว่าเลือกไฟล์ถูกต้องหรือไม่');
+
+      /* --- บันทึกรับเข้า (อ่านตามตำแหน่งคอลัมน์ของระบบเดิม) --- */
+      g = sheetGrid(wb, ['บันทึกรับเข้า']);
+      LEGACY.stockIn = [];
+      for (var i2 = 1; i2 < g.length; i2++) {
+        var r = g[i2];
+        if (!/^ITEM-/.test(cell(r, 1))) continue;
+        if (!(Number(cell(r, 5)) > 0)) continue;
+        LEGACY.stockIn.push({
+          date: legacyDate(r[0]), itemId: cell(r, 1), lotNo: cell(r, 3),
+          expDate: legacyDate(r[4]), qty: Number(cell(r, 5)),
+          note: cell(r, 6), docNo: cell(r, 8), source: cell(r, 9)
+        });
+      }
+
+      /* --- บันทึกเบิกจ่าย --- */
+      g = sheetGrid(wb, ['บันทึกเบิกจ่าย']);
+      LEGACY.stockOut = [];
+      for (var i3 = 1; i3 < g.length; i3++) {
+        var r3 = g[i3];
+        if (!/^ITEM-/.test(cell(r3, 1))) continue;
+        if (!(Number(cell(r3, 5)) > 0)) continue;
+        LEGACY.stockOut.push({
+          date: legacyDate(r3[0]), itemId: cell(r3, 1), lotNo: cell(r3, 3),
+          qty: Number(cell(r3, 5)), note: cell(r3, 6), dest: cell(r3, 9)
+        });
+      }
+
+      /* --- ตู้เย็น --- */
+      LEGACY.points = [];
+      g = sheetGrid(wb, ['ทะเบียนตู้เย็น']);
+      for (var i4 = 1; i4 < g.length; i4++) {
+        if (!cell(g[i4], 0)) continue;
+        LEGACY.points.push({
+          key: cell(g[i4], 0), type: 'ตู้เย็น', name: cell(g[i4], 1), location: cell(g[i4], 2),
+          m1Min: 2, m1Max: 8, m2Min: -25, m2Max: -15
+        });
+      }
+      /* --- ห้องเก็บยา --- */
+      g = sheetGrid(wb, ['ทะเบียนจุดตรวจห้องยา', 'ทะเบียนห้องเก็บเวชภัณฑ์']);
+      for (var i5 = 1; i5 < g.length; i5++) {
+        if (!cell(g[i5], 0)) continue;
+        LEGACY.points.push({
+          key: cell(g[i5], 0), type: 'ห้องเก็บยา', name: cell(g[i5], 1), location: cell(g[i5], 2),
+          m1Min: Number(cell(g[i5], 3)) || 20, m1Max: Number(cell(g[i5], 4)) || 35,
+          m2Min: Number(cell(g[i5], 5)) || 30, m2Max: Number(cell(g[i5], 6)) || 75
+        });
+      }
+      var keyToName = {};
+      LEGACY.points.forEach(function (p) { keyToName[p.key] = p.name; });
+
+      /* --- บันทึกอุณหภูมิตู้เย็น --- */
+      LEGACY.temps = [];
+      g = sheetGrid(wb, ['บันทึกอุณหภูมิตู้เย็นรายวัน']);
+      for (var i6 = 1; i6 < g.length; i6++) {
+        var t = g[i6];
+        if (!cell(t, 0) || !cell(t, 3)) continue;
+        LEGACY.temps.push({
+          pointName: keyToName[cell(t, 3)] || cell(t, 4), date: legacyDate(t[0]), time: legacyTime(t[1]),
+          session: cell(t, 2), v1: cell(t, 6), v2: cell(t, 8), note: cell(t, 10), by: cell(t, 11)
+        });
+      }
+      /* --- บันทึกอุณหภูมิห้องยา --- */
+      g = sheetGrid(wb, ['บันทึกอุณหภูมิความชื้นห้องยา', 'บันทึกอุณหภูมิความชื้นห้องคลังย']);
+      for (var i7 = 1; i7 < g.length; i7++) {
+        var t7 = g[i7];
+        if (!cell(t7, 0) || !cell(t7, 3)) continue;
+        LEGACY.temps.push({
+          pointName: keyToName[cell(t7, 3)] || cell(t7, 4), date: legacyDate(t7[0]), time: legacyTime(t7[1]),
+          session: cell(t7, 2), v1: cell(t7, 6), v2: cell(t7, 8), note: cell(t7, 10), by: cell(t7, 11)
+        });
+      }
+
+      /* --- ผู้ใช้เดิม → เสนอเป็นผู้บันทึกอุณหภูมิ --- */
+      LEGACY.recorders = [];
+      g = sheetGrid(wb, ['ผู้ใช้งานระบบ']);
+      for (var i8 = 1; i8 < g.length; i8++) {
+        var name = cell(g[i8], 2);
+        if (!name || name === 'ผู้ดูแลระบบสูงสุด') continue;
+        LEGACY.recorders.push({ name: name, position: '' });
+      }
+
+      return call('previewLegacyItems', rawItems).then(function (rows) {
+        LEGACY.items = rows;
+        veil(false);
+        renderLegacyPreview();
+      });
+    } catch (err) { veil(false); alertError(err); }
+  };
+  reader.onerror = function () { veil(false); alertError(new Error('อ่านไฟล์ไม่สำเร็จ')); };
+  reader.readAsArrayBuffer(file);
+}
+
+function legacySetTarget(idx, itemId) {
+  var r = LEGACY.items[idx];
+  r.targetItemId = itemId;
+  if (itemId) {
+    var c = null;
+    r.candidates.forEach(function (x) { if (x.itemId === itemId) c = x; });
+    if (c) {
+      r.targetName = c.name; r.sizeText = c.sizeText; r.category = c.category;
+      r.packUnit = c.packUnit; r.packSize = c.packSize; r.baseUnit = c.baseUnit;
+      r.matchScore = c.score;
+      r.sizeMismatch = r.legacyPackSize > 1 && Math.abs(r.legacyPackSize - c.packSize) > 0.001;
+    }
+  } else {
+    r.targetName = r.name; r.sizeText = r.oldUnit; r.packUnit = r.legacyPackUnit;
+    r.packSize = r.legacyPackSize; r.baseUnit = r.legacyBaseUnit; r.sizeMismatch = false;
+    r.qtyBasis = r.legacyPackSize > 1 ? 'legacyPack' : 'base';
+  }
+  patchLegacyRow(idx);
+  updateLegacySummary();
+}
+
+function legacySetField(idx, key, value) {
+  LEGACY.items[idx][key] = value;
+  patchLegacyRow(idx);
+  updateLegacySummary();
+}
+
+function patchLegacyRow(idx) {
+  var tr = document.getElementById('lgrow-' + idx);
+  if (!tr) { renderLegacyPreview(); return; }
+  var t = document.createElement('tbody');
+  t.innerHTML = legacyRowHtml(LEGACY.items[idx], idx);
+  tr.replaceWith(t.firstElementChild);
+}
+
+/** ตัวอย่างการแปลงยอด — ใช้เลข 1 ให้เห็นภาพชัดที่สุด */
+function legacyConvPreview(r) {
+  var mult = r.qtyBasis === 'base' ? 1 : (r.qtyBasis === 'legacyPack' ? Number(r.legacyPackSize) || 1 : Number(r.packSize) || 1);
+  var unitName = r.qtyBasis === 'base' ? r.baseUnit : (r.qtyBasis === 'legacyPack' ? r.legacyPackUnit : r.packUnit);
+  var packs = (Number(r.packSize) || 1) > 0 ? mult / (Number(r.packSize) || 1) : 0;
+  return 'เดิม 1 ' + esc(unitName) + ' → <b>' + nf(mult, 2) + ' ' + esc(r.baseUnit) + '</b>' +
+    ((Number(r.packSize) || 1) > 1 ? ' <span class="hint">(' + nf(packs, 2) + ' ' + esc(r.packUnit) + ')</span>' : '');
+}
+
+function legacyRowHtml(r, idx) {
+  var lvl = r.targetItemId
+    ? (r.matchScore >= 88 ? '<span class="pill p-ok">จับคู่แล้ว ' + r.matchScore + '%</span>'
+      : '<span class="pill p-warn">ยืนยันเอง ' + r.matchScore + '%</span>')
+    : (r.matchLevel === 'suggest'
+      ? '<span class="pill p-warn">ต้องเลือกเอง</span>'
+      : '<span class="pill p-info">สร้างใหม่</span>');
+
+  var opts = '<option value="">— สร้างรายการใหม่ —</option>' +
+    r.candidates.map(function (c) {
+      return '<option value="' + esc(c.itemId) + '"' + (c.itemId === r.targetItemId ? ' selected' : '') + '>' +
+        esc(c.name) + ' · ' + esc(c.sizeText || '-') + ' (' + c.score + '%)</option>';
+    }).join('');
+
+  var editable = !r.targetItemId;
+  var unitCell = editable
+    ? '<div class="d-flex gap-1">' +
+      '<input type="number" step="0.01" class="grid-input num" style="width:66px" value="' + r.packSize +
+      '" onchange="legacySetField(' + idx + ',\'packSize\',this.value)">' +
+      '<input class="grid-input" style="width:76px" value="' + esc(r.packUnit) +
+      '" onchange="legacySetField(' + idx + ',\'packUnit\',this.value)">' +
+      '<input class="grid-input" style="width:76px" value="' + esc(r.baseUnit) +
+      '" onchange="legacySetField(' + idx + ',\'baseUnit\',this.value)"></div>'
+    : '<div class="hint">1 <b>' + esc(r.packUnit) + '</b> = ' + nf(r.packSize) + ' <b>' + esc(r.baseUnit) + '</b>' +
+      (r.sizeText ? '<br>ส่วนกลาง: ' + esc(r.sizeText) : '') + '</div>';
+
+  var catCell = editable
+    ? '<select class="grid-input" style="min-width:120px" onchange="legacySetField(' + idx + ',\'category\',this.value)">' +
+      APP.cfg.categories.map(function (c) {
+        return '<option' + (r.category === c ? ' selected' : '') + '>' + esc(c) + '</option>';
+      }).join('') + '</select>'
+    : '<span class="pill p-info">' + esc(r.category) + '</span>';
+
+  return '<tr id="lgrow-' + idx + '"' + (r.sizeMismatch ? ' style="background:var(--warn-wash)"' : '') + '>' +
+    '<td><input type="checkbox" class="form-check-input" ' + (r.include ? 'checked' : '') +
+    ' onchange="LEGACY.items[' + idx + '].include=this.checked; updateLegacySummary()"></td>' +
+    '<td><b>' + esc(r.name) + '</b><div class="hint">' + esc(r.legacyId) + ' · หน่วยเดิม ' + esc(r.oldUnit) + '</div></td>' +
+    '<td>' + lvl + '</td>' +
+    '<td style="min-width:260px"><select class="grid-input" onchange="legacySetTarget(' + idx + ',this.value)">' + opts + '</select></td>' +
+    '<td>' + catCell + '</td>' +
+    '<td style="min-width:200px">' + unitCell +
+    (r.sizeMismatch ? '<div class="hint" style="color:var(--warn-ink)"><i class="fas fa-triangle-exclamation"></i> ขนาดเดิม ' +
+      nf(r.legacyPackSize) + ' ไม่ตรงกับส่วนกลาง ' + nf(r.packSize) + '</div>' : '') + '</td>' +
+    '<td style="min-width:150px"><select class="grid-input" onchange="legacySetField(' + idx + ',\'qtyBasis\',this.value)">' +
+    '<option value="legacyPack"' + (r.qtyBasis === 'legacyPack' ? ' selected' : '') + '>' + esc(r.legacyPackUnit) + ' เดิม</option>' +
+    '<option value="newPack"' + (r.qtyBasis === 'newPack' ? ' selected' : '') + '>' + esc(r.packUnit) + ' (หน่วยใหญ่)</option>' +
+    '<option value="base"' + (r.qtyBasis === 'base' ? ' selected' : '') + '>' + esc(r.baseUnit) + ' (หน่วยย่อย)</option>' +
+    '</select><div class="e-hint mt-1">' + legacyConvPreview(r) + '</div></td>' +
+    '</tr>';
+}
+
+function updateLegacySummary() {
+  var inc = LEGACY.items.filter(function (r) { return r.include; });
+  var linked = inc.filter(function (r) { return r.targetItemId; }).length;
+  var el = document.getElementById('lg-summary');
+  if (el) {
+    el.innerHTML = 'เลือกไว้ ' + nf(inc.length) + ' รายการ · ผูกกับทะเบียนส่วนกลาง <b>' + nf(linked) +
+      '</b> · สร้างใหม่ <b>' + nf(inc.length - linked) + '</b>';
+  }
+}
+
+function renderLegacyPreview() {
+  var auto = LEGACY.items.filter(function (r) { return r.matchLevel === 'auto'; }).length;
+  var sug = LEGACY.items.filter(function (r) { return r.matchLevel === 'suggest'; }).length;
+  var none = LEGACY.items.length - auto - sug;
+  var mism = LEGACY.items.filter(function (r) { return r.sizeMismatch; }).length;
+
+  var html = '<div class="d-flex flex-wrap gap-2 mb-3">' +
+    '<span class="chip"><i class="fas fa-pills"></i> ทะเบียนยา ' + nf(LEGACY.items.length) + '</span>' +
+    '<span class="chip" style="background:var(--ok-wash);color:var(--ok-ink)"><i class="fas fa-link"></i> จับคู่อัตโนมัติ ' + nf(auto) + '</span>' +
+    '<span class="chip" style="background:var(--warn-wash);color:var(--warn-ink)"><i class="fas fa-circle-question"></i> ต้องเลือกเอง ' + nf(sug) + '</span>' +
+    '<span class="chip" style="background:var(--brand-wash);color:var(--brand-ink)"><i class="fas fa-plus"></i> สร้างใหม่ ' + nf(none) + '</span>' +
+    '<span class="chip"><i class="fas fa-arrow-down"></i> รับเข้า ' + nf(LEGACY.stockIn.length) + '</span>' +
+    '<span class="chip"><i class="fas fa-arrow-up"></i> เบิกจ่าย ' + nf(LEGACY.stockOut.length) + '</span>' +
+    '<span class="chip"><i class="fas fa-temperature-half"></i> จุดวัด ' + nf(LEGACY.points.length) + ' · อุณหภูมิ ' + nf(LEGACY.temps.length) + '</span>' +
+    '</div>';
+
+  html += '<div class="info-box mb-2"><i class="fas fa-link me-1"></i> ' +
+    '<b>ระบบจับคู่ให้แล้วโดยยึดทะเบียนส่วนกลางเป็นหลัก</b> — รายการที่จับคู่ได้จะรับชื่อ หมวดหมู่ ' +
+    'หน่วยนับ และขนาดบรรจุจากส่วนกลางมาใช้ทันที คุณไม่ต้องกรอกใหม่<br>' +
+    'แถวที่ขึ้น "ต้องเลือกเอง" ให้กดดรอปดาวน์ในช่อง <b>จับคู่กับ</b> แล้วเลือกรายการที่ถูกต้อง ' +
+    'ถ้าไม่มีคู่จริงๆ (เช่น วัคซีน) ปล่อยเป็น "สร้างรายการใหม่" ได้เลย</div>';
+
+  if (mism) {
+    html += '<div class="note-box mb-2"><i class="fas fa-triangle-exclamation me-1"></i> ' +
+      '<b>' + nf(mism) + ' รายการ</b> มีขนาดบรรจุเดิมไม่ตรงกับไฟล์ส่วนกลาง (แถวพื้นเหลือง) — ' +
+      'ตรวจช่อง "ยอดเดิมนับเป็น" ให้ดี เพราะมีผลกับยอดคงเหลือโดยตรง</div>';
+  }
+
+  html += '<div class="hint mb-2" id="lg-summary">—</div>' +
+    '<div class="tbl-wrap tbl-scroll"><table class="tbl tbl-compact"><thead><tr>' +
+    '<th style="width:30px"></th><th>รายการเดิม</th><th>ผลจับคู่</th><th>จับคู่กับทะเบียนส่วนกลาง</th>' +
+    '<th>หมวดหมู่</th><th>หน่วยนับที่จะใช้</th><th>ยอดเดิมนับเป็น</th>' +
+    '</tr></thead><tbody>' +
+    LEGACY.items.map(function (r, i) { return legacyRowHtml(r, i); }).join('') +
+    '</tbody></table></div>';
+
+  document.getElementById('lg-result').innerHTML = html;
+  document.getElementById('lg-save').disabled = false;
+  updateLegacySummary();
+}
+
+function submitLegacyImport() {
+  var forceEl = document.getElementById('lg-force');
+  var payload = {
+    items: LEGACY.items, stockIn: LEGACY.stockIn, stockOut: LEGACY.stockOut,
+    points: LEGACY.points, temps: LEGACY.temps, recorders: LEGACY.recorders,
+    fileName: LEGACY.fileName, force: forceEl ? forceEl.checked : false
+  };
+  confirmBox('เริ่มนำเข้าข้อมูลระบบเดิม?',
+    'ระบบจะสำรองข้อมูลอัตโนมัติก่อน และลงทะเบียนเป็นชุดบันทึก LEGACY-IN / LEGACY-OUT ' +
+    'ถ้าผลลัพธ์ไม่ถูกใจ ย้อนกลับทั้งชุดได้ที่หน้าตั้งค่าระบบ', 'นำเข้าเลย').then(function (ok) {
+      if (!ok) return;
+      veil(true, 'กำลังนำเข้าข้อมูล', 'อาจใช้เวลา 1–2 นาที');
+      call('importLegacyData', payload, APP.user.username).then(function (res) {
+        veil(false); closeModal();
+        Swal.fire({
+          icon: 'success', title: 'นำเข้าสำเร็จ',
+          html: '<div style="text-align:left;font-size:.92rem;line-height:1.8">' + esc(res.message) +
+            '<br><br><b>ขั้นต่อไป</b> ไปหน้า Stock Card เพื่อตรวจว่ายอดคงเหลือตรงกับของจริง</div>',
+          confirmButtonColor: '#3b82f6', width: 560
+        });
+        loadItems();
+      }).catch(function (e) { veil(false); alertError(e); });
+    });
+}
+
+function submitCentralImport() {
+  var payload = {
+    fiscalYear: document.getElementById('ic-year').value,
+    fileName: window.__importFileName || '',
+    rows: IMPORT_ROWS
+  };
+  veil(true, 'กำลังบันทึกเข้าทะเบียน', 'ตรวจความถูกต้องทุกแถวก่อน');
+  call('commitCentralImport', payload, APP.user.username).then(function (msg) {
+    veil(false); closeModal();
+    Swal.fire({ icon: 'success', title: 'นำเข้าสำเร็จ', text: msg, confirmButtonColor: '#3b82f6' });
+    loadItems();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/* ===================== ตรวจสอบทะเบียนยา ===================== */
+function openItemAudit() {
+  veil(true, 'กำลังตรวจสอบทะเบียนยา', 'เทียบชื่อ ขนาด และหน่วยนับทุกรายการ');
+  call('auditItems').then(function (a) {
+    veil(false);
+    renderAudit(a);
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function renderAudit(a) {
+  var LEVEL = {
+    error: { pill: 'p-bad', icon: 'fa-circle-xmark', label: 'ต้องแก้' },
+    warn: { pill: 'p-warn', icon: 'fa-triangle-exclamation', label: 'ควรตรวจ' },
+    info: { pill: 'p-info', icon: 'fa-circle-info', label: 'ข้อสังเกต' }
+  };
+  var order = { error: 0, warn: 1, info: 2 };
+  var list = a.issues.slice().sort(function (x, y) { return order[x.level] - order[y.level]; });
+
+  var body =
+    '<div class="d-flex flex-wrap gap-2 mb-3">' +
+    '<span class="chip"><i class="fas fa-pills"></i> ตรวจ ' + nf(a.total) + ' รายการ</span>' +
+    '<span class="chip" style="background:var(--bad-wash);color:var(--bad-ink)"><i class="fas fa-circle-xmark"></i> ต้องแก้ ' + nf(a.count.error) + '</span>' +
+    '<span class="chip" style="background:var(--warn-wash);color:var(--warn-ink)"><i class="fas fa-triangle-exclamation"></i> ควรตรวจ ' + nf(a.count.warn) + '</span>' +
+    '<span class="chip" style="background:var(--brand-wash);color:var(--brand-ink)"><i class="fas fa-circle-info"></i> ข้อสังเกต ' + nf(a.count.info) + '</span>' +
+    '</div>';
+
+  if (!list.length) {
+    body += '<div class="ok-box"><i class="fas fa-circle-check me-1"></i> ' +
+      '<b>ทะเบียนยาสมบูรณ์</b> ไม่พบชื่อซ้ำ ขนาดบรรจุขัดกัน หรือหน่วยนับที่น่าสงสัย</div>';
+  } else {
+    body += '<div class="hint mb-2">กดชื่อรายการเพื่อเปิดแก้ไขได้ทันที · ' +
+      '<b>ต้องแก้</b> คือจุดที่ทำให้ยอดเพี้ยน · <b>ข้อสังเกต</b> แก้หรือไม่แก้ก็ได้</div>' +
+      '<div class="tbl-wrap tbl-scroll"><table class="tbl tbl-compact"><thead><tr>' +
+      '<th>ระดับ</th><th>ประเภท</th><th>รายการ</th><th>สิ่งที่พบ</th><th>ควรทำ</th>' +
+      '</tr></thead><tbody>' +
+      list.map(function (i) {
+        var L = LEVEL[i.level];
+        return '<tr><td><span class="pill ' + L.pill + '"><i class="fas ' + L.icon + '"></i> ' + L.label + '</span></td>' +
+          '<td class="hint">' + esc(i.type) + '</td>' +
+          '<td><button class="btn btn-sm btn-link p-0 text-decoration-none fw-semibold" ' +
+          'onclick="closeModal(); setTimeout(function(){openItemForm(\'' + esc(i.itemId) + '\')},350)">' +
+          esc(i.name) + '</button><div class="hint">' + esc(i.itemId) + ' · ' + esc(i.category) + '</div></td>' +
+          '<td>' + esc(i.message) + '</td>' +
+          '<td class="hint">' + esc(i.fix) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  modal('<i class="fas fa-stethoscope me-1"></i> ตรวจสอบทะเบียนยา', body,
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>' +
+    (APP.user.role === 'Admin'
+      ? '<button class="btn btn-soft" onclick="fixTabletPackUnit()">' +
+        '<i class="fas fa-box me-1"></i> ตั้งยาเม็ดเป็นหน่วยกล่อง</button>' : '') +
+    '<button class="btn btn-teal" onclick="exportAudit()">ส่งออกผลตรวจ</button>', 'modal-xl');
+  window.__audit = a;
+}
+
+function exportAudit() {
+  var a = window.__audit;
+  if (!a) return;
+  var aoa = [['ระดับ', 'ประเภท', 'รหัสรายการ', 'ชื่อรายการ', 'หมวดหมู่', 'สิ่งที่พบ', 'ควรทำ']];
+  a.issues.forEach(function (i) {
+    aoa.push([{ error: 'ต้องแก้', warn: 'ควรตรวจ', info: 'ข้อสังเกต' }[i.level],
+      i.type, i.itemId, i.name, i.category, i.message, i.fix]);
+  });
+  downloadSheet(aoa, 'ผลตรวจทะเบียนยา', 'ผลตรวจทะเบียนยา_' + todayISO() + '.xlsx');
+}
+
+/* ===================== แบบฟอร์ม Excel ทะเบียนยา ===================== */
+var TEMPLATE_ROWS = [];
+
+var TEMPLATE_HEADERS = ['รหัสรายการ', 'ชื่อรายการ', 'หมวดหมู่', 'ขนาดบรรจุ',
+  'หน่วยส่วนกลาง', 'จำนวนต่อหน่วยส่วนกลาง', 'หน่วยนับย่อย', 'สถานะ', 'หมายเหตุ'];
+
+function openItemTemplate() {
+  modal('<i class="fas fa-file-excel text-success me-1"></i> แบบฟอร์มทะเบียนยา (Excel)',
+    '<div class="info-box mb-3"><i class="fas fa-circle-info me-1"></i> ' +
+    'ดาวน์โหลดแบบฟอร์มไปกรอกใน Excel แล้วนำกลับเข้ามาได้ เหมาะกับการตั้งทะเบียนครั้งแรก ' +
+    'หรือแก้หน่วยนับทีละมากๆ โดยไม่ต้องกดทีละรายการบนเว็บ</div>' +
+    '<div class="bento mb-3">' +
+    '<div class="b-6"><div class="card2 card2-pad h-100">' +
+    '<div class="sec-title"><i class="fas fa-download"></i> 1. ดาวน์โหลด</div>' +
+    '<div class="sec-sub mb-3">ไฟล์มี 3 ชีต: ทะเบียนยาปัจจุบัน · รายการส่วนกลางไว้เทียบ · คำแนะนำการกรอก</div>' +
+    '<button class="btn btn-teal w-100" onclick="downloadItemTemplate()">' +
+    '<i class="fas fa-file-arrow-down me-1"></i> ดาวน์โหลดแบบฟอร์ม</button></div></div>' +
+    '<div class="b-6"><div class="card2 card2-pad h-100">' +
+    '<div class="sec-title"><i class="fas fa-upload"></i> 2. นำกลับเข้าระบบ</div>' +
+    '<div class="sec-sub mb-3">กรอกเสร็จแล้วเลือกไฟล์ ระบบจะเทียบให้ดูก่อนบันทึกทุกแถว</div>' +
+    '<input type="file" class="form-control" id="tp-file" accept=".xlsx,.xls" onchange="parseItemTemplate(this.files[0])">' +
+    '</div></div></div>' +
+    '<div id="tp-result"></div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>' +
+    '<button class="btn btn-teal" id="tp-save" onclick="submitItemTemplate()" disabled>บันทึกเข้าทะเบียน</button>',
+    'modal-xl');
+}
+
+function downloadItemTemplate() {
+  veil(true, 'กำลังสร้างแบบฟอร์ม');
+  call('getItemTemplateData', APP.cfg.fiscalYear).then(function (d) {
+    var aoa = [TEMPLATE_HEADERS];
+    d.items.forEach(function (i) {
+      aoa.push([i.itemId, i.name, i.category, i.sizeText, i.packUnit, i.packSize, i.baseUnit, i.status, i.note]);
+    });
+    /* เว้นแถวว่างไว้ให้เพิ่มรายการใหม่ */
+    for (var k = 0; k < 30; k++) aoa.push(['', '', '', '', '', '', '', 'ใช้งาน', '']);
+
+    var guide = [
+      ['วิธีกรอกแบบฟอร์มทะเบียนยา'], [],
+      ['1', 'ห้ามลบหรือสลับคอลัมน์ และห้ามแก้แถวหัวตาราง'],
+      ['2', 'รหัสรายการ — ถ้ามีอยู่แล้วห้ามแก้ ระบบใช้รหัสนี้หาว่าจะไปแก้แถวไหน'],
+      ['3', 'รายการใหม่ ให้เว้นช่องรหัสไว้ว่าง ระบบจะออกรหัสให้เอง'],
+      ['4', 'หมวดหมู่ ต้องพิมพ์ให้ตรงกับรายการข้างล่างนี้เท่านั้น'],
+      [''].concat(d.categories),
+      ['5', 'จำนวนต่อหน่วยส่วนกลาง = 1 หน่วยใหญ่มีกี่หน่วยย่อย เช่น 1 ขวด = 500 เม็ด ให้ใส่ 500'],
+      ['6', 'ถ้าไม่มีการแบ่งย่อย ให้ใส่ 1 แล้วใช้ชื่อหน่วยเดียวกันทั้งสองช่อง'],
+      ['7', 'สถานะ ใช้ได้ 2 ค่า: ใช้งาน หรือ ยกเลิก'],
+      ['8', 'ขนาดบรรจุ ให้คัดลอกข้อความจากคอลัมน์ "ขนาด" ของไฟล์ส่วนกลาง เช่น 500 tab'],
+      [], ['ตัวอย่าง'],
+      TEMPLATE_HEADERS,
+      ['ITEM-005', 'Amlodipine 10 mg.', 'ยาเม็ด', '100 tab', 'ขวด', 100, 'เม็ด', 'ใช้งาน', ''],
+      ['', 'BCG vaccine', 'วัคซีน', '1 vial', 'vial', 1, 'vial', 'ใช้งาน', 'เพิ่มใหม่ ไม่ต้องใส่รหัส']
+    ];
+
+    var central = [['ลำดับ', 'ชื่อรายการ (ตามไฟล์ส่วนกลาง)', 'ขนาด', 'หมวดตามไฟล์', 'รหัสที่จับคู่ไว้']];
+    (d.central || []).forEach(function (c) {
+      central.push([c.seq, c.centralName, c.sizeText, c.group, c.itemId]);
+    });
+
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'ทะเบียนยา');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(central), 'รายการส่วนกลาง');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(guide), 'คำแนะนำ');
+    XLSX.writeFile(wb, 'แบบฟอร์มทะเบียนยา_' + todayISO() + '.xlsx');
+    veil(false);
+    toast('ดาวน์โหลดแบบฟอร์มแล้ว — กรอกเสร็จนำกลับมาที่หน้านี้');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function parseItemTemplate(file) {
+  if (!file) return;
+  veil(true, 'กำลังอ่านแบบฟอร์ม', file.name);
+  var reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      var wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+      var name = wb.SheetNames.indexOf('ทะเบียนยา') > -1 ? 'ทะเบียนยา' : wb.SheetNames[0];
+      var g = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '', raw: false });
+      if (!g.length) throw new Error('ไฟล์ว่าง');
+
+      var rows = [];
+      for (var i = 1; i < g.length; i++) {
+        var r = g[i];
+        if (!String(r[1] || '').trim()) continue;
+        rows.push({
+          itemId: String(r[0] || '').trim(), name: String(r[1] || '').trim(),
+          category: String(r[2] || '').trim(), sizeText: String(r[3] || '').trim(),
+          packUnit: String(r[4] || '').trim(), packSize: r[5], baseUnit: String(r[6] || '').trim(),
+          status: String(r[7] || '').trim(), note: String(r[8] || '').trim()
+        });
+      }
+      if (!rows.length) throw new Error('ไม่พบรายการในชีต "ทะเบียนยา" — ตรวจว่ากรอกคอลัมน์ชื่อรายการแล้วหรือยัง');
+
+      return call('previewItemSheet', rows).then(function (res) {
+        TEMPLATE_ROWS = res;
+        veil(false);
+        renderTemplatePreview();
+      });
+    } catch (err) { veil(false); alertError(err); }
+  };
+  reader.onerror = function () { veil(false); alertError(new Error('อ่านไฟล์ไม่สำเร็จ')); };
+  reader.readAsArrayBuffer(file);
+}
+
+function renderTemplatePreview() {
+  var bad = TEMPLATE_ROWS.filter(function (r) { return !r.ok; });
+  var add = TEMPLATE_ROWS.filter(function (r) { return r.ok && r.action === 'เพิ่มใหม่'; });
+  var edit = TEMPLATE_ROWS.filter(function (r) { return r.ok && r.action === 'แก้ไข'; });
+  var same = TEMPLATE_ROWS.filter(function (r) { return r.ok && r.action === 'ไม่เปลี่ยน'; });
+
+  var html = '<div class="d-flex flex-wrap gap-2 mb-3">' +
+    '<span class="chip"><i class="fas fa-list"></i> อ่านได้ ' + nf(TEMPLATE_ROWS.length) + ' แถว</span>' +
+    '<span class="chip" style="background:var(--ok-wash);color:var(--ok-ink)"><i class="fas fa-plus"></i> เพิ่มใหม่ ' + nf(add.length) + '</span>' +
+    '<span class="chip" style="background:var(--warn-wash);color:var(--warn-ink)"><i class="fas fa-pen"></i> แก้ไข ' + nf(edit.length) + '</span>' +
+    '<span class="chip"><i class="fas fa-equals"></i> ไม่เปลี่ยน ' + nf(same.length) + '</span>' +
+    (bad.length ? '<span class="chip" style="background:var(--bad-wash);color:var(--bad-ink)"><i class="fas fa-circle-xmark"></i> มีปัญหา ' + nf(bad.length) + '</span>' : '') +
+    '</div>';
+
+  if (bad.length) {
+    html += '<div class="danger-box mb-3"><i class="fas fa-circle-xmark me-1"></i> ' +
+      '<b>มี ' + nf(bad.length) + ' แถวที่ยังบันทึกไม่ได้</b> — แก้ในไฟล์ Excel แล้วเลือกไฟล์ใหม่อีกครั้ง ' +
+      'ระบบจะบันทึกเฉพาะแถวที่ผ่านการตรวจ</div>';
+  }
+
+  var show = bad.concat(add).concat(edit);
+  html += show.length ? (
+    '<div class="tbl-wrap tbl-scroll"><table class="tbl tbl-compact"><thead><tr>' +
+    '<th class="num">แถว</th><th>การกระทำ</th><th>ชื่อรายการ</th><th>หมวดหมู่</th>' +
+    '<th>หน่วยนับ</th><th>สิ่งที่เปลี่ยน / ปัญหา</th>' +
+    '</tr></thead><tbody>' + show.map(function (r) {
+      var act = !r.ok ? '<span class="pill p-bad">บันทึกไม่ได้</span>'
+        : (r.action === 'เพิ่มใหม่' ? '<span class="pill p-ok">เพิ่มใหม่</span>' : '<span class="pill p-warn">แก้ไข</span>');
+      return '<tr' + (!r.ok ? ' style="background:var(--bad-wash)"' : '') + '>' +
+        '<td class="num hint">' + r.row + '</td><td>' + act + '</td>' +
+        '<td><b>' + esc(r.name) + '</b>' + (r.itemId ? '<div class="hint">' + esc(r.itemId) + '</div>' : '') + '</td>' +
+        '<td class="hint">' + esc(r.category) + '</td>' +
+        '<td class="hint">1 ' + esc(r.packUnit) + ' = ' + nf(r.packSize) + ' ' + esc(r.baseUnit) + '</td>' +
+        '<td class="hint">' + (r.problems.length ? '<span style="color:var(--bad-ink)">' + esc(r.problems.join(' · ')) + '</span>'
+          : esc((r.changed || []).join(', ') || '-')) + '</td></tr>';
+    }).join('') + '</tbody></table></div>'
+  ) : '<div class="ok-box"><i class="fas fa-circle-check me-1"></i> ทุกแถวตรงกับทะเบียนปัจจุบันอยู่แล้ว ไม่มีอะไรต้องบันทึก</div>';
+
+  document.getElementById('tp-result').innerHTML = html;
+  document.getElementById('tp-save').disabled = (add.length + edit.length) === 0;
+}
+
+function submitItemTemplate() {
+  veil(true, 'กำลังบันทึกเข้าทะเบียน');
+  call('commitItemSheet', TEMPLATE_ROWS, APP.user.username).then(function (msg) {
+    veil(false); closeModal();
+    Swal.fire({ icon: 'success', title: 'บันทึกสำเร็จ', text: msg, confirmButtonColor: '#3b82f6' });
+    loadItems();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+
+/* ===================== เพิ่มวัคซีนจากรายการมาตรฐาน EPI ===================== */
+var EPI_ROWS = [];
+
+function openEpiVaccines() {
+  veil(true, 'กำลังเตรียมรายการวัคซีน');
+  call('previewEpiVaccines').then(function (rows) {
+    EPI_ROWS = rows || [];
+    veil(false);
+    var isNew = EPI_ROWS.filter(function (r) { return !r.exists; }).length;
+    modal('<i class="fas fa-syringe me-1"></i> เพิ่มรายการวัคซีนมาตรฐาน (EPI)',
+      '<div class="info-box mb-3"><i class="fas fa-circle-info me-1"></i> ' +
+      'ไฟล์ใบเบิกยาของส่วนกลางไม่มีวัคซีนรวมอยู่ เพราะวัคซีนเบิกคนละแบบฟอร์ม (ว.3/1) ' +
+      'ถ้ามีไฟล์ ว.3/1 ให้ใช้ <b>นำเข้าไฟล์ส่วนกลาง</b> แล้วเลือกชีตวัคซีนจะได้ยอดมาด้วย ' +
+      'ถ้ายังไม่มีไฟล์ ใช้รายการมาตรฐานนี้ตั้งต้นได้เลย แก้ชื่อและขนาดบรรจุทีหลังได้</div>' +
+      '<div class="d-flex flex-wrap gap-2 mb-3">' +
+      '<span class="chip"><i class="fas fa-list"></i> ทั้งหมด ' + nf(EPI_ROWS.length) + '</span>' +
+      '<span class="chip" style="background:var(--ok-wash);color:var(--ok-ink)">' +
+      '<i class="fas fa-plus"></i> ยังไม่มีในทะเบียน ' + nf(isNew) + '</span>' +
+      (EPI_ROWS.length - isNew ? '<span class="chip" style="background:var(--surface-3);color:var(--muted)">' +
+        '<i class="fas fa-check"></i> มีอยู่แล้ว ' + nf(EPI_ROWS.length - isNew) + '</span>' : '') +
+      '</div>' +
+      '<div class="tbl-wrap tbl-scroll"><table class="tbl"><thead><tr>' +
+      '<th style="width:34px"></th><th>ชื่อวัคซีน</th><th class="num">โดส/ขวด</th>' +
+      '<th>หน่วยนับ</th><th>กลุ่มเป้าหมาย</th><th>สถานะ</th></tr></thead><tbody>' +
+      EPI_ROWS.map(function (r, i) {
+        return '<tr' + (r.exists ? ' class="row-off"' : '') + '>' +
+          '<td><input type="checkbox" class="form-check-input" ' + (r.include ? 'checked' : '') +
+          (r.exists ? ' disabled' : '') + ' onchange="EPI_ROWS[' + i + '].include=this.checked"></td>' +
+          '<td><input class="grid-input" value="' + esc(r.name) + '" ' +
+          (r.exists ? 'disabled' : '') + ' onchange="EPI_ROWS[' + i + '].name=this.value"></td>' +
+          '<td class="w-qty"><input type="number" min="1" step="1" class="grid-input num" value="' + esc(r.packSize) + '" ' +
+          (r.exists ? 'disabled' : '') + ' onchange="EPI_ROWS[' + i + '].packSize=this.value"></td>' +
+          '<td class="hint">1 ' + esc(r.packUnit) + ' = ' + nf(r.packSize) + ' ' + esc(r.baseUnit) + '</td>' +
+          '<td class="hint">' + esc(r.target) + '</td>' +
+          '<td>' + (r.exists
+            ? '<span class="pill p-mute">มีอยู่แล้ว</span>'
+            : '<span class="pill p-ok">จะเพิ่มใหม่</span>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>',
+      '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>' +
+      '<button class="btn btn-teal" onclick="submitEpiVaccines()"' + (isNew ? '' : ' disabled') + '>' +
+      '<i class="fas fa-plus me-1"></i> เพิ่มเข้าทะเบียน</button>', 'modal-xl');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function submitEpiVaccines() {
+  var rows = EPI_ROWS.filter(function (r) { return r.include && !r.exists; });
+  if (!rows.length) { toast('ยังไม่ได้เลือกวัคซีนที่จะเพิ่ม', 'warn'); return; }
+  veil(true, 'กำลังเพิ่มเข้าทะเบียน', rows.length + ' รายการ');
+  call('addEpiVaccines', rows, APP.user.username).then(function (msg) {
+    return call('getItems').then(function (list) {
+      APP.items = list || [];
+      veil(false);
+      closeModal();
+      renderItems();
+      Swal.fire({ icon: 'success', title: 'เพิ่มเรียบร้อย', html: esc(msg), confirmButtonColor: '#3b82f6' });
+    });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+
+/** ตั้งหน่วยส่วนกลางของยาเม็ด/แคปซูลให้เป็น "กล่อง" ทั้งหมด */
+function fixTabletPackUnit() {
+  veil(true, 'กำลังตรวจรายการยาเม็ด');
+  call('normalizeTabletPackUnit', APP.user.username, true).then(function (d) {
+    veil(false);
+    if (!d.count) {
+      Swal.fire({ icon: 'success', title: 'ไม่มีอะไรต้องแก้',
+        html: 'ยาเม็ดและแคปซูลทั้งหมดใช้หน่วย <b>กล่อง</b> อยู่แล้ว', confirmButtonColor: '#3b82f6' });
+      return;
+    }
+    var needSize = d.rows.filter(function (r) { return r.needSize; }).length;
+    var preview = d.rows.slice(0, 20).map(function (r) {
+      return '<tr' + (r.needSize ? ' style="background:#fffbeb"' : '') + '>' +
+        '<td>' + esc(r.name) + '<div class="hint">' + esc(r.sizeText || '') + '</div></td>' +
+        '<td class="hint">' + esc(r.from) + '</td><td><b>กล่อง</b></td>' +
+        '<td class="hint">1 กล่อง = ' + nf(r.packSize) + ' ' + esc(r.baseUnit) +
+        (r.needSize ? '<div class="warn-hint">ยังไม่ได้ตั้งจำนวนต่อกล่อง — ควรแก้เป็นจำนวนจริง</div>' : '') +
+        '</td></tr>';
+    }).join('');
+    confirmBox('เปลี่ยนหน่วย ' + d.count + ' รายการ?',
+      '<div class="tbl-wrap tbl-scroll" style="max-height:44vh"><table class="tbl"><thead><tr>' +
+      '<th>รายการ</th><th>หน่วยเดิม</th><th>หน่วยใหม่</th><th>การแปลง</th></tr></thead><tbody>' +
+      preview + '</tbody></table></div>' +
+      (d.count > 20 ? '<div class="hint mt-2">แสดง 20 จาก ' + nf(d.count) + ' รายการ</div>' : '') +
+      '<div class="info-box mt-2"><i class="fas fa-circle-info me-1"></i> ' +
+      'เปลี่ยนเฉพาะคำเรียกหน่วย — จำนวนต่อกล่อง ยอดคงเหลือ และประวัติเดิมไม่เปลี่ยน</div>' +
+      (needSize
+        ? '<div class="note-box mt-2"><i class="fas fa-triangle-exclamation me-1"></i> ' +
+          'มี <b>' + nf(needSize) + '</b> รายการ (แถวพื้นเหลือง) ที่ยังตั้งไว้ว่า 1 กล่อง = 1 เม็ด ' +
+          'เปลี่ยนหน่วยได้เลย แต่ควรกลับมาแก้ <b>จำนวนต่อกล่อง</b> ให้ตรงของจริง ' +
+          'ไม่งั้นการแปลงหน่วยตอนเบิกจะไม่ถูก — กรองดูได้ที่ตัวกรองสถานะ</div>'
+        : ''),
+      'เปลี่ยนเป็นกล่อง', '#059669').then(function (ok) {
+        if (!ok) return;
+        veil(true, 'กำลังเปลี่ยนหน่วย', d.count + ' รายการ');
+        call('normalizeTabletPackUnit', APP.user.username, false).then(function (res) {
+          return call('getItems').then(function (list) {
+            APP.items = list || [];
+            veil(false);
+            closeModal();
+            renderItems();
+            Swal.fire({ icon: 'success', title: 'เรียบร้อย', html: esc(res.message), confirmButtonColor: '#3b82f6' });
+          });
+        }).catch(function (e) { veil(false); alertError(e); });
+      });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+
+/* =====================================================================
+ * บัญชีพัสดุของโรงพยาบาล (คลังเวชภัณฑ์)
+ * 1) นำเข้าไฟล์ Excel บัญชีพัสดุ รพ. ปีละครั้ง → เก็บเป็นบัญชีอ้างอิง
+ * 2) เลือกรายการที่ รพ.สต. มีจริง → เพิ่มเข้าทะเบียนทีละหลายรายการ
+ * ===================================================================== */
+var SUPCAT = { rows: [], fy: 0, sel: {}, track: {}, q: '', cat: 'ALL', onlyNew: true };
+
+/** หัวหมวดในไฟล์ รพ. → หมวดของคลัง */
+function supCategoryOf(head) {
+  var h = String(head || '');
+  if (/งานบ้าน|งานครัว/.test(h)) return 'วัสดุงานบ้านงานครัว';
+  if (/สำนักงาน/.test(h)) return 'วัสดุสำนักงาน';
+  if (/เทคนิค/.test(h)) return 'วัสดุเทคนิคการแพทย์';
+  if (/ทันต|^\s*\d+(\.\d+)?\s*\./.test(h)) return 'วัสดุทันตกรรม';
+  if (/การแพทย์|งานแพทย์/.test(h)) return 'วัสดุการแพทย์';
+  return '';
+}
+
+/** อ่านไฟล์บัญชีพัสดุ รพ. — ชีตรายการรวมทุกคลัง (มีหัวหมวดคั่น) + ชีตสำนักงาน + ชีตงานบ้าน */
+function parseSupplyWorkbook(wb) {
+  var out = [], perSheet = [];
+  function cell(r, k) { var v = r[k]; return v === undefined || v === null ? '' : String(v).trim(); }
+  wb.SheetNames.forEach(function (name) {
+    var rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '' });
+    var n0 = out.length;
+    if (/รวมทุกคลัง/.test(name)) {
+      var head = '', sub = '';
+      rows.forEach(function (r) {
+        var a = cell(r, 0), b = cell(r, 1), c = cell(r, 2), d = cell(r, 3);
+        if (!b || b === 'รายการ' || c === 'ประเภทคลัง') return;
+        if (!a && !c && !d) {                       // หัวหมวด / หัวกลุ่มย่อย
+          var cat = supCategoryOf(b);
+          if (/^หมวด/.test(b)) { head = cat || head; sub = ''; }
+          else { if (cat) head = cat; sub = b; }
+          return;
+        }
+        if (!head) return;
+        out.push({ name: b, unitText: d, category: head, sub: head === 'วัสดุทันตกรรม' ? sub : '' });
+      });
+    } else if (/^สำนักงาน/.test(name) || /^งานบ้าน/.test(name)) {
+      var cat2 = /^สำนักงาน/.test(name) ? 'วัสดุสำนักงาน' : 'วัสดุงานบ้านงานครัว';
+      rows.forEach(function (r) {
+        var a = cell(r, 0), b = cell(r, 1), c = cell(r, 2);
+        if (!b || b === 'รายการ' || !/^\d+$/.test(a)) return;
+        out.push({ name: b, unitText: c, category: cat2, sub: '' });
+      });
+    }
+    if (out.length > n0) perSheet.push(name + ' ' + (out.length - n0));
+  });
+  return { rows: out, perSheet: perSheet };
+}
+
+function openSupplyImport() {
+  if (!canEdit()) { toast('คุณดูคลังนี้ได้อย่างเดียว', 'warning'); return; }
+  modal('<i class="fas fa-file-import me-1"></i> นำเข้าบัญชีพัสดุของโรงพยาบาล',
+    '<div class="info-box mb-3">เลือกไฟล์ <b>รายการคลังพัสดุกลาง ประจำปีงบประมาณ … .xlsx</b> ที่ได้จากโรงพยาบาล<br>' +
+    'ระบบอ่านชีต <b>รายการรวมทุกคลัง</b> (แยกหมวดตามหัวข้อในไฟล์) + <b>สำนักงาน</b> + <b>งานบ้าน</b> ' +
+    '— นำเข้าใหม่ทุกปีได้ บัญชีปีเดียวกันจะถูกแทนที่ ทะเบียนที่มีอยู่ไม่เปลี่ยน</div>' +
+    '<div class="row g-2 align-items-end mb-3">' +
+    '<div class="col-md-8"><input type="file" class="form-control" id="si-file" accept=".xlsx,.xls" onchange="readSupplyFile(this.files[0])"></div>' +
+    '<div class="col-md-4"><label class="form-label" for="si-fy">ปีงบประมาณของบัญชี</label>' +
+    '<input type="number" class="form-control" id="si-fy" value="' + ((APP.cfg && Number(APP.cfg.fiscalYear)) || 2570) + '"></div></div>' +
+    '<div id="si-preview" class="hint">ยังไม่ได้เลือกไฟล์</div>',
+    '<button class="btn btn-soft" data-bs-dismiss="modal">ยกเลิก</button>' +
+    '<button class="btn btn-teal" id="si-save" disabled onclick="submitSupplyImport()">นำเข้า</button>', 'modal-lg');
+}
+
+function readSupplyFile(file) {
+  if (!file) return;
+  if (typeof XLSX === 'undefined') { alertError(new Error('โหลดตัวอ่าน Excel ไม่สำเร็จ — ลองรีเฟรชหน้า')); return; }
+  veil(true, 'กำลังอ่านไฟล์', file.name);
+  var reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      var wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+      var res = parseSupplyWorkbook(wb);
+      window.__supImport = res.rows;
+      var by = {};
+      res.rows.forEach(function (r) { by[r.category] = (by[r.category] || 0) + 1; });
+      var m = String(file.name).match(/(25\d\d)/);
+      if (m) document.getElementById('si-fy').value = m[1];
+      document.getElementById('si-preview').innerHTML = res.rows.length
+        ? '<div class="ok-box"><b>อ่านได้ ' + nf(res.rows.length) + ' รายการ</b> จากชีต ' + esc(res.perSheet.join(' · ')) + '</div>' +
+          '<div class="tbl-wrap mt-2"><table class="tbl"><thead><tr><th>หมวด</th><th class="num">รายการ</th><th>ตัวอย่าง</th></tr></thead><tbody>' +
+          Object.keys(by).map(function (c) {
+            var ex = res.rows.filter(function (r) { return r.category === c; }).slice(0, 2)
+              .map(function (r) { return esc(r.name) + ' <span class="hint">(' + esc(r.unitText) + ')</span>'; }).join('<br>');
+            return '<tr><td>' + esc(c) + '</td><td class="num">' + nf(by[c]) + '</td><td>' + ex + '</td></tr>';
+          }).join('') + '</tbody></table></div>' +
+          '<div class="hint mt-2">ชื่อที่ซ้ำกัน (ทั้งในหมวดเดียวกันและข้ามหมวด) เก็บรายการแรกรายการเดียว</div>'
+        : '<div class="danger-box">ไม่พบรายการ — ไฟล์นี้ไม่ใช่รูปแบบบัญชีพัสดุของโรงพยาบาล (ต้องมีชีต "รายการรวมทุกคลัง")</div>';
+      document.getElementById('si-save').disabled = !res.rows.length;
+    } catch (err) { alertError(err); }
+    veil(false);
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function submitSupplyImport() {
+  var rows = window.__supImport || [];
+  var fy = document.getElementById('si-fy').value;
+  veil(true, 'กำลังนำเข้าบัญชีพัสดุ', nf(rows.length) + ' รายการ');
+  call('importSupplyCatalog', rows, fy, APP.user.username).then(function (r) {
+    veil(false); closeModal();
+    Swal.fire({ icon: 'success', title: 'นำเข้าแล้ว', html: esc(r.message) +
+      '<div class="mt-2">ต่อไปกด <b>เลือกจากบัญชีพัสดุ รพ.</b> เพื่อเลือกรายการที่ รพ.สต. มีจริงเข้าทะเบียน</div>',
+      confirmButtonText: 'เลือกรายการเลย', showCancelButton: true, cancelButtonText: 'ไว้ทีหลัง', confirmButtonColor: '#0d9488' })
+      .then(function (x) { if (x.isConfirmed) openSupplyCatalog(); });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function openSupplyCatalog() {
+  veil(true, 'กำลังเปิดบัญชีพัสดุ');
+  call('getSupplyCatalog').then(function (d) {
+    veil(false);
+    if (!d.rows.length) {
+      confirmBox('ยังไม่มีบัญชีพัสดุ', 'นำเข้าไฟล์บัญชีพัสดุของโรงพยาบาลก่อน แล้วจึงเลือกรายการเข้าทะเบียน', 'นำเข้าไฟล์')
+        .then(function (ok) { if (ok) openSupplyImport(); });
+      return;
+    }
+    SUPCAT.rows = d.rows; SUPCAT.fy = d.fy; SUPCAT.sel = {}; SUPCAT.track = {};
+    d.rows.forEach(function (r, i) { SUPCAT.track[i] = r.trackLot; });
+    var cats = {};
+    d.rows.forEach(function (r) { cats[r.category] = (cats[r.category] || 0) + 1; });
+    modal('<i class="fas fa-book-medical me-1"></i> เลือกจากบัญชีพัสดุ รพ. ปีงบ ' + esc(d.fy),
+      '<div class="row g-2 align-items-end mb-2">' +
+      '<div class="col-md-5"><input class="form-control" id="sc2-q" placeholder="ค้นชื่อ เช่น ไซริงค์ ถุงมือ กระดาษ A4" oninput="SUPCAT.q=this.value;renderSupplyCatalog()"></div>' +
+      '<div class="col-md-4"><select class="form-select" id="sc2-cat" onchange="SUPCAT.cat=this.value;renderSupplyCatalog()">' +
+      '<option value="ALL">ทุกหมวด (' + nf(d.rows.length) + ')</option>' +
+      Object.keys(cats).map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + ' (' + nf(cats[c]) + ')</option>'; }).join('') +
+      '</select></div>' +
+      '<div class="col-md-3"><div class="form-check"><input class="form-check-input" type="checkbox" id="sc2-new" checked ' +
+      'onchange="SUPCAT.onlyNew=this.checked;renderSupplyCatalog()"><label class="form-check-label" for="sc2-new">ซ่อนที่มีในทะเบียนแล้ว</label></div></div>' +
+      '</div>' +
+      '<div class="hint mb-2">ติ๊กรายการที่ รพ.สต. <b>มีอยู่หรือใช้จริง</b> · ช่อง "Lot" ติ๊ก = ต้องกรอก Lot/วันหมดอายุตอนรับ (ระบบเดาให้จากชื่อ แก้ได้) · ' +
+      'หน่วยอ่านจากบัญชี เช่น กล่อง [100 อัน] = 1 กล่อง มี 100 อัน</div>' +
+      '<div id="sc2-list"></div>',
+      '<span class="me-auto hint" id="sc2-count">ยังไม่ได้เลือก</span>' +
+      '<button class="btn btn-soft" data-bs-dismiss="modal">ปิด</button>' +
+      '<button class="btn btn-teal" onclick="submitSupplyPick()"><i class="fas fa-plus me-1"></i> เพิ่มที่เลือกเข้าทะเบียน</button>', 'modal-xl');
+    renderSupplyCatalog();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function supplyCatalogFiltered() {
+  var q = String(SUPCAT.q || '').trim().toLowerCase();
+  var out = [];
+  SUPCAT.rows.forEach(function (r, i) {
+    if (SUPCAT.cat !== 'ALL' && r.category !== SUPCAT.cat) return;
+    if (SUPCAT.onlyNew && r.itemId) return;
+    if (q && (r.name + ' ' + r.sub).toLowerCase().indexOf(q) === -1) return;
+    out.push(i);
+  });
+  return out;
+}
+
+function renderSupplyCatalog() {
+  var idx = supplyCatalogFiltered();
+  var shown = idx.slice(0, 300);
+  var host = document.getElementById('sc2-list');
+  if (!host) return;
+  host.innerHTML = idx.length ? (
+    '<div class="tbl-wrap tbl-scroll" style="max-height:52vh"><table class="tbl"><thead><tr>' +
+    '<th style="width:34px"><input type="checkbox" class="form-check-input" title="เลือกทั้งหมดที่แสดง" onchange="supplySelectShown(this.checked)"></th>' +
+    '<th>รายการ</th><th>หมวด</th><th>หน่วยตามบัญชี</th><th>ทะเบียนจะเป็น</th><th class="text-center">Lot</th></tr></thead><tbody>' +
+    shown.map(function (i) {
+      var r = SUPCAT.rows[i];
+      var conv = r.packSize > 1 ? '1 ' + esc(r.packUnit) + ' = ' + nf(r.packSize) + ' ' + esc(r.baseUnit) : esc(r.packUnit);
+      return '<tr' + (r.itemId ? ' class="row-off"' : '') + '>' +
+        '<td>' + (r.itemId ? '<i class="fas fa-check text-success" title="มีในทะเบียนแล้ว"></i>'
+          : '<input type="checkbox" class="form-check-input" ' + (SUPCAT.sel[i] ? 'checked' : '') + ' onchange="supplyToggle(' + i + ',this.checked)">') + '</td>' +
+        '<td><b>' + esc(r.name) + '</b>' + (r.sub ? '<div class="hint">' + esc(r.sub) + '</div>' : '') +
+          (r.itemId ? '<div class="hint">มีในทะเบียนแล้ว (' + esc(r.itemId) + ')</div>' : '') + '</td>' +
+        '<td>' + esc(r.category) + '</td><td class="hint">' + esc(r.unitText || '-') + '</td><td>' + conv + '</td>' +
+        '<td class="text-center">' + (r.itemId ? '' : '<input type="checkbox" class="form-check-input" ' + (SUPCAT.track[i] ? 'checked' : '') +
+          ' onchange="SUPCAT.track[' + i + ']=this.checked" title="ติดตาม Lot/วันหมดอายุ">') + '</td></tr>';
+    }).join('') + '</tbody></table></div>' +
+    (idx.length > shown.length ? '<div class="hint mt-2">แสดง 300 จาก ' + nf(idx.length) + ' รายการ — พิมพ์ค้นหาหรือเลือกหมวดเพื่อแคบลง</div>' : '')
+  ) : emptyBox('ไม่พบรายการ', 'fa-magnifying-glass');
+  supplyCount();
+}
+
+function supplyToggle(i, on) { if (on) SUPCAT.sel[i] = true; else delete SUPCAT.sel[i]; supplyCount(); }
+
+function supplySelectShown(on) {
+  supplyCatalogFiltered().slice(0, 300).forEach(function (i) {
+    if (SUPCAT.rows[i].itemId) return;
+    if (on) SUPCAT.sel[i] = true; else delete SUPCAT.sel[i];
+  });
+  renderSupplyCatalog();
+}
+
+function supplyCount() {
+  var n = Object.keys(SUPCAT.sel).length;
+  var el = document.getElementById('sc2-count');
+  if (el) el.textContent = n ? 'เลือกแล้ว ' + nf(n) + ' รายการ' : 'ยังไม่ได้เลือก';
+}
+
+function submitSupplyPick() {
+  var list = Object.keys(SUPCAT.sel).map(function (k) {
+    var r = SUPCAT.rows[k];
+    return { seq: r.seq, name: r.name, category: r.category, sub: r.sub, unitText: r.unitText,
+      packUnit: r.packUnit, packSize: r.packSize, baseUnit: r.baseUnit, trackLot: !!SUPCAT.track[k] };
+  });
+  if (!list.length) { toast('ยังไม่ได้เลือกรายการ', 'warning'); return; }
+  veil(true, 'กำลังเพิ่มเข้าทะเบียน', nf(list.length) + ' รายการ');
+  call('addItemsFromCatalog', list, APP.user.username).then(function (r) {
+    veil(false); closeModal();
+    Swal.fire({ icon: 'success', title: 'เพิ่มเข้าทะเบียนแล้ว', html: esc(r.message) +
+      '<div class="mt-2">ขั้นต่อไป: ไปที่ <b>บันทึกรับ-จ่าย → รับเข้า</b> เลือกประเภท <b>ยอดยกมาตั้งต้น</b> ' +
+      'แล้วกด "โหลดทั้งหมวด" เพื่อกรอกยอดคงเหลือวันเปิดคลัง</div>', confirmButtonColor: '#0d9488' });
+    loadItems();
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+</script>
