@@ -220,6 +220,7 @@ function batchAddLot(i) {
     preset.costPack = src.costPack;
     preset.costBaseline = src.costBaseline;
     preset.costAuto = src.costAuto;
+    preset.reqPrice = src.reqPrice; preset.reqSize = src.reqSize; preset.reqPriceSource = src.reqPriceSource;
   }
   var idx = batchAddRow(preset, i + 1);
   var it = itemById(src.itemId);
@@ -647,7 +648,27 @@ function convHint(r, item, field) {
   return '<div class="e-hint">= <b>' + nfq(Number(v) * ps) + '</b> ' + esc(item.baseUnit) + '</div>';
 }
 
+/* ===== ตรวจราคากับใบเบิก (CF-0.2.14) =====
+ * แถวที่มาจากใบเบิกมีราคาที่ใช้ตอนเบิก (ปกติจากไฟล์ใบเบิกของ รพ.) — เทียบกับราคาในใบจ่ายที่กรอก ผ่านราคาต่อหน่วยย่อย
+ * จึงถูกต้องแม้แก้จำนวนต่อหน่วยของแถว · คืน null = แถวนี้ไม่มีราคาใบเบิกให้เทียบ */
+function reqPriceCheck(r, item) {
+  var rp = Number(r.reqPrice), rs = Number(r.reqSize) || 0, now = Number(r.costPack);
+  if (!(rp > 0) || !(now > 0)) return null;
+  var size = rowPackSize(r, item);
+  var expect = rs > 0 && Math.abs(rs - size) >= 0.001 ? Math.round(rp / rs * size * 100) / 100 : rp;
+  var diff = Math.round((now - expect) * 100) / 100;
+  return { expect: expect, diff: diff, ok: Math.abs(diff) <= Math.max(0.01, expect * 0.005) };
+}
+function reqPriceHint(r, item) {
+  var ck = reqPriceCheck(r, item);
+  if (!ck) return Number(r.reqPrice) > 0 ? '<div class="e-hint">ใบเบิก ' + baht(r.reqPrice) + '</div>' : '';
+  if (ck.ok) return '<div class="e-hint price-chk ok"><i class="fas fa-circle-check"></i> ตรงใบเบิก</div>';
+  return '<div class="e-hint price-chk bad" title="ราคาในใบเบิก ' + esc(r.reqPriceSource || '') + '"><i class="fas fa-triangle-exclamation"></i> ไม่ตรงใบเบิก (' +
+    baht(ck.expect) + ') ' + (ck.diff > 0 ? '+' : '') + baht(ck.diff) + '</div>';
+}
+
 function costHint(r, item) {
+  if (Number(r.reqPrice) > 0) return reqPriceHint(r, item);
   var last = (APP.lastCosts || {})[r.itemId];
   if (!last || !(Number(last.costPack) > 0)) {
     return Number(r.costPack) > 0 ? '' : '<div class="e-hint">ยังไม่เคยมีราคา — กรอกจากใบจ่าย</div>';
@@ -658,7 +679,7 @@ function costHint(r, item) {
   }
   var d = priceChanged(r);
   if (d === 0) {
-    return '<div class="e-hint">เท่ารอบก่อน ' + baht(last.costPack) + '</div>';
+    return '<div class="e-hint">เท่ารอบก่อน ' + baht(Number(r.costBaseline) > 0 ? r.costBaseline : lastCostForRow(r, last)) + '</div>';
   }
   var pct = (d / Number(r.costBaseline)) * 100;
   return '<div class="e-hint chg-hint">รอบก่อน ' + baht(r.costBaseline) + ' <span class="' +
@@ -673,14 +694,31 @@ function costHint(r, item) {
 function applyLastCost(i, onlyIfEmpty) {
   var r = BATCH.rows[i];
   if (!r || !r.itemId) return;
+  if (onlyIfEmpty && r.costPack !== '' && r.costPack !== null && r.costPack !== undefined) return;
+  /* แถวจากใบเบิกที่มีราคาใบเบิก (CF-0.2.14) — เติมราคาใบเบิก (แปลงตามจำนวนต่อหน่วยของแถว) แทนราคารอบก่อน */
+  if (Number(r.reqPrice) > 0) {
+    var ck = reqPriceCheck(Object.assign({}, r, { costPack: 1 }), itemById(r.itemId));
+    r.costPack = ck ? ck.expect : r.reqPrice;
+    r.costAuto = false;
+    return;
+  }
   var last = (APP.lastCosts || {})[r.itemId];
   if (!last || !(Number(last.costPack) > 0)) return;
-  if (onlyIfEmpty && r.costPack !== '' && r.costPack !== null && r.costPack !== undefined) return;
-  r.costPack = last.costPack;
-  r.costAuto = true;
-  r.costBaseline = last.costPack;
   if (last.packSize > 0 && !(Number(r.packSize) > 0)) r.packSize = last.packSize;
   if (last.packUnit && !txtTrim(r.packUnit)) r.packUnit = last.packUnit;
+  var cost = lastCostForRow(r, last);
+  r.costPack = cost;
+  r.costAuto = true;
+  r.costBaseline = cost;
+}
+
+/** ราคารอบก่อนแปลงเป็นราคาต่อ "หน่วยของแถวนี้" (CF-0.2.13)
+ *  แถวจากใบเบิกอาจตั้งจำนวนต่อหน่วยตามหน่วยของ รพ. (เช่น 1 เม็ด) ต่างจากรอบก่อน (กล่องละ 500) — คิดผ่านราคาต่อหน่วยย่อย */
+function lastCostForRow(r, last) {
+  var cost = Number(last.costPack) || 0;
+  var rowSize = Number(r.packSize) || 0, lastSize = Number(last.packSize) || 0;
+  if (!(rowSize > 0) || !(lastSize > 0) || Math.abs(rowSize - lastSize) < 0.001) return cost;
+  return Math.round(cost / lastSize * rowSize * 100) / 100;   /* ไม่ใช้ costBase — ข้อมูลเดิมปัดไว้ 2 ตำแหน่ง */
 }
 
 /** โหลดราคารอบก่อนของทุกแถวที่มีรายการแล้ว แล้วเติมให้ทั้งชุด */
@@ -735,6 +773,20 @@ function rowValueIn(r) {
   if (!(q > 0) || !(c > 0)) return 0;
   return Math.round(q * c * 100) / 100;
 }
+/** ขนาดบรรจุตามบัญชีส่วนกลางล่าสุด (ข้อความ "ขนาด" ที่นำเข้าจากไฟล์ รพ.) ไม่ตรงกับตัวเลขในทะเบียน (CF-0.2.12)
+ *  เช่น ไฟล์ระบุ 1000 tab แต่ทะเบียน 1 กล่อง = 500 เม็ด → เตือนให้ดูใบจ่ายจริงก่อนกรอก */
+function centralSizeOf(item) {
+  var m = String((item && item.sizeText) || '').replace(/,/g, '').match(/^\s*(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : 0;
+}
+function sizeMismatchHtml(item) {
+  if (BATCH.mode !== 'IN' || !item) return '';
+  var n = centralSizeOf(item);
+  if (!(n > 0) || Math.abs(n - (Number(item.packSize) || 1)) < 0.001) return '';
+  return '<div class="e-hint warn-hint"><i class="fas fa-triangle-exclamation me-1"></i>บัญชี รพ. ระบุ "' + esc(item.sizeText) +
+    '" แต่ทะเบียน 1 ' + esc(item.packUnit) + ' = ' + nf(item.packSize) + ' ' + esc(item.baseUnit) + ' — ดูใบจ่ายก่อนกรอก</div>';
+}
+
 /** เตือนเมื่อจำนวนต่อหน่วยบรรจุรอบนี้ไม่ตรงทะเบียน พร้อมปุ่มอัปเดตทะเบียน */
 function packWarnHtml(r, i, item) {
   var reg = (item.packSize || 1), regU = item.packUnit;
@@ -793,7 +845,7 @@ function rowTrHtml(r, i) {
     '<i class="fas fa-xmark"></i></button></div></td>';
   var itemCell = '<td class="w-item">' + itemPickerHtml(i, r.itemId) +
     (item ? '<div class="e-hint">' + esc(item.category) + ' · 1 ' + esc(item.packUnit) + ' = ' + nf(item.packSize) + ' ' + esc(item.baseUnit) + '</div>' : '') +
-    '</td>';
+    sizeMismatchHtml(item) + '</td>';
 
   if (!item) {
     var span = BATCH.mode === 'IN' ? 8 : (BATCH.mode === 'COUNT' ? 6 : 4);
@@ -869,6 +921,7 @@ function rowCardHtml(r, i) {
   if (!item) {
     return '<div class="entry-card" id="ecard-' + i + '">' + head + '<div class="hint">เลือกรายการก่อน</div></div>';
   }
+  head += sizeMismatchHtml(item);
 
   var unitRow = '<div><span class="ec-lab">หน่วย</span>' + unitSelectHtml(r, i, item, true) + '</div>';
   var body = '';
@@ -930,7 +983,18 @@ function renderBatchRows() {
     return;
   }
 
-  host.innerHTML =
+  /* รับเข้า: เตือนตรวจจำนวนต่อหน่วยและราคาตามใบจ่ายของรอบนี้ก่อนกรอก — ขนาดบรรจุ/ราคาเปลี่ยนได้ทุกรอบ (CF-0.2.12) */
+  var inWarn = '';
+  if (BATCH.mode === 'IN') {
+    var mis = BATCH.rows.filter(function (r) { return r.itemId && sizeMismatchHtml(itemById(r.itemId)); }).length;
+    inWarn = '<div class="note-box mb-2"><i class="fas fa-clipboard-check me-1"></i> ' +
+      '<b>ก่อนลงข้อมูล ตรวจจำนวนต่อหน่วยบรรจุและราคาตามใบจ่ายของ รพ. รอบนี้</b> (เช่น 1 กล่อง = กี่เม็ด) — ' +
+      'ขนาดบรรจุและราคาอาจเปลี่ยนในแต่ละรอบ ถ้าไม่ตรงทะเบียน ให้แก้ในช่อง หน่วย (จำนวนต่อหน่วย) ' +
+      'ราคาที่กรอกตรงนี้จะเป็นราคาจริงที่ใช้คิดมูลค่าใบเบิกรอบถัดไป' +
+      (mis ? '<div class="mt-1"><span class="pill p-warn">' + mis + ' รายการ</span> ขนาดในบัญชี รพ. ไม่ตรงทะเบียน — ดูป้ายเตือนใต้ชื่อยา</div>' : '') +
+      '</div>';
+  }
+  host.innerHTML = inWarn +
     '<div class="only-desktop entry-wrap"><table class="entry"><thead>' + entryHeadHtml() + '</thead><tbody>' +
     BATCH.rows.map(function (r, i) { return rowTrHtml(r, i); }).join('') +
     '</tbody></table></div>' +
@@ -945,10 +1009,12 @@ function updateBatchSummary() {
   var filled = BATCH.rows.filter(function (r) { return r.itemId; }).length;
   var text = 'กรอกแล้ว ' + filled + ' จาก ' + BATCH.rows.length + ' แถว';
   if (BATCH.mode === 'IN') {
-    var total = 0, short = 0, autoN = 0, chg = 0, noPrice = 0;
+    var total = 0, short = 0, autoN = 0, chg = 0, noPrice = 0, reqOk = 0, reqBad = 0;
     BATCH.rows.forEach(function (r) {
       if (!r.itemId) return;
       total += rowValueIn(r);
+      var ck = reqPriceCheck(r, itemById(r.itemId));
+      if (ck) { if (ck.ok) reqOk++; else reqBad++; }
       if (Number(r.requested) > 0 && r.qty !== '' && Number(r.qty) < Number(r.requested)) short++;
       if (r.costAuto && Number(r.costPack) > 0) autoN++;
       else if (priceChanged(r) !== 0) chg++;
@@ -959,6 +1025,7 @@ function updateBatchSummary() {
     if (chg) text += ' · ราคาปรับในรอบนี้ ' + chg;
     if (noPrice) text += ' · ยังไม่มีราคา ' + noPrice;
     if (short) text += ' · ได้ไม่ครบ ' + short + ' รายการ';
+    if (reqOk || reqBad) text += ' · ราคาตรงใบเบิก ' + reqOk + (reqBad ? ' · ไม่ตรงใบเบิก ' + reqBad : '');
     var tb = document.getElementById('bh-total');
     if (tb) tb.textContent = baht(total) + ' บาท';
   }
@@ -1049,15 +1116,21 @@ function batchSave() {
     payload.issueNo = document.getElementById('bh-issueno').value;
     payload.issueDate = document.getElementById('bh-issuedate').value;
     fn = 'saveBatchIn';
-    var totIn = 0, shortIn = 0;
+    var totIn = 0, shortIn = 0, badPrice = [];
     BATCH.rows.forEach(function (r) {
       if (!r.itemId) return;
       totIn += rowValueIn(r);
       if (Number(r.requested) > 0 && r.qty !== '' && Number(r.qty) < Number(r.requested)) shortIn++;
+      var it = itemById(r.itemId), ck = reqPriceCheck(r, it);
+      if (ck && !ck.ok) badPrice.push(esc(it ? it.name : r.itemId) + ' — ใบจ่าย ' + baht(r.costPack) + ' · ใบเบิก ' + baht(ck.expect));
     });
     confirmText = 'บันทึกรับเข้าตามใบจ่าย ' + (payload.issueNo || '(ไม่ระบุเลขที่)') +
       ' จำนวน ' + BATCH.rows.length + ' แถว<br>มูลค่ารวม <b>' + baht(totIn) + '</b> บาท' +
-      (shortIn ? '<br><span class="text-warning">มี ' + shortIn + ' รายการที่ได้ไม่ครบตามที่ขอเบิก</span>' : '');
+      (shortIn ? '<br><span class="text-warning">มี ' + shortIn + ' รายการที่ได้ไม่ครบตามที่ขอเบิก</span>' : '') +
+      /* ราคาไม่ตรงใบเบิก (CF-0.2.14) — ให้ยืนยันว่าราคาในใบจ่ายเปลี่ยนจริง ไม่ใช่กรอกผิดหน่วย */
+      (badPrice.length ? '<div class="note-box mt-2" style="text-align:left;font-size:.85rem"><b>ราคาไม่ตรงใบเบิก ' + badPrice.length + ' รายการ</b> — ' +
+        'ตรวจว่าใบจ่ายราคานี้จริง และจำนวนต่อหน่วยถูกต้อง<div style="max-height:130px;overflow:auto">' +
+        badPrice.slice(0, 30).join('<br>') + (badPrice.length > 30 ? '<br>…' : '') + '</div></div>' : '');
   } else if (BATCH.mode === 'OUT') {
     payload.outType = document.getElementById('bh-outtype').value;
     payload.dest = document.getElementById('bh-dest').value;

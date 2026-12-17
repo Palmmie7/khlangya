@@ -106,8 +106,15 @@ export function refreshItemCostsStmt(c, ids) {
   const list = [...new Set((ids || []).map(txt).filter(Boolean))];
   if (!list.length) return null;
   /* SQL ล้วน — ใส่ไว้ท้ายชุดคำสั่งเดียวกับการเพิ่มแถวรับเข้าได้ (เห็นแถวที่เพิ่งเพิ่มในชุดเดียวกัน) */
-  return c.db.prepare(`UPDATE items SET cost_pack = COALESCE(b.cost_pack, 0), cost_base = b.cost_base, last_in_date = b.date
-    FROM (SELECT item_code, cost_pack, cost_base, date,
+  /* cost_pack ในทะเบียน = ราคาต่อหน่วยใหญ่ "ตามทะเบียน" เสมอ (CF-0.2.13) — รอบที่รับเป็นหน่วยอื่น (เช่น รพ. จ่ายเป็นเม็ด)
+   * แปลงด้วย ราคาที่กรอก ÷ จำนวนต่อหน่วยของรอบนั้น × จำนวนต่อหน่วยในทะเบียน
+   * ไม่ใช้ cost_base เพราะข้อมูลที่ย้ายจากระบบเดิมปัดไว้ 2 ตำแหน่ง (0.165 → 0.17 ทำให้กล่อง 1,000 เม็ดเพี้ยนเป็น 170) */
+  return c.db.prepare(`UPDATE items SET cost_pack = COALESCE(CASE
+        WHEN b.unit_qty > 0 AND ABS(b.unit_qty - COALESCE(NULLIF(items.pack_qty, 0), 1)) >= 0.001
+          THEN ROUND(b.cost_pack / b.unit_qty * COALESCE(NULLIF(items.pack_qty, 0), 1), 2)
+        ELSE b.cost_pack END, 0),
+    cost_base = b.cost_base, last_in_date = b.date
+    FROM (SELECT item_code, cost_pack, cost_base, unit_qty, date,
                  ROW_NUMBER() OVER (PARTITION BY item_code ORDER BY date DESC, id DESC) AS rn
             FROM stock_in
            WHERE store = ?1 AND item_code IN (SELECT value FROM json_each(?2)) AND cost_base > 0 AND in_type <> ?3 AND date <> '') AS b

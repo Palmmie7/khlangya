@@ -55,7 +55,7 @@ export async function getDashboard(c) {
     else if (t === OUT_TYPE.USE) monthUse += num(r.v);
   });
 
-  const [stockValueChange, fyClose, tempToday, tempWeek, recentBatches, lastActivity, statusStrip, fiscal] = await Promise.all([
+  const [stockValueChange, fyClose, tempToday, tempWeek, recentBatches, lastActivity, statusStrip, fiscal, health, reqStatus] = await Promise.all([
     valueChange(c, lots),
     fyCloseStatus(c, lots),
     meta.temperature ? getTodayTemperatureStatus(c) : null,
@@ -63,7 +63,9 @@ export async function getDashboard(c) {
     getBatches(c, 5),
     lastActivityOf(c),
     statusStripOf(c),
-    getFiscalYears(c)
+    getFiscalYears(c),
+    stockHealth(c, lots, items, thisMonth),
+    requisitionStatus(c)
   ]);
 
   return {
@@ -98,7 +100,82 @@ export async function getDashboard(c) {
     recentBatches,
     lastActivity,
     statusStrip,
-    fiscal
+    fiscal,
+    health,
+    reqStatus
+  };
+}
+
+/* ===== ความพอใช้ของคลัง (CF-0.2.14) =====
+ * เทียบคงเหลือกับอัตราใช้ต่อเดือน (เฉลี่ย 3 เดือนเต็มล่าสุด ไม่นับเดือนนี้ที่ยังไม่จบ)
+ *   หมด = ไม่มีของแต่ยังมีการใช้ · ต่ำ = พอใช้ไม่ถึง 1 เดือน · พอดี = 1–6 เดือน · เกิน = มากกว่า 6 เดือน (เงินจม)
+ *   ไม่เคลื่อนไหว = มีของแต่ไม่มีการใช้เลยใน 6 เดือนเต็มล่าสุด */
+const OVER_MONTHS = 6;
+async function stockHealth(c, lots, items, thisMonth) {
+  const m3 = [1, 2, 3].map(k => addMonths(thisMonth, -k)), m6 = [1, 2, 3, 4, 5, 6].map(k => addMonths(thisMonth, -k));
+  const { results } = await c.db.prepare(`SELECT item_code, substr(date, 1, 7) AS mk, SUM(qty_base) AS q FROM stock_out
+      WHERE store = ? AND out_type = ? AND substr(date, 1, 7) >= ? AND substr(date, 1, 7) < ? GROUP BY 1, 2`)
+    .bind(c.store, OUT_TYPE.USE, m6[5], thisMonth).all();
+  const use3 = {}, use6 = {};
+  results.forEach(r => {
+    const id = txt(r.item_code);
+    use6[id] = (use6[id] || 0) + num(r.q);
+    if (m3.includes(r.mk)) use3[id] = (use3[id] || 0) + num(r.q);
+  });
+  const stock = {};
+  lots.forEach(l => {
+    if (l.remain <= 0) return;
+    const s = stock[l.itemId] || (stock[l.itemId] = { remain: 0, value: 0 });
+    s.remain += l.remain; s.value += l.value;
+  });
+  const hasHistory = results.length > 0;
+  const rows = [];
+  items.forEach(i => {
+    if (i.status !== 'ใช้งาน') return;
+    const s = stock[i.itemId] || { remain: 0, value: 0 };
+    const rate = (use3[i.itemId] || 0) / 3;
+    const size = i.packSize || 1;
+    let level;
+    if (rate > 0) level = s.remain <= 0.0001 ? 'out' : (s.remain < rate ? 'low' : (s.remain > rate * OVER_MONTHS ? 'over' : 'ok'));
+    else if (s.remain > 0) level = (use6[i.itemId] || 0) > 0 ? 'slow' : 'idle';
+    else return;
+    const monthsLeft = rate > 0 ? round2(s.remain / rate) : null;
+    const costBase = s.remain > 0 ? s.value / s.remain : 0;
+    rows.push({
+      itemId: i.itemId, name: i.name, category: i.category, group: i.group || GROUP_DEFAULT, level,
+      remainPack: round2(s.remain / size), packUnit: i.packUnit, ratePack: round2(rate / size), monthsLeft,
+      value: round2(s.value),
+      excessValue: level === 'over' ? round2((s.remain - rate * OVER_MONTHS) * costBase) : 0
+    });
+  });
+  const count = k => rows.filter(r => r.level === k).length;
+  const sum = (k, f) => round2(rows.filter(r => r.level === k).reduce((t, r) => t + r[f], 0));
+  return {
+    hasHistory, windowLabel: monthLabel(m3[2]) + ' – ' + monthLabel(m3[0]), overMonths: OVER_MONTHS,
+    counts: { out: count('out'), low: count('low'), ok: count('ok'), over: count('over'), slow: count('slow'), idle: count('idle') },
+    overValue: sum('over', 'excessValue'), idleValue: sum('idle', 'value'),
+    need: rows.filter(r => r.level === 'out' || r.level === 'low').sort((a, b) => a.monthsLeft - b.monthsLeft || b.ratePack - a.ratePack).slice(0, 12),
+    over: rows.filter(r => r.level === 'over').sort((a, b) => b.excessValue - a.excessValue).slice(0, 8),
+    idle: rows.filter(r => r.level === 'idle').sort((a, b) => b.value - a.value).slice(0, 8)
+  };
+}
+
+/** ใบเบิกส่วนกลางล่าสุด + จำนวนใบที่ยังไม่ได้รับของ */
+async function requisitionStatus(c) {
+  let results;
+  try {
+    ({ results } = await c.db.prepare(`SELECT req_no, status, doc_date, month_start, month_end, item_count FROM requisitions
+      WHERE store = ? AND status NOT IN ('ยกเลิก', 'ย้อนหลัง') ORDER BY id DESC LIMIT 20`).bind(c.store).all());
+  } catch { return null; }   /* สำเนาข้อมูลรุ่นเก่าในเบราว์เซอร์ยังไม่มีตารางนี้ — ไม่ให้แดชบอร์ดทั้งหน้าพัง */
+  const pending = results.filter(r => ['ร่าง', 'ส่งแล้ว'].includes(txt(r.status)));
+  const last = results[0];
+  return {
+    last: last ? {
+      reqNo: txt(last.req_no), status: txt(last.status), docDate: fmtDate(last.doc_date), count: num(last.item_count),
+      periodLabel: monthLabel(last.month_start) + (last.month_end && last.month_end !== last.month_start ? ' – ' + monthLabel(last.month_end) : '')
+    } : null,
+    draft: pending.filter(r => txt(r.status) === 'ร่าง').length,
+    sent: pending.filter(r => txt(r.status) === 'ส่งแล้ว').length
   };
 }
 

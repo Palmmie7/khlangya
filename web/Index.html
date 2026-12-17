@@ -90,6 +90,7 @@
     </form>
 
     <div class="hint text-center mt-4" id="auth-version">—</div>
+    <div class="app-credit text-center"></div>
   </div>
 </div>
 
@@ -153,6 +154,7 @@
           <button type="button" class="uc-out" onclick="closeSideMenus(); doLogout()"><i class="fas fa-right-from-bracket"></i> ออกจากระบบ</button>
         </div>
       </div>
+      <div class="app-credit side-credit" id="side-credit"></div>
     </div>
   </aside>
 
@@ -251,13 +253,23 @@
         </div>
         <div id="dash-fy" class="mb-3 no-print"></div>
 
+        <!-- ทางลัดไปแต่ละหมวดของแดชบอร์ด (CF-0.2.14) — หน้ายาว กดข้ามไปหัวข้อที่ต้องการได้ -->
+        <nav class="dash-jump no-print" aria-label="ไปยังหัวข้อ">
+          <a href="#db-key" onclick="return dashJump('db-key')"><i class="fas fa-chart-pie me-1"></i>ตัวเลขหลัก</a>
+          <a href="#db-stock" onclick="return dashJump('db-stock')"><i class="fas fa-boxes-stacked me-1"></i>ความพอใช้ &amp; ใบเบิก</a>
+          <a href="#db-expiry" onclick="return dashJump('db-expiry')"><i class="fas fa-hourglass-end me-1"></i>ใกล้หมดอายุ</a>
+          <a href="#db-trend" onclick="return dashJump('db-trend')"><i class="fas fa-chart-line me-1"></i>แนวโน้มและมูลค่า</a>
+          <a href="#db-cold" onclick="return dashJump('db-cold')"><i class="fas fa-temperature-half me-1"></i><span class="drug-only">อุณหภูมิ &amp; </span>ชุดบันทึก</a>
+          <a href="#db-ai" onclick="return dashJump('db-ai')"><i class="fas fa-wand-magic-sparkles me-1"></i>AI Insight</a>
+        </nav>
+
         <!-- แถบ 1: ลงข้อมูลถึงไหนแล้ว — คำถามแรกของทุกเช้า จึงอยู่บนสุด (รวมแถบสถานะเดิมไว้ที่นี่ที่เดียว) -->
         <div class="dash-band dash-band-tight">
           <div id="dash-activity"></div>
         </div>
 
         <!-- แถบ 2: ตัวเลขหลัก -->
-        <div class="dash-band band-key">
+        <div class="dash-band band-key" id="db-key">
           <div class="band-head">
             <span class="band-ic b-key"><i class="fas fa-chart-pie"></i></span>
             <div>
@@ -268,8 +280,36 @@
           <div class="kpi-grid" id="dash-tiles"></div>
         </div>
 
+        <!-- แถบ 2.5: ความพอใช้ของคลัง + ใบเบิก (CF-0.2.14) — คงเหลือเทียบอัตราใช้ บอกว่าอะไรควรเบิก อะไรเงินจม -->
+        <div class="dash-band" id="db-stock">
+          <div class="band-head">
+            <span class="band-ic b-teal"><i class="fas fa-boxes-stacked"></i></span>
+            <div>
+              <div class="band-title">ความพอใช้ของคลัง</div>
+              <div class="band-sub" id="dash-health-sub">คงเหลือเทียบอัตราใช้ต่อเดือน — กดกล่องเพื่อดูรายการ</div>
+            </div>
+          </div>
+          <div id="dash-health-tiles"></div>
+          <div class="bento">
+            <div class="b-8">
+              <div class="card2 card2-pad h-100 tint-green">
+                <div class="c-head"><div class="c-title" id="dash-health-title"><i class="fas fa-list-check t-teal"></i> รายการ</div>
+                  <div class="c-sub" id="dash-health-desc"></div></div>
+                <div id="dash-health-list"></div>
+              </div>
+            </div>
+            <div class="b-4">
+              <div class="card2 card2-pad h-100 tint-violet">
+                <div class="c-head"><div class="c-title"><i class="fas fa-truck-ramp-box t-violet"></i> ใบเบิกส่วนกลาง</div>
+                  <div class="c-sub">ใบล่าสุดและใบที่ยังไม่ได้รับของ</div></div>
+                <div id="dash-req"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- แถบ 3: ต้องจัดการก่อน -->
-        <div class="dash-band">
+        <div class="dash-band" id="db-expiry">
           <div class="band-head">
             <span class="band-ic b-rose"><i class="fas fa-triangle-exclamation"></i></span>
             <div>
@@ -311,7 +351,7 @@
         </div>
 
         <!-- แถบ 4: แนวโน้มและมูลค่า -->
-        <div class="dash-band">
+        <div class="dash-band" id="db-trend">
           <div class="band-head">
             <span class="band-ic b-blue"><i class="fas fa-chart-line"></i></span>
             <div>
@@ -356,7 +396,7 @@
         </div>
 
         <!-- แถบ 5: ลูกโซ่ความเย็นและความเคลื่อนไหว -->
-        <div class="dash-band">
+        <div class="dash-band" id="db-cold">
           <div class="band-head">
             <span class="band-ic b-cyan"><i class="fas fa-temperature-half"></i></span>
             <div>
@@ -388,7 +428,7 @@
         </div>
 
         <!-- แถบ 7: AI Insight -->
-        <div class="dash-band">
+        <div class="dash-band" id="db-ai">
           <div class="card2 card2-pad insight-card">
             <div class="c-head c-head-row">
               <div>
@@ -862,6 +902,23 @@
           </div>
         </div>
 
+        <!-- แท็บย่อยตามชีตของไฟล์ใบเบิก รพ. (CF-0.2.11) — หน้าไม่ยาว และรู้ว่ากำลังทำแผ่นไหน -->
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-3 no-print">
+          <div class="seg" id="req-subtabs" style="flex:1 1 auto">
+            <button class="seg-btn on" data-sub="list" onclick="reqSubTab('list')"><i class="fas fa-table-list me-1"></i> รายการเบิก</button>
+            <button class="seg-btn" data-sub="cover" onclick="reqSubTab('cover')"><i class="fas fa-file-signature me-1"></i> ใบปะหน้า</button>
+            <button class="seg-btn" data-sub="exp" onclick="reqSubTab('exp')"><i class="fas fa-hourglass-half me-1"></i> ยาใกล้หมดอายุ</button>
+            <button class="seg-btn" data-sub="vac" onclick="reqSubTab('vac')"><i class="fas fa-syringe me-1"></i> วัคซีน ว.3/1</button>
+            <button class="seg-btn" data-sub="saved" onclick="reqSubTab('saved')"><i class="fas fa-folder-open me-1"></i> ใบเบิกที่บันทึกไว้ <span class="pill p-mute" id="req-saved-count" style="font-size:.7rem"></span></button>
+          </div>
+          <div class="d-flex gap-2 flex-wrap" id="req-form-tools">
+            <button class="btn btn-sm btn-soft" onclick="reqExportExcel()" title="ไฟล์ 4 ชีตตามแบบฟอร์มใบเบิกของ รพ.: ใบปะหน้า · บริหารยาใกล้หมดอายุ · รายการยา · วัคซีน"><i class="fas fa-file-excel me-1"></i> ส่งออก Excel</button>
+            <button class="btn btn-sm btn-soft" onclick="printReqForm()" title="พิมพ์ตามแบบฟอร์ม รพ. เลือกหน้าที่จะพิมพ์ได้"><i class="fas fa-print me-1"></i> พิมพ์ใบเบิก</button>
+          </div>
+        </div>
+
+        <div class="req-sub" data-sub="list">
+        <div id="req-draft-empty"></div>
         <div id="req-draft" style="display:none">
           <div class="card2 card2-pad mb-3 no-print">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -871,25 +928,27 @@
               </div>
               <div class="d-flex gap-2 flex-wrap">
                 <button class="btn btn-sm btn-soft" onclick="reqFillSuggest()"><i class="fas fa-wand-sparkles me-1"></i> เติมค่าแนะนำทั้งหมด</button>
-                <button class="btn btn-sm btn-soft" onclick="reqExportExcel()"><i class="fas fa-file-excel me-1"></i> ส่งออก Excel</button>
-                <button class="btn btn-sm btn-soft" onclick="printPage()"><i class="fas fa-print me-1"></i> พิมพ์ใบเบิก</button>
                 <button class="btn btn-sm btn-teal" onclick="saveRequisitionDraft()"><i class="fas fa-floppy-disk me-1"></i> บันทึกใบเบิก</button>
               </div>
             </div>
             <div class="info-box mt-3">
               <i class="fas fa-lightbulb me-1"></i>
-              ค่าแนะนำ = ยอดที่ใช้ไปในรอบนี้ ปัดขึ้นเป็น<b>จำนวนเต็มหน่วยใหญ่</b> — แก้ตัวเลขเองได้ทุกแถวก่อนบันทึก
+              ใบเบิกนับจำนวน อัตราการใช้ และคงเหลือ เป็น<b>หน่วยตามใบเบิกของ รพ.</b> (ช่อง ขนาด เช่น 1000 tab = 1 หน่วยมี 1000 เม็ด) — ตรวจนับและสต็อกยังนับเป็นหน่วยใหญ่ตามทะเบียน · ค่าแนะนำปัดขึ้นเป็นจำนวนเต็ม แก้เองได้ทุกแถวก่อนบันทึก
             </div>
             <div id="req-unit-help" class="mt-3"></div>
           </div>
           <div class="card2 card2-pad">
+            <div id="req-edit-banner"></div>
             <div id="req-lines"></div>
             <div class="no-print mt-3" id="req-sign-edit"></div>
             <div class="sign-wrap print-only" id="req-print-sign"></div>
           </div>
         </div>
 
-        <div class="card2 card2-pad mt-3" id="cover-card">
+        </div>
+
+        <div class="req-sub" data-sub="cover" style="display:none">
+        <div class="card2 card2-pad" id="cover-card">
           <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3 no-print">
             <div>
               <div class="sec-title t-violet"><i class="fas fa-file-signature"></i> ใบปะหน้าใบเบิก</div>
@@ -908,10 +967,22 @@
           <div id="cover-doc"></div>
         </div>
 
-        <div class="card2 card2-pad mt-3">
+        </div>
+
+        <div class="req-sub" data-sub="exp" style="display:none">
+          <div class="card2 card2-pad"><div id="req-exp-view"></div></div>
+        </div>
+
+        <div class="req-sub" data-sub="vac" style="display:none">
+          <div class="card2 card2-pad"><div id="req-vac-view"></div></div>
+        </div>
+
+        <div class="req-sub" data-sub="saved" style="display:none">
+        <div class="card2 card2-pad">
           <div class="sec-title"><i class="fas fa-folder-open"></i> ใบเบิกที่บันทึกไว้</div>
           <div class="sec-sub mb-3">เมื่อของมาถึง กดสร้างชุดรับเข้าจากใบเบิกได้เลย</div>
           <div id="req-history"></div>
+        </div>
         </div>
         </div><!-- /req-pane-central -->
 

@@ -8,6 +8,75 @@ function fiscalYearNow() {
   return d.getFullYear() + 543 + (d.getMonth() >= 9 ? 1 : 0);
 }
 
+/* ===================== แท็บย่อยของใบเบิกส่วนกลาง (CF-0.2.11) =====================
+ * แยกตามชีตในไฟล์ใบเบิกของ รพ. — รายการเบิก · ใบปะหน้า · ยาใกล้หมดอายุ · วัคซีน · ใบเบิกที่บันทึกไว้ */
+var REQ_SUB = 'list';
+function reqSubTab(name) {
+  REQ_SUB = name;
+  document.querySelectorAll('#req-pane-central .req-sub').forEach(function (el) {
+    el.style.display = el.getAttribute('data-sub') === name ? '' : 'none';
+  });
+  document.querySelectorAll('#req-subtabs .seg-btn').forEach(function (b) {
+    b.classList.toggle('on', b.getAttribute('data-sub') === name);
+  });
+  document.getElementById('req-form-tools').style.display = name === 'saved' ? 'none' : '';
+  if (name === 'list') renderReqDraftEmpty();
+  if (name === 'exp') renderReqExpView();
+  if (name === 'vac') renderReqVacView();
+}
+
+function renderReqDraftEmpty() {
+  var el = document.getElementById('req-draft-empty');
+  if (el) el.innerHTML = REQ ? '' : emptyBox('ยังไม่มีร่างใบเบิก — เลือกปีงบและรอบเบิกด้านบน แล้วกด สร้างร่างใบเบิก · ' +
+    'หรือเปิดใบเดิมจากแท็บ ใบเบิกที่บันทึกไว้', 'fa-table-list');
+}
+
+/** แท็บยาใกล้หมดอายุ — ชุดเดียวกับชีตในไฟล์ (Lot หมดอายุใน 7 เดือน ไม่รวมวัคซีน) */
+function renderReqExpView() {
+  var host = document.getElementById('req-exp-view');
+  if (!host) return;
+  if (!REQ) { host.innerHTML = emptyBox('สร้างร่างใบเบิกก่อน ระบบจะดึงรายการ Lot ที่ใกล้หมดอายุมาให้', 'fa-hourglass-half'); return; }
+  var list = REQ.nearExpiry || [];
+  host.innerHTML = '<div class="sec-title t-amber"><i class="fas fa-hourglass-half"></i> การบริหารยาใกล้หมดอายุ/ยาที่มีอัตราการใช้น้อย</div>' +
+    '<div class="sec-sub mb-3">Lot ที่ยังมีของและหมดอายุภายใน 7 เดือน (ไม่รวมวัคซีน) ข้อมูล ณ ' + esc(reqDateBE(todayISO())) +
+    ' · ช่อง <b>การจัดการ</b> เว้นไว้ให้เขียนในเอกสารที่พิมพ์</div>' +
+    (list.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th class="num">ที่</th><th>รายการ</th><th>Lot.number</th>' +
+      '<th>วันหมดอายุ</th><th class="num">จำนวน</th><th></th></tr></thead><tbody>' +
+      list.map(function (x, i) {
+        return '<tr><td class="num hint">' + (i + 1) + '</td><td><b>' + esc(x.name) + '</b></td><td>' + esc(x.lotNo) + '</td>' +
+          '<td>' + esc(reqDateBE(x.expIso)) + '</td>' +
+          '<td class="num">' + esc(reqPackText(x.remainBase, x.packSize, x.packUnit, x.baseUnit)) + '</td>' +
+          '<td>' + (x.expired ? '<span class="pill p-bad">หมดอายุแล้ว</span>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div>'
+      : emptyBox('ไม่มี Lot ที่หมดอายุภายใน 7 เดือน', 'fa-circle-check')) +
+    '<div class="info-box mt-3"><b>แนวทางการจัดการ</b> ตรวจสอบยาและเวชภัณฑ์ที่มีอายุน้อยกว่า 7 เดือน · ' +
+    'ส่งคืนงานคลังเวชภัณฑ์ ' + esc(REQ.supplier || 'รพ.แม่ข่าย') + ' หรือให้หน่วยงานอื่นช่วยใช้</div>';
+}
+
+/** แท็บวัคซีน — แบบฟอร์ม ว.3/1 แบบเปล่า พร้อมชื่อหน่วยงานจากใบปะหน้า */
+function reqVacModel() {
+  var c = (COVER && COVER.cover) || {};
+  return { fromShort: String(c.fromShort || c.fromOrg || ''), toOrg: String(c.toOrg || (REQ && REQ.supplier) || '') };
+}
+function renderReqVacView() {
+  var host = document.getElementById('req-vac-view');
+  if (!host) return;
+  host.innerHTML = '<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">' +
+    '<div><div class="sec-title"><i class="fas fa-syringe"></i> แบบขอเบิกวัคซีน ว.3/1</div>' +
+    '<div class="sec-sub">แบบเปล่าตามต้นฉบับ กรอกด้วยมือ หรือกรอกในชีต "วัคซีน" ของไฟล์ Excel ที่ส่งออก (มีสูตรคำนวณให้)</div></div>' +
+    '<button class="btn btn-sm btn-teal" onclick="printVacForm()"><i class="fas fa-print me-1"></i> พิมพ์แบบฟอร์มวัคซีน</button></div>' +
+    '<div class="req-form-view">' + reqVaccinePrintHtml(reqVacModel()) + '</div>';
+}
+function printVacForm() {
+  var w = window.open('', '_blank');
+  if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+  w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>แบบขอเบิกวัคซีน ว.3/1</title><style>' +
+    '@page{size:A4 portrait;margin:12mm 12mm 12mm 14mm}' + printBaseCss() + pskCss(RQF_PRINT_CSS) +
+    '</style></head><body><div class="pg vc-page">' + reqVaccinePrintHtml(reqVacModel()) + '</div></body></html>');
+  w.document.close();
+  printWhenReady(w);
+}
+
 function initRequisitionPage() {
   var yearEl = document.getElementById('req-year');
   /* ปีงบคิดจากวันที่ ไม่พึ่งค่าในตั้งค่า (ค่าในตั้งค่าอาจยังไม่ได้เปลี่ยนตอนขึ้นปีงบใหม่) */
@@ -19,6 +88,7 @@ function initRequisitionPage() {
   ]).then(function (r) {
     veil(false);
     renderRequisitionHistory(r[1] || []);
+    reqSubTab(REQ_SUB);
     loadCoverOptions().then(loadCover);
   }).catch(function (e) { veil(false); alertError(e); });
 }
@@ -634,6 +704,10 @@ function buildRequisition() {
       return;
     }
     renderRequisitionDraft();
+    if (REQ_SUB === 'exp' || REQ_SUB === 'vac') reqSubTab(REQ_SUB);
+    /* ร่างใหม่ยังไม่มีเลขที่ — ใบปะหน้าที่เปิดค้างของใบเดิมต้องกลับมาเป็นของร่างนี้ */
+    var cs = document.getElementById('cover-req');
+    if (cs && cs.value) { cs.value = ''; loadCover(); }
   }).catch(function (e) { veil(false); alertError(e); });
 }
 
@@ -658,6 +732,7 @@ function reqSuggestOf(l) {
 
 function renderRequisitionDraft() {
   document.getElementById('req-draft').style.display = 'block';
+  renderReqDraftEmpty();
   var uh = document.getElementById('req-unit-help');
   if (uh && !uh.innerHTML) uh.innerHTML = unitHelpBox(true);
   renderReqSign();
@@ -668,7 +743,6 @@ function renderRequisitionDraft() {
 
   /* ฐานแนะนำแสดง 3 เดือนที่ใช้วิเคราะห์ (เช่น ส.ค.–ต.ค.) ฐานอื่นแสดงเดือนของรอบ */
   var useWin = REQ_BASIS === 'smart' && REQ.windowMonths && REQ.windowMonths.length;
-  var monthCols = (useWin ? REQ.windowMonths : REQ.months).map(function (m) { return '<th class="num">' + esc(m.label) + '</th>'; }).join('');
 
   var basisOptions = [
     { key: 'smart', label: 'แนะนำ — เฉลี่ย 3 เดือนเต็มย้อนหลัง หักคงเหลือ',
@@ -690,7 +764,10 @@ function renderRequisitionDraft() {
     '<div class="hint mt-1">' + esc((basisOptions.filter(function (b) { return b.key === REQ_BASIS; })[0] || {}).desc || '') + '</div></div>' +
     '<button class="btn btn-teal" onclick="reqFillSuggest()"><i class="fas fa-wand-magic-sparkles me-1"></i> เติมค่าแนะนำทั้งหมด</button>' +
     '<button class="btn btn-soft" onclick="reqClearAll()"><i class="fas fa-eraser me-1"></i> ล้างจำนวนที่กรอก</button>' +
-    '</div>';
+    '<button class="btn btn-soft" onclick="reqPickPriceFile()" title="อ่านช่อง ราคาต่อหน่วย จากไฟล์ใบเบิกต้นฉบับที่ได้จาก รพ.">' +
+    '<i class="fas fa-file-import me-1 text-success"></i> นำราคาจากไฟล์ใบเบิก รพ.</button>' +
+    '<input type="file" id="req-price-file" accept=".xlsx,.xls" class="d-none" onchange="reqReadPriceFile(this.files[0]); this.value=\'\'">' +
+    '</div>' + reqPriceBanner();
 
   /* ---- อธิบายเมื่อค่าแนะนำเป็นศูนย์ทั้งใบ ---- */
   var warn = '';
@@ -739,51 +816,41 @@ function renderRequisitionDraft() {
       '<span class="hint">— นับเฉพาะรายการที่มีการใช้ใน 3 เดือนที่คิด · ดูรายการที่หมดทั้งหมดพร้อมข้อเสนอว่าควรเบิกหรือไม่ได้ที่ เมนู รายงาน → รายการหมดสต็อก</span></div>';
   }
 
+  /* ตาราง (CF-0.2.15 ผู้ใช้กำหนด): แถวละบรรทัดเดียว หัวตารางชิดตรงกับข้อมูล
+   *   ยอดใช้แยกช่องรายเดือน (3 เดือนที่ใช้คิด หรือเดือนของรอบ) + เฉลี่ย/เดือน
+   *   คงเหลือ = หน่วยใหญ่ (หน่วยย่อย) อย่างเดียว · สถานะ/พอใช้/ขั้นต่ำ ดูได้จากสีและเมื่อชี้
+   *   แถวที่กรอกจำนวนเบิกเป็นสีเด่น · ราคา/หน่วย กรอกได้ (นำจากไฟล์ใบเบิก รพ.) */
+  var mList = useWin ? REQ.windowMonths : REQ.months;
   document.getElementById('req-lines').innerHTML = head + warn +
-    '<div class="tbl-wrap tbl-scroll"><table class="tbl tbl-compact"><thead><tr>' +
-    '<th class="num">ลำดับ</th><th>รายการ</th><th>ขนาด</th>' +
-    monthCols +
-    '<th class="num">' + (useWin ? 'รวม ' + REQ.windowMonths.length + ' เดือน' : 'ใช้ไปในรอบ') + '</th><th class="num">เฉลี่ย/เดือน</th>' +
-    '<th class="num">คงเหลือ</th><th class="num">พอใช้</th>' +
-    '<th class="num" title="ยอดขั้นต่ำที่ควรมีในคลัง — ต่ำกว่านี้ควรเบิก · ยาโรคเรื้อรัง = ใช้ 1 รอบเบิก · ทั่วไป = ใช้ครึ่งเดือน">ขั้นต่ำ<div class="hint">หน่วยใหญ่</div></th>' +
-    '<th class="num">แนะนำ</th><th class="num" style="min-width:104px">จำนวนที่เบิก<div class="hint">หน่วยใหญ่</div></th>' +
-    '<th class="num">ราคา/หน่วย</th><th class="num">มูลค่า</th>' +
+    '<div class="tbl-wrap tbl-scroll"><table class="tbl tbl-compact req-tbl"><thead><tr>' +
+    '<th class="num">ที่</th><th>รายการ</th><th>ขนาด (หน่วย รพ.)</th>' +
+    mList.map(function (m) { return '<th class="num c-m" title="' + esc(m.label) + '">' + esc(reqShortMonth(m.label)) + '</th>'; }).join('') +
+    '<th class="num c-avg">เฉลี่ย/ด.</th>' +
+    '<th class="num c-stock">คงเหลือ</th>' +
+    '<th class="num">แนะนำ</th><th class="c-in">จำนวนเบิก</th>' +
+    '<th class="c-in" title="ราคาต่อ 1 หน่วยตามใบเบิก รพ. — กรอกเองหรือกด นำราคาจากไฟล์ใบเบิก รพ.">ราคา/หน่วย</th><th class="num">มูลค่า</th>' +
     '</tr></thead><tbody>' +
     REQ.lines.map(function (l, i) {
-      var monthly = (useWin && l.window ? l.window : l.monthly).map(function (m) {
-        return '<td class="num hint">' + (m.pack ? nf(m.pack, 2) : '·') + '</td>';
-      }).join('');
       var sug = reqSuggestOf(l);
-      var left = l.monthsLeft;
-      var leftCell = (left === null || left === undefined)
-        ? '<span class="hint">—</span>'
-        : '<span class="pill ' + (left < 1 ? 'p-bad' : (left < 2 ? 'p-warn' : 'p-ok')) + '">' + nf(left, 1) + ' ด.</span>';
-      return '<tr>' +
+      var has = Number(l.request) > 0;
+      var ms = (useWin && l.window ? l.window : l.monthly) || [];
+      return '<tr id="reqrow-' + i + '"' + (has ? ' class="has-req"' : '') + '>' +
         '<td class="num hint">' + nf(l.seq) + '</td>' +
-        '<td><b>' + esc(l.centralName) + '</b><div class="hint">' + esc(l.category) +
-        (l.lastUsedLabel ? ' · ใช้ล่าสุด ' + esc(l.lastUsedLabel) : ' · ยังไม่เคยเบิกใช้') + '</div></td>' +
-        '<td class="hint" style="white-space:nowrap">' + esc(l.sizeText) + '</td>' +
-        monthly +
-        (useWin && l.window
-          ? '<td class="num"><b>' + nf(l.windowPack, 2) + '</b></td>'
-          : '<td class="num"><b>' + nf(l.usedPack, 2) + '</b><div class="hint">' + nf(l.usedBase, 0) + ' ' + esc(l.baseUnit) + '</div></td>') +
-        '<td class="num hint">' + nf(REQ_BASIS === 'smart' ? l.ratePack : (REQ_BASIS === 'avg3' ? l.avg3Pack : l.avg6Pack), 2) +
-        (REQ_BASIS === 'smart' && l.rateBasis === 'avg6' ? '<div class="e-hint" title="3 เดือนล่าสุดจ่ายเดือนเดียว (จ่ายเป็นก้อน) จึงใช้เฉลี่ย 6 เดือนเต็มแทน">เฉลี่ย 6 ด.</div>' : '') + '</td>' +
-        '<td class="num">' + nf(l.remainPack, 2) +
-        (l.wastePack > 0 ? '<div class="e-hint text-danger" title="คาดว่าใช้ไม่ทันก่อนหมดอายุ ไม่นับในค่าแนะนำ">หมดอายุก่อนใช้ ~' + nf(l.wastePack, 2) + '</div>' : '') + '</td>' +
-        '<td class="num">' + leftCell + '</td>' +
-        '<td class="num">' + reqMinCell(l) + '</td>' +
+        '<td class="c-name"><b>' + esc(l.centralName) + '</b>' +
+        (l.lastUsedLabel ? '' : ' <span class="tag-never" title="ยังไม่เคยบันทึกเบิกใช้">ไม่เคยใช้</span>') + '</td>' +
+        '<td class="c-size">' + esc(l.sizeText) + reqUnitNote(l) + '</td>' +
+        ms.map(function (m) { return '<td class="num c-m">' + (m.pack > 0 ? nfq(m.pack) : '<span class="z">·</span>') + '</td>'; }).join('') +
+        '<td class="num c-avg">' + reqAvgCell(l) + '</td>' +
+        reqStockCell(l) +
         '<td class="num">' + (sug > 0
-          ? '<button class="btn btn-sm btn-soft" style="padding:2px 9px" onclick="reqUseSuggest(' + i + ')" title="' +
+          ? '<button class="btn btn-sm btn-soft sug-btn" onclick="reqUseSuggest(' + i + ')" title="' +
             (REQ_BASIS === 'smart' ? esc('ต้องมี ' + nf(l.targetPack, 2) + ' − ใช้ได้ ' + nf(l.usablePack, 2) + ' ' + l.packUnit + ' · กดเพื่อใช้ค่านี้') : 'ใช้ค่านี้') +
             '">' + nf(sug) + '</button>'
-          : '<span class="hint">0</span>') + '</td>' +
-        '<td><input type="number" min="0" step="1" class="grid-input num" id="reqin-' + i + '" value="' + esc(l.request) + '" ' +
-        'onchange="REQ.lines[' + i + '].request=this.value; updateReqSummary()"></td>' +
-        '<td class="num hint">' + (l.unitPrice > 0
-          ? baht(l.unitPrice) + '<div class="e-hint">' + esc(l.priceSource) + '</div>'
-          : '—') + '</td>' +
-        '<td class="num" id="reqval-' + i + '">' + reqValueCell(l) + '</td>' +
+          : '<span class="z">0</span>') + '</td>' +
+        '<td class="c-in"><div class="in-u"><input type="number" min="0" step="1" class="grid-input num qty-in" id="reqin-' + i + '" value="' + esc(l.request) + '" ' +
+        'onchange="reqSetQty(' + i + ', this.value)"><span>' + esc(l.packUnit || '') + '</span></div></td>' +
+        '<td class="c-in">' + reqPriceInput(l, i) + '</td>' +
+        '<td class="num c-val" id="reqval-' + i + '">' + reqValueCell(l) + '</td>' +
         '</tr>';
     }).join('') + '</tbody></table></div>' +
     '<div class="d-flex justify-content-between align-items-center mt-3 flex-wrap gap-2">' +
@@ -791,6 +858,189 @@ function renderRequisitionDraft() {
 
   document.getElementById('req-basis').value = REQ_BASIS;
   updateReqSummary();
+  renderReqEditBanner();
+}
+
+/** หน่วยในใบเบิก (CF-0.2.13): นับตามหน่วยของ รพ. — บอกเมื่อไม่เท่าหน่วยใหญ่ในทะเบียน หรือใช้หน่วยทะเบียนแทน */
+function reqUnitNote(l) {
+  if (l.unitByReg) return ' <i class="fas fa-circle-info unit-ic" title="' + esc('อ่านหน่วยจากบัญชี รพ. ไม่ได้ จึงนับเป็นหน่วยใหญ่ตามทะเบียน (1 ' +
+    l.regPackUnit + ' = ' + nf(l.regPackSize) + ' ' + l.baseUnit + ')') + '"></i>';
+  if (Math.abs((l.hospSize || 0) - (l.regPackSize || 0)) < 0.001) return '';
+  return ' <i class="fas fa-right-left unit-ic warn" title="' + esc('ใบเบิกนับตามหน่วยของ รพ. · ทะเบียน 1 ' + l.regPackUnit + ' = ' +
+    nf(l.regPackSize) + ' ' + l.baseUnit + ' (ตรวจนับ/สต็อกยังนับตามทะเบียน)') + '"></i>';
+}
+
+/** ชื่อเดือนย่อสำหรับหัวตาราง เช่น "กันยายน 69" → "ก.ย. 69" */
+var REQ_TH_SHORT = { 'มกราคม': 'ม.ค.', 'กุมภาพันธ์': 'ก.พ.', 'มีนาคม': 'มี.ค.', 'เมษายน': 'เม.ย.', 'พฤษภาคม': 'พ.ค.', 'มิถุนายน': 'มิ.ย.',
+  'กรกฎาคม': 'ก.ค.', 'สิงหาคม': 'ส.ค.', 'กันยายน': 'ก.ย.', 'ตุลาคม': 'ต.ค.', 'พฤศจิกายน': 'พ.ย.', 'ธันวาคม': 'ธ.ค.' };
+function reqShortMonth(label) {
+  return String(label || '').replace(/^(\S+)/, function (w) { return REQ_TH_SHORT[w] || w; });
+}
+
+/** เฉลี่ยใช้ต่อเดือนของฐานที่เลือก — (6 ด.) = จ่ายเป็นก้อน ใช้เฉลี่ย 6 เดือนแทน */
+function reqAvgCell(l) {
+  var r = Number(reqRateOf(l)) || 0;
+  return (r > 0 ? nf(r, 2) : '<span class="z">0</span>') +
+    (REQ_BASIS === 'smart' && l.rateBasis === 'avg6' ? '<sup title="3 เดือนล่าสุดจ่ายเดือนเดียว (จ่ายเป็นก้อน) จึงใช้เฉลี่ย 6 เดือนเต็มแทน">6ด.</sup>' : '');
+}
+
+/** คงเหลือ = หน่วยใหญ่ (หน่วยย่อย) — สีแดง = หมด · ส้ม = ต่ำกว่าขั้นต่ำ · รายละเอียดอื่นอยู่ในคำอธิบายเมื่อชี้ */
+function reqStockCell(l) {
+  var rate = Number(reqRateOf(l)) || 0, remain = Number(l.remainPack) || 0;
+  var left = rate > 0 ? remain / rate : null;
+  var lv = l.level || 'none';
+  var size = Number(l.hospSize || l.packSize) || 1;
+  var tip = (left === null ? (remain > 0 ? 'ไม่มีการใช้ในช่วงที่คิด' : 'ไม่มีของ') : 'พอใช้ ' + nf(left, 1) + ' เดือน') +
+    (l.minPack > 0 ? ' · ขั้นต่ำที่ควรมี ' + nf(Math.ceil(l.minPack - 0.001)) + ' ' + (l.packUnit || '') : '') +
+    (l.wastePack > 0 ? ' · คาดว่าหมดอายุก่อนใช้ ~' + nf(l.wastePack, 2) : '');
+  var big = '<b>' + nfq(remain) + '</b> ' + esc(l.packUnit || '');
+  var small = size > 1 && l.baseUnit && l.packUnit !== l.baseUnit ? ' <span class="stk-s">(' + nfq(Number(l.remainBase) || remain * size) + ' ' + esc(l.baseUnit) + ')</span>' : '';
+  return '<td class="num c-stock lv-' + lv + '" title="' + esc(tip) + '">' + big + small + '</td>';
+}
+
+/* ===== ราคาในใบเบิก (CF-0.2.14 ผู้ใช้กำหนด 17 ธ.ค. 2569) =====
+ * ได้ไฟล์ใบเบิกต้นฉบับจาก รพ. ก่อนสร้างใบเบิกทุกรอบ ซึ่งมีราคาต่อหน่วยมาแล้ว → นำราคานั้นมากรอกให้ตรงใบเบิก
+ * ราคาที่ใช้บันทึกไว้กับใบเบิก แล้วนำไปตรวจอีกครั้งตอนรับเข้าว่าตรงกับใบจ่ายหรือไม่
+ * ไม่แก้ราคาในทะเบียน — ราคาจริงยังมาจากการรับเข้า */
+var REQ_FILE_SRC = 'ไฟล์ใบเบิก รพ.';
+
+function reqPriceInput(l, i) {
+  var p = Number(l.unitPrice) > 0 ? Math.round(Number(l.unitPrice) * 10000) / 10000 : '';
+  var cls = l.priceFromFile ? ' from-file' : (l.priceEdited ? ' edited' : '');
+  return '<input type="number" min="0" step="0.01" class="grid-input num price-in' + cls + '" id="reqprice-' + i + '" value="' + esc(p) + '" ' +
+    'onchange="reqSetPrice(' + i + ', this.value)" title="' + esc('ราคาต่อ 1 ' + (l.packUnit || 'หน่วย') + ' · ที่มา: ' + (p === '' ? 'ยังไม่มีราคา' : (l.priceSource || '-'))) + '">';
+}
+
+function reqSetQty(i, v) {
+  REQ.lines[i].request = v;
+  var tr = document.getElementById('reqrow-' + i);
+  if (tr) tr.classList.toggle('has-req', Number(v) > 0);
+  updateReqSummary();
+}
+
+function reqSetPrice(i, v) {
+  var l = REQ.lines[i];
+  l.unitPrice = Number(v) > 0 ? Number(v) : 0;
+  l.priceSource = l.unitPrice > 0 ? 'กรอกเอง' : '';
+  l.priceFromFile = false;
+  l.priceEdited = l.unitPrice > 0;
+  var el = document.getElementById('reqprice-' + i);
+  if (el) { el.classList.remove('from-file'); el.classList.toggle('edited', l.priceEdited); }
+  if (el) el.title = 'ราคาต่อ 1 ' + (l.packUnit || 'หน่วย') + ' · ที่มา: ' + (l.unitPrice > 0 ? l.priceSource : 'ยังไม่มีราคา');
+  updateReqSummary();
+  renderReqPriceBanner();
+}
+
+/** แถบบอกที่มาของราคาในใบเบิก — ชวนนำราคาจากไฟล์ รพ. ถ้ายังไม่ได้นำ */
+function reqPriceBanner() { return '<div id="req-price-banner">' + reqPriceBannerInner() + '</div>'; }
+function renderReqPriceBanner() { var el = document.getElementById('req-price-banner'); if (el) el.innerHTML = reqPriceBannerInner(); }
+function reqPriceBannerInner() {
+  if (!REQ) return '';
+  var file = REQ.lines.filter(function (l) { return l.priceFromFile; }).length;
+  var own = REQ.lines.filter(function (l) { return l.priceEdited; }).length;
+  if (file) {
+    return '<div class="info-box mb-3"><i class="fas fa-file-circle-check me-1 text-success"></i> ราคาจาก <b>' + esc(REQ.priceFile || REQ_FILE_SRC) +
+      '</b> ' + nf(file) + ' รายการ' + (own ? ' · กรอกเอง ' + nf(own) + ' รายการ' : '') +
+      ' — ช่องสีเขียว = ตรงไฟล์ รพ. · บันทึกใบเบิกแล้วราคานี้จะใช้ตรวจตอนรับเข้า</div>';
+  }
+  return '<div class="note-box mb-3"><i class="fas fa-tags me-1"></i> ราคาตอนนี้เป็น <b>ราคารับจริงล่าสุด / ราคาแนะนำ</b> ของระบบ — ' +
+    'ถ้าได้ไฟล์ใบเบิกต้นฉบับจาก รพ. แล้ว กด <b>นำราคาจากไฟล์ใบเบิก รพ.</b> เพื่อให้ราคาตรงใบเบิก (แก้รายแถวได้)</div>';
+}
+
+function reqPickPriceFile() {
+  if (!REQ) return;
+  if (REQ.locked) { toast('ใบเบิกนี้รับของแล้ว แก้ไขไม่ได้', 'warn'); return; }
+  document.getElementById('req-price-file').click();
+}
+
+/** อ่านไฟล์ใบเบิกต้นฉบับของ รพ. แล้วจับคู่กับแถวในใบเบิก: ลำดับ+ชื่อตรงกัน ก่อน แล้วจึงชื่อ+ขนาดตรงกัน */
+function reqReadPriceFile(file) {
+  if (!file || !REQ) return;
+  veil(true, 'กำลังอ่านราคาจากไฟล์', file.name);
+  var reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      var wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+      var sheet = bestCentralSheet(wb);
+      var info = parseAnySheet(wb, sheet);
+      veil(false);
+      if (info.kind !== 'drug' || !info.rows.length) {
+        Swal.fire({ icon: 'warning', title: 'ไม่พบรายการยาในไฟล์', html: 'ไฟล์นี้ไม่มีชีตที่มีคอลัมน์ ลำดับ / รายการ / ขนาด / ราคาต่อหน่วย', confirmButtonColor: '#3b82f6' });
+        return;
+      }
+      reqApplyFilePrices(info.rows, file.name, sheet);
+    } catch (err) { veil(false); alertError(err); }
+  };
+  reader.onerror = function () { veil(false); alertError(new Error('อ่านไฟล์ไม่สำเร็จ')); };
+  reader.readAsArrayBuffer(file);
+}
+
+function reqNameKey(s) { return String(s || '').toLowerCase().replace(/[\s.,()\[\]\-\/+*'"]/g, ''); }
+
+function reqApplyFilePrices(rows, fileName, sheet) {
+  var bySeq = {}, byName = {};
+  rows.forEach(function (r) {
+    if (r.seq) bySeq[r.seq] = r;
+    var k = reqNameKey(r.name);
+    if (k) (byName[k] = byName[k] || []).push(r);
+  });
+  var plan = [];
+  REQ.lines.forEach(function (l, i) {
+    var nk = reqNameKey(l.centralName);
+    var r = bySeq[l.seq];
+    if (!r || reqNameKey(r.name) !== nk) {
+      var cand = byName[nk] || [];
+      r = cand.filter(function (x) { return reqNameKey(x.size) === reqNameKey(l.sizeText); })[0] || (cand.length === 1 ? cand[0] : null);
+    }
+    if (!r) { plan.push({ i: i, kind: 'none' }); return; }
+    if (!(Number(r.price) > 0)) { plan.push({ i: i, kind: 'noprice' }); return; }
+    /* ขนาดในไฟล์ต่างจากบัญชีที่ใช้คิดหน่วย → ราคาเป็นคนละหน่วย ไม่เติมให้ ให้ผู้ใช้ตรวจเอง */
+    if (reqNameKey(r.size) && reqNameKey(l.sizeText) && reqNameKey(r.size) !== reqNameKey(l.sizeText)) {
+      plan.push({ i: i, kind: 'size', fileSize: r.size, price: Number(r.price) }); return;
+    }
+    var old = Number(l.unitPrice) || 0, p = Math.round(Number(r.price) * 10000) / 10000;
+    plan.push({ i: i, kind: 'ok', price: p, old: old, changed: old > 0 && Math.abs(old - p) >= 0.005 });
+  });
+  var ok = plan.filter(function (p) { return p.kind === 'ok'; });
+  var changed = ok.filter(function (p) { return p.changed; });
+  var size = plan.filter(function (p) { return p.kind === 'size'; });
+  var none = plan.filter(function (p) { return p.kind === 'none'; });
+  if (!ok.length) {
+    Swal.fire({ icon: 'warning', title: 'จับคู่ราคาไม่ได้', html: 'ไม่พบรายการในไฟล์ <b>' + esc(fileName) + '</b> (ชีต ' + esc(sheet) + ') ที่ตรงกับใบเบิกนี้และมีราคา', confirmButtonColor: '#3b82f6' });
+    return;
+  }
+  var li = function (list, fn) {
+    return '<div style="max-height:150px;overflow:auto;font-size:.82rem" class="mt-1">' + list.slice(0, 40).map(fn).join('<br>') +
+      (list.length > 40 ? '<br>… อีก ' + (list.length - 40) + ' รายการ' : '') + '</div>';
+  };
+  Swal.fire({
+    icon: 'question', title: 'นำราคาจากไฟล์ใบเบิก รพ.', width: 640,
+    html: '<div style="text-align:left;font-size:.92rem;line-height:1.7">' +
+      'ไฟล์ <b>' + esc(fileName) + '</b> · ชีต ' + esc(sheet) + '<br>' +
+      '<span class="pill p-ok">ได้ราคา ' + nf(ok.length) + ' รายการ</span> ' +
+      (changed.length ? '<span class="pill p-info">ต่างจากราคาเดิม ' + nf(changed.length) + '</span> ' : '') +
+      (size.length ? '<span class="pill p-warn">ขนาดไม่ตรง ' + nf(size.length) + '</span> ' : '') +
+      (none.length ? '<span class="pill">ไม่พบในไฟล์ ' + nf(none.length) + '</span>' : '') +
+      (changed.length ? '<div class="mt-2"><b>ราคาที่เปลี่ยน</b>' + li(changed, function (p) {
+        var l = REQ.lines[p.i];
+        return esc(l.centralName) + ' — ' + baht(p.old) + ' → <b>' + baht(p.price) + '</b>';
+      }) + '</div>' : '') +
+      (size.length ? '<div class="mt-2"><b>ขนาดในไฟล์ไม่ตรงบัญชี</b> <span class="hint">ไม่เติมให้ — ตรวจหน่วยแล้วกรอกราคาเอง</span>' + li(size, function (p) {
+        var l = REQ.lines[p.i];
+        return esc(l.centralName) + ' — บัญชี ' + esc(l.sizeText) + ' · ไฟล์ ' + esc(p.fileSize) + ' (' + baht(p.price) + ')';
+      }) + '</div>' : '') +
+      '<div class="hint mt-2">ใช้กับใบเบิกนี้เท่านั้น ไม่แก้ราคาในทะเบียนยา · ราคาที่กรอกเองไว้จะถูกแทนด้วยราคาจากไฟล์</div></div>',
+    showCancelButton: true, confirmButtonText: 'ใช้ราคาจากไฟล์', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#0d9488'
+  }).then(function (res) {
+    if (!res.isConfirmed) return;
+    ok.forEach(function (p) {
+      var l = REQ.lines[p.i];
+      l.unitPrice = p.price; l.priceSource = REQ_FILE_SRC; l.priceFromFile = true; l.priceEdited = false;
+    });
+    REQ.priceFile = fileName;
+    renderRequisitionDraft();
+    toast('ใช้ราคาจากไฟล์ ' + nf(ok.length) + ' รายการแล้ว — บันทึกใบเบิกเพื่อเก็บราคานี้ไว้ตรวจตอนรับเข้า');
+  });
 }
 
 /** ยอดขั้นต่ำ + สถานะ: หมด (แดง) · ต่ำกว่าขั้นต่ำ (ส้ม) · พอ (เขียว) · ไม่มีการใช้ (เทา) */
@@ -830,7 +1080,7 @@ function updateReqSummary() {
   var el = document.getElementById('req-summary');
   if (el) {
     el.innerHTML = 'ระบุจำนวนเบิกแล้ว <b>' + nf(filled) + '</b> จาก ' + nf(REQ.lines.length) +
-      ' รายการ · รวม <b>' + nf(total) + '</b> หน่วยใหญ่ (หน่วยเบิก)' +
+      ' รายการ · รวม <b>' + nf(total) + '</b> หน่วย (นับตามหน่วยในใบเบิกของ รพ.)' +
       ' · มูลค่าโดยประมาณ <b>' + baht(value) + '</b> บาท' +
       (noPrice ? ' <span class="pill p-warn">ยังไม่มีราคา ' + nf(noPrice) + ' รายการ</span>' : '');
   }
@@ -864,54 +1114,762 @@ function reqFillSuggest() {
 
 function saveRequisitionDraft() {
   if (!REQ) return;
+  if (REQ.locked) { toast('ใบเบิก ' + REQ.reqNo + ' รับของแล้ว แก้ไขไม่ได้', 'warn'); return; }
+  /* เปิดใบเดิมมาแก้ = บันทึกทับเลขที่เดิม คงวันที่และสถานะเดิม · ร่างใหม่ = ได้เลขที่ใหม่ */
   var payload = {
+    reqNo: REQ.reqNo || '',
     fiscalYear: REQ.fiscalYear,
     round: Number(document.getElementById('req-round').value) || '',
     fromMonth: REQ.fromMonth, toMonth: REQ.toMonth,
-    docDate: todayISO(), status: 'ร่าง', lines: REQ.lines, note: ''
+    docDate: REQ.docDate || todayISO(), status: REQ.reqNo ? '' : 'ร่าง', lines: REQ.lines, note: REQ.note || ''
   };
-  veil(true, 'กำลังบันทึกใบเบิก');
+  veil(true, REQ.reqNo ? 'กำลังบันทึกการแก้ไขใบเบิก ' + REQ.reqNo : 'กำลังบันทึกใบเบิก');
   call('saveRequisition', payload, APP.user.username).then(function (res) {
     veil(false);
     toast(res.message);
     REQ.reqNo = res.reqNo;
+    if (!REQ.docDate) REQ.docDate = todayISO();
+    renderReqEditBanner();
     call('getRequisitions', 50).then(renderRequisitionHistory);
+    loadCoverOptions();
   }).catch(function (e) { veil(false); alertError(e); });
 }
 
-function reqExportExcel() {
-  if (!REQ) return;
-  var head1 = ['ใบเบิกยาและเวชภัณฑ์ ' + APP.cfg.orgName + ' ส่ง ' + REQ.supplier + ' รอบ ' + REQ.periodLabel];
-  var aoa = [head1, [],
-    ['ลำดับ', 'รายการ', 'ขนาด', 'รับมา', 'ใช้ไป', 'คงเหลือ', 'จำนวนที่เบิก', 'หน่วย']];
-  REQ.lines.forEach(function (l) {
-    aoa.push([l.seq, l.centralName, l.sizeText,
-      l.receivedPack || '', l.usedPack || '', l.remainPack || '',
-      Number(l.request) || '', l.packUnit]);
-  });
-  var aoa2 = [head1, [], ['ลำดับ', 'รายการ', 'ขนาด'].concat(REQ.months.map(function (m) { return m.label; }))];
-  REQ.lines.forEach(function (l) {
-    aoa2.push([l.seq, l.centralName, l.sizeText].concat(l.monthly.map(function (m) { return m.pack || ''; })));
-  });
+/* ===================== ใบเบิกตามแบบฟอร์ม รพ.แม่ข่าย (CF-0.2.9) =====================
+ * ส่งออก Excel และพิมพ์ ใช้ข้อมูลชุดเดียวกับตารางบนจอเสมอ (reqFormModel)
+ * โครงเหมือนไฟล์ใบเบิกรายเดือนของ รพ. 4 ชีต: ใบปะหน้า · บริหารยาใกล้หมดอายุ · รายการยา PCU · วัคซีน
+ *   - รายการยาครบทุกแถวของบัญชีส่วนกลาง เรียงตามลำดับ แบ่งหมวดตามไฟล์ที่นำเข้า (ยาเม็ด ยาน้ำ ...)
+ *   - อัตราการใช้ต่อเดือน = ช่อง "เฉลี่ย/เดือน" ของฐานคำนวณที่เลือกอยู่ · ยอดคงคลัง = ช่อง "คงเหลือ" (หน่วยใหญ่)
+ *   - มูลค่า/ยอดรวม/ใบปะหน้า เป็นสูตร Excel แบบเดียวกับต้นฉบับ แก้จำนวนในไฟล์แล้วยอดเปลี่ยนตาม
+ * ชื่อคนและหน่วยงานมาจากใบปะหน้า (ตั้งค่าในระบบ) ไม่ฝังในโค้ด */
+var EXCELJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';
+var REQ_LIST_SHEET = 'รายการยา PCU';
 
-  var wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'ใบเบิก');
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa2), 'ยอดใช้รายเดือน');
-  XLSX.writeFile(wb, 'ใบเบิก_' + REQ.fromMonth + '_ถึง_' + REQ.toMonth + '.xlsx');
+function loadExcelJs() {
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  return new Promise(function (resolve, reject) {
+    var s = document.createElement('script');
+    s.src = EXCELJS_URL;
+    s.onload = function () { window.ExcelJS ? resolve(window.ExcelJS) : reject(new Error('โหลดตัวสร้างไฟล์ Excel ไม่สำเร็จ')); };
+    s.onerror = function () { reject(new Error('โหลดตัวสร้างไฟล์ Excel ไม่สำเร็จ — ตรวจการเชื่อมต่ออินเทอร์เน็ต แล้วลองใหม่')); };
+    document.head.appendChild(s);
+  });
+}
+
+/** เลขรอบเบิกที่เลือกอยู่ — ใช้เป็นเลขที่ใบเบิกบนใบปะหน้า (REQ ไม่ได้เก็บรอบไว้) */
+function reqRoundNo() {
+  var el = document.getElementById('req-round');
+  return el ? (Number(el.value) || '') : '';
+}
+
+/** อัตราการใช้ต่อเดือน (หน่วยใหญ่) — ค่าเดียวกับช่อง "เฉลี่ย/เดือน" ในตาราง */
+function reqRateOf(l) {
+  return REQ_BASIS === 'smart' ? l.ratePack : (REQ_BASIS === 'avg3' ? l.avg3Pack : l.avg6Pack);
+}
+
+/** จำนวนแบบอ่านง่าย: หน่วยใหญ่ (หน่วยย่อย) เช่น 2 กล่อง (200 แคปซูล) · หน่วยเดียวกันแสดงครั้งเดียว */
+function reqPackText(base, packSize, packUnit, baseUnit) {
+  var size = Number(packSize) || 1, b = Number(base) || 0;
+  if (size <= 1 || !packUnit || packUnit === baseUnit) return nfq(b) + ' ' + (baseUnit || packUnit || '');
+  return nfq(b / size) + ' ' + packUnit + ' (' + nfq(b) + ' ' + (baseUnit || '') + ')';
+}
+
+/** วว/ดด/ปปปป ค.ศ. → พ.ศ. (ข้อความอื่นคืนตามเดิม) — เอกสารราชการใช้ปี พ.ศ. */
+function dmyBE(s) {
+  var m = String(s || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!m || Number(m[3]) >= 2400) return String(s || '');
+  return m[1] + '/' + m[2] + '/' + (Number(m[3]) + 543);
+}
+
+/** วันที่ ISO → วว/ดด/ปปปป (พ.ศ.) */
+function reqDateBE(iso) {
+  var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return String(iso || '');
+  var y = Number(m[1]); if (y < 2400) y += 543;
+  return m[3] + '/' + m[2] + '/' + y;
+}
+
+/** จำนวนเงินเป็นตัวอักษรไทย เช่น 1,250.50 → หนึ่งพันสองร้อยห้าสิบบาทห้าสิบสตางค์ */
+function bahtText(n) {
+  var v = Math.round(Math.abs(Number(n) || 0) * 100);
+  var b = Math.floor(v / 100), s = v % 100;
+  var NUM = ['', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
+  var POS = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน'];
+  function six(x) {
+    var d = String(x), L = d.length, out = '';
+    for (var i = 0; i < L; i++) {
+      var k = Number(d.charAt(i)), p = L - i - 1;
+      if (!k) continue;
+      if (p === 0 && k === 1 && L > 1) out += 'เอ็ด';
+      else if (p === 1 && k === 2) out += 'ยี่สิบ';
+      else if (p === 1 && k === 1) out += 'สิบ';
+      else out += NUM[k] + POS[p];
+    }
+    return out;
+  }
+  function read(x) {
+    if (x < 1000000) return six(x);
+    var lo = x % 1000000;
+    return read(Math.floor(x / 1000000)) + 'ล้าน' + (lo === 1 ? 'เอ็ด' : six(lo));
+  }
+  if (!b && !s) return 'ศูนย์บาทถ้วน';
+  return (b ? read(b) + 'บาท' : '') + (s ? read(s) + 'สตางค์' : 'ถ้วน');
+}
+
+/** ใบปะหน้าที่จะใช้: ถ้าบนจอเปิดใบปะหน้าของร่างนี้อยู่ ใช้ค่าที่แก้บนจอ ไม่งั้นดึงค่าตั้งต้น/ที่บันทึกไว้ */
+function reqCoverFor() {
+  var sel = document.getElementById('cover-req');
+  var onScreen = sel && (!sel.value || (REQ.reqNo && sel.value === REQ.reqNo));
+  if (onScreen && COVER && document.getElementById('cover-sheet')) {
+    var edited = collectCover();
+    var d = JSON.parse(JSON.stringify(COVER));
+    Object.keys(edited).forEach(function (k) {
+      if (['docNo', 'fiscalYear', 'docDate', 'pickupDate'].indexOf(k) >= 0) d[k] = edited[k];
+      else if (['totalValue', 'lineCount'].indexOf(k) < 0) d.cover[k] = edited[k];
+    });
+    return Promise.resolve(d);
+  }
+  return call('getCoverSheet', REQ.reqNo || '').then(function (d) {
+    if (reqRoundNo() && !d.saved) d.docNo = String(reqRoundNo());
+    if (REQ.fiscalYear && !d.saved) d.fiscalYear = REQ.fiscalYear;
+    return d;
+  });
+}
+
+/** ข้อมูลเอกสารตามแบบฟอร์ม — ตัวเลขชุดเดียวกับตารางบนจอ */
+function reqFormModel() {
+  return reqCoverFor().then(function (cv) {
+    cv.docDate = dmyBE(cv.docDate); cv.pickupDate = dmyBE(cv.pickupDate);
+    var rows = REQ.lines.map(function (l) {
+      var q = Number(l.request) > 0 ? Number(l.request) : 0;
+      return {
+        seq: l.seq, name: l.centralName, size: l.sizeText, group: l.group || l.category || '',
+        price: Number(l.unitPrice) > 0 ? Number(l.unitPrice) : 0,
+        rate: Number(reqRateOf(l)) || 0, stock: Number(l.remainPack) || 0, qty: q, value: q ? reqRowValue(l) : 0
+      };
+    }).concat((REQ.unmatched || []).map(function (u) {
+      return { seq: u.seq, name: u.centralName, size: u.sizeText, group: u.group || '', price: 0, rate: 0, stock: 0, qty: 0, value: 0, unmatched: true };
+    })).sort(function (a, b) { return (Number(a.seq) || 0) - (Number(b.seq) || 0); });
+
+    var groups = [];
+    rows.forEach(function (r) {
+      var g = groups[groups.length - 1];
+      if (!g || g.name !== r.group) { g = { name: r.group, rows: [] }; groups.push(g); }
+      g.rows.push(r);
+    });
+    var count = 0, total = 0;
+    rows.forEach(function (r) { if (r.qty > 0) { count++; total += r.value; } });
+    total = Math.round(total * 100) / 100;
+
+    var c = cv.cover || {};
+    var from = String(c.fromShort || c.fromOrg || '');
+    var rateNote = REQ_BASIS === 'smart'
+      ? 'อัตราการใช้ = เฉลี่ย ' + (REQ.rateWindow || []).join(', ')
+      : (REQ_BASIS === 'avg3' ? 'อัตราการใช้ = เฉลี่ย ' + (REQ.window3 || []).join(', ') : 'อัตราการใช้ = เฉลี่ย ' + (REQ.window6 || []).join(', '));
+    return {
+      cv: cv, c: c, rows: rows, groups: groups, count: count, total: total,
+      fy: String(cv.fiscalYear || REQ.fiscalYear || ''),
+      fromLine: /^โรงพยาบาล/.test(from) ? 'จาก' + from : (/รพ/.test(from) ? 'จาก ' + from : 'จากโรงพยาบาลส่งเสริมสุขภาพตำบล' + from),
+      fromShort: from, toOrg: String(c.toOrg || REQ.supplier || ''),
+      listTitle: 'ใบเบิกยาและเวชภัณฑ์ ' + String(c.toOrg || REQ.supplier || '') + ' ปี ' + String(cv.fiscalYear || REQ.fiscalYear || ''),
+      rateNote: rateNote,
+      expiry: (REQ.nearExpiry || []).map(function (x) {
+        return {
+          name: x.name, lotNo: x.lotNo, exp: reqDateBE(x.expIso), expired: x.expired,
+          qtyText: reqPackText(x.remainBase, x.packSize, x.packUnit, x.baseUnit)
+        };
+      })
+    };
+  });
+}
+
+/* ---- วัคซีน: แบบฟอร์ม ว.3/1 — แถว, สูตรจำนวนที่ต้องการใช้ (E) และตัวคูณอัตราสูญเสีย (J) ตามต้นฉบับ ---- */
+var VAC_ROWS = [
+  ['1. HB (2 doses)', '*1.11/2', 2], ['2. BCG (10 doses)', '*2/10', 10], ['3. DTP-HB-Hib (10 doses)', '*1.33/10', 10],
+  ['4. IPV (1 dose)', '*1.01', 1], ['5. Rota (1 dose)', '*1.01', 1], ['6.1 PCV (5 doses)', '*1.25/5', 5],
+  ['6.2 PCV (1 dose)', '*1.01', 1], ['7. OPV (20 doses)', '*1.33/20', 20], ['8. MMR (1 dose) ', '*1.01', 1],
+  ['9.1 JAJE (1 dose)', '*1.01', 1], ['9.2 LE เชื้อตาย (1 doses)', '*1.01', 1], ['10. DTP (10 doses)', '*1.33/10', 10],
+  ['11. MMR (1 dose)', '*1.01', 20], ['12. BCG (10 doses)', '*1.11/10', 10], ['13. OPV (20 doses)', '*1.11/20', 20],
+  ['14. dT (10 doses)', '*1.11/10', 10], ['15. HB (2 doses)', '*1.11/2', 2], ['16. LAJE (1 dose)', '*1.01', 1],
+  ['17. IPV (1 dose)', '*1.01', 1], ['18. HPV (1 dose)', '*1.01', 1], ['19. dT (10 doses)', '*1.11/10', 10],
+  ['20. dT (10 doses)', '*1.33/10', 10], ['21. Influenza (1 dose)', '*1.01', 1], ['22.aP ( 1 dose)', '*1.01', 1],
+  ['23. dT (10 doses)', '*1.33/10', 10], ['24. MR (นักศึกษาทางการแพทย์ และสาธารณสุข) (10 doses)', '*1.01', 10],
+  ['25. HB (บุคลากรทางการแพทย์และสาธารณสุข (1 dose)', '*1.01', 1], ['dT single dose ', null, 1]
+];
+/* กลุ่มเป้าหมาย: [แถวแรก, แถวสุดท้าย, ข้อความ] นับจากแถวแรกของตาราง (0 = HB แถวแรก) */
+var VAC_GROUPS = [[1, 11, 'เด็กแรกเกิด\nถึง 5 ปี'], [12, 18, 'นักเรียน ป.1\n(เก็บตก)'], [19, 19, 'นักเรียนหญิง (ป.5)'],
+  [20, 20, 'นักเรียน ป.6'], [21, 22, 'หญิงตั้งครรภ์'], [24, 25, 'คลินิกวัคซีนผู้ใหญ่']];
+
+function reqExportExcel() {
+  if (!REQ) { toast('สร้างร่างใบเบิก หรือเปิดใบที่บันทึกไว้ก่อน', 'warn'); return; }
+  veil(true, 'กำลังสร้างไฟล์ Excel', 'ตามแบบฟอร์มใบเบิกของ รพ.');
+  Promise.all([loadExcelJs(), reqFormModel()]).then(function (res) {
+    var m = res[1];
+    var wb = buildReqWorkbook(res[0], m);
+    return wb.xlsx.writeBuffer().then(function (buf) {
+      var blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'ใบเบิก_' + REQ.fromMonth + '_ถึง_' + REQ.toMonth + '.xlsx';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      veil(false);
+      toast('ส่งออกแล้ว — เบิก ' + nf(m.count) + ' รายการ มูลค่า ' + baht(m.total) + ' บาท');
+    });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function buildReqWorkbook(ExcelJS, m) {
+  var FONT = 'TH SarabunPSK';
+  var thin = { style: 'thin' };
+  var box = { top: thin, left: thin, bottom: thin, right: thin };
+  var wb = new ExcelJS.Workbook();
+  wb.creator = 'ระบบคลังยา';
+  wb.calcProperties.fullCalcOnLoad = true;
+
+  function setCols(ws, widths) { ws.columns = widths.map(function (w) { return { width: w }; }); }
+  function put(ws, addr, value, st) {
+    var cell = ws.getCell(addr);
+    /* ช่องว่างต้องเป็นค่าว่างจริง ไม่ใช่ข้อความ "" — ไม่งั้นสูตรที่อ้างถึงจะขึ้น #VALUE! */
+    cell.value = value === '' ? null : value;
+    var s = st || {};
+    cell.font = { name: FONT, size: s.size || 16, bold: !!s.bold };
+    if (s.align || s.wrap || s.valign) cell.alignment = { horizontal: s.align, vertical: s.valign || 'middle', wrapText: !!s.wrap };
+    else cell.alignment = { vertical: 'middle' };
+    if (s.fill) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: s.fill } };
+    if (s.border) cell.border = s.border;
+    if (s.fmt) cell.numFmt = s.fmt;
+    return cell;
+  }
+  function a4(ws, extra) {
+    ws.pageSetup = Object.assign({ paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      margins: { left: 0.5, right: 0.4, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 } }, extra || {});
+  }
+
+  /* ลำดับชีตเหมือนไฟล์ของ รพ. — สร้างแผ่นเปล่าก่อน แล้วค่อยเติมเนื้อหา */
+  var cv = wb.addWorksheet('ใบปะหน้า');
+  var ex = wb.addWorksheet('บริหารยาใกล้หมดอายุ');
+  var ws = wb.addWorksheet(REQ_LIST_SHEET);
+  var vc = wb.addWorksheet('วัคซีน');
+
+  /* ===== รายการยา (เติมก่อน เพื่อรู้แถวผลรวมให้ใบปะหน้าอ้างถึง) ===== */
+  setCols(ws, [5.4, 40, 10, 9, 8.6, 8, 8.1, 11, 10.4]);
+  var COLS = 'ABCDEFGHI'.split('');
+  ws.mergeCells('A1:I1');
+  put(ws, 'A1', m.listTitle, { bold: true, align: 'center', border: { bottom: thin } });
+  var head = [['ลำ', 'ดับ', ''], ['รายการ', 'ทั้งหมด ' + nf(m.rows.length) + ' รายการ', m.rateNote], ['ขนาด', 'บรรจุ', ''],
+    ['ราคา', 'ต่อหน่วย', 'หน่วย'], ['อัตรา', 'การใช้', 'ต่อเดือน'], ['ยอด', 'คง', 'คลัง'], ['จำนวน', '', 'เบิก'],
+    ['มูลค่า', 'การเบิก', '(บาท)'], ['หมาย', 'เหตุ', '']];
+  head.forEach(function (h, ci) {
+    for (var k = 0; k < 3; k++) {
+      var isInfo = ci === 1 && k > 0;
+      put(ws, COLS[ci] + (2 + k), h[k], {
+        bold: !isInfo, size: isInfo ? 13 : 16, align: isInfo ? 'left' : 'center', fill: 'FFCCFFCC',
+        border: { left: thin, right: thin, top: k === 0 ? thin : undefined, bottom: k === 2 ? thin : undefined }
+      });
+    }
+  });
+  var r = 5, first = 5;
+  m.groups.forEach(function (g) {
+    if (g.name) {
+      ws.mergeCells('A' + r + ':I' + r);
+      put(ws, 'A' + r, g.name, { bold: true, align: 'center', fill: 'FFFFCC99', border: box });
+      r++;
+    }
+    g.rows.forEach(function (x) {
+      put(ws, 'A' + r, Number(x.seq) || x.seq, { bold: true, align: 'center', border: box });
+      put(ws, 'B' + r, x.name, { border: box });
+      put(ws, 'C' + r, x.size, { align: 'center', border: box });
+      put(ws, 'D' + r, x.price, { align: 'center', border: box, fmt: '#,##0.00' });
+      put(ws, 'E' + r, Math.round(x.rate * 100) / 100, { align: 'right', border: box });
+      put(ws, 'F' + r, Math.round(x.stock * 100) / 100, { align: 'right', border: box });
+      put(ws, 'G' + r, x.qty, { bold: true, align: 'right', border: box });
+      put(ws, 'H' + r, { formula: 'D' + r + '*G' + r, result: Math.round(x.price * x.qty * 100) / 100 },
+        { align: 'right', border: box, fmt: '#,##0.00' });
+      put(ws, 'I' + r, '', { border: box });
+      ws.getRow(r).height = 22;
+      r++;
+    });
+  });
+  var last = r - 1, cntRow = r, sumRow = r + 1;
+  [[cntRow, 'รวมจำนวนรายการที่เบิก', { formula: 'COUNTIF(G' + first + ':G' + last + ',">0")', result: m.count }, 'รายการ', '#,##0'],
+   [sumRow, 'รวมมูลค่า', { formula: 'SUM(H' + first + ':H' + last + ')', result: m.total }, 'บาท', '#,##0.00']].forEach(function (t) {
+    ws.mergeCells('A' + t[0] + ':D' + t[0]); ws.mergeCells('E' + t[0] + ':G' + t[0]); ws.mergeCells('H' + t[0] + ':I' + t[0]);
+    var st = { bold: true, align: 'center', fill: 'FFFF8080', border: box };
+    put(ws, 'A' + t[0], t[1], st);
+    put(ws, 'E' + t[0], t[2], Object.assign({ fmt: t[4] }, st));
+    put(ws, 'H' + t[0], t[3], st);
+  });
+  ws.views = [{ state: 'frozen', ySplit: 4 }];
+  a4(ws);
+  ws.pageSetup.printTitlesRow = '2:4';
+  var LIST = "'" + REQ_LIST_SHEET + "'!";
+
+  /* ===== ใบปะหน้า ===== */
+  setCols(cv, [8.4, 8.7, 7.4, 10, 10.3, 11.6, 9.1, 14.1, 7.4, 6.3, 11.3]);
+  var c = m.c, d = m.cv;
+  var dots = '……………………………………';
+  var dl = '…….…/………..……/…………';
+  cv.mergeCells('A1:K1'); put(cv, 'A1', c.title1 || '', { bold: true, align: 'center' });
+  cv.mergeCells('A2:K2'); put(cv, 'A2', c.title2 || '', { bold: true, align: 'center' });
+  put(cv, 'H3', 'ใบเบิกเลขที่', { align: 'center' });
+  put(cv, 'I3', d.docNo ? (Number(d.docNo) || d.docNo) : '', { align: 'center' });
+  put(cv, 'J3', '/', { align: 'center' });
+  put(cv, 'K3', m.fy ? (Number(m.fy) || m.fy) : '', { align: 'center' });
+  cv.mergeCells('H4:K4'); put(cv, 'H4', 'วันที่ ' + (d.docDate || '................................................'));
+  put(cv, 'A5', m.fromLine);
+  put(cv, 'A6', 'ถึง ' + m.toOrg);
+  put(cv, 'B8', 'ข้าพเจ้า ' + (c.requesterName || '..............................'));
+  put(cv, 'E8', 'ตำแหน่ง ' + (c.requesterPos || '..............................') + (m.fromShort ? ' ' + m.fromShort : ''));
+  put(cv, 'A9', 'อำเภอ'); put(cv, 'B9', c.district || '................');
+  put(cv, 'D9', 'จังหวัด' + (c.province || '................') + ' ขอเบิกเวชภัณฑ์ตามรายการที่แนบมาพร้อมนี้ เพื่อใช้ในการบริการ');
+  put(cv, 'A10', 'รักษาพยาบาลผู้เจ็บป่วยที่มารับบริการที่โรงพยาบาลส่งเสริมสุขภาพตำบลต่อไป');
+  put(cv, 'B11', 'วงเงินที่เบิกในครั้งนี้');
+  put(cv, 'E11', { formula: LIST + 'E' + sumRow, result: m.total }, { fmt: '#,##0.00' });
+  put(cv, 'F11', 'บาท'); put(cv, 'G11', 'จำนวน');
+  put(cv, 'H11', { formula: LIST + 'E' + cntRow, result: m.count }, { align: 'center' });
+  put(cv, 'I11', 'รายการ');
+  put(cv, 'B12', 'ต้องการมารับเวชภัณฑ์ตามใบเบิกในวันที่');
+  put(cv, 'F12', d.pickupDate || '......................................');
+  put(cv, 'B13', 'ผู้มารับเวชภัณฑ์ดังกล่าว คือ');
+  put(cv, 'F13', c.receiverName || '......................................');
+  /* ช่องลงนาม ซ้าย A:E ขวา G:K */
+  function sign(row, side, lines) {
+    var span = side === 'L' ? ['A', 'E'] : ['G', 'K'];
+    lines.forEach(function (t, k) {
+      if (t === null) return;
+      cv.mergeCells(span[0] + (row + k) + ':' + span[1] + (row + k));
+      put(cv, span[0] + (row + k), t, { align: 'center' });
+    });
+  }
+  function nm(v) { return '( ' + (v || '..............................') + ' )'; }
+  function ps(v) { return 'ตำแหน่ง ' + (v || '..............................'); }
+  sign(15, 'L', ['ลงชื่อ' + dots + 'ผู้เบิก', nm(c.requesterName), ps(c.requesterPos), dl]);
+  sign(15, 'R', ['ลงชื่อ' + dots + 'ผู้อนุมัติจ่าย', nm(c.issuerName), ps(c.issuerPos), dl]);
+  sign(20, 'L', ['ลงชื่อ' + dots + 'ผู้อนุมัติเบิก', nm(c.approverName), ps(c.approverPos), dl]);
+  sign(20, 'R', ['ลงชื่อ' + dots, nm(c.pharmHeadName), ps(c.pharmHeadPos), dl]);
+  sign(25, 'L', ['ได้รับเวชภัณฑ์ถูกต้องครบถ้วนเรียบร้อยแล้ว', 'ลงชื่อ' + dots + 'ผู้รับเวชภัณฑ์', nm(c.receiverName), ps(c.receiverPos), dl]);
+  sign(25, 'R', [null, 'ลงชื่อ' + dots, nm(c.storeHeadName), ps(c.storeHeadPos), dl]);
+  put(cv, 'A32', 'หมายเหตุ : ', { bold: true });
+  put(cv, 'C32', 'รวมจำนวนรายการที่เบิก');
+  put(cv, 'F32', { formula: 'H11', result: m.count }, { align: 'center' }); put(cv, 'H32', 'รายการ');
+  put(cv, 'C33', 'ใบเบิกเวชภัณฑ์นี้คิดเป็นมูลค่า');
+  put(cv, 'F33', { formula: 'E11', result: m.total }, { align: 'center', fmt: '#,##0.00' }); put(cv, 'H33', 'บาท');
+  put(cv, 'C34', '(' + bahtText(m.total) + ')');
+  for (var cr = 1; cr <= 34; cr++) cv.getRow(cr).height = cr <= 2 ? 27 : 21;
+  a4(cv, { fitToHeight: 1 });
+  cv.pageSetup.printArea = 'A1:K34';
+
+  /* ===== บริหารยาใกล้หมดอายุ ===== */
+  setCols(ex, [6.4, 36, 14, 13, 24, 20]);
+  ex.mergeCells('A1:F1');
+  put(ex, 'A1', 'การบริหารยาใกล้หมดอายุ/ยาที่มีอัตราการใช้น้อย' + (m.fromShort ? ' — ' + m.fromShort : ''), { bold: true, align: 'center' });
+  ['ที่', 'รายการ', 'Lot.number', 'วันหมดอายุ', 'จำนวน', 'การจัดการ'].forEach(function (h, i) {
+    put(ex, 'ABCDEF'.charAt(i) + '2', h, { bold: true, align: 'center', border: box });
+  });
+  var er = 3;
+  var nRows = Math.max(m.expiry.length, 12);
+  for (var i = 0; i < nRows; i++) {
+    var x = m.expiry[i];
+    put(ex, 'A' + er, x ? i + 1 : '', { align: 'center', border: box });
+    put(ex, 'B' + er, x ? x.name : '', { border: box });
+    put(ex, 'C' + er, x ? x.lotNo : '', { align: 'center', border: box });
+    put(ex, 'D' + er, x ? x.exp : '', { align: 'center', border: box });
+    put(ex, 'E' + er, x ? x.qtyText : '', { align: 'right', border: box });
+    put(ex, 'F' + er, x && x.expired ? 'หมดอายุแล้ว' : '', { border: box });
+    ex.getRow(er).height = 24;
+    er++;
+  }
+  er++;
+  var Y = 'FFFFFF99';
+  ex.mergeCells('B' + er + ':F' + er);
+  put(ex, 'B' + er, 'แนวทางการจัดการยาใกล้หมดอายุ/อัตราการใช้น้อย', { bold: true, fill: Y }); er++;
+  [[1, 'ตรวจสอบรายการยาและทำรายงาน ยาและเวชภัณฑ์ที่มีอายุน้อยกว่า 7 เดือน นับจากวันหมดอายุที่ระบุข้างกล่อง'],
+   [2, 'บริหารจัดการโดย'], ['', '2.1 ส่งคืนงานคลังเวชภัณฑ์ ' + m.toOrg], ['', '2.2 ให้หน่วยงานอื่นช่วยใช้']].forEach(function (t) {
+    put(ex, 'A' + er, t[0], { align: 'center', fill: Y, valign: 'top' });
+    ex.mergeCells('B' + er + ':F' + er);
+    put(ex, 'B' + er, t[1], { fill: Y, wrap: true, valign: 'top' });
+    ex.getRow(er).height = t[0] === 1 ? 44 : 24;
+    er++;
+  });
+  a4(ex);
+
+  /* ===== วัคซีน (แบบฟอร์ม ว.3/1) ===== */
+  setCols(vc, [0.4, 14, 34, 8.7, 8.6, 9, 8.3, 9.6, 9.5, 11.4, 2]);
+  var V = { size: 14 };
+  var VAC_FMT = '#,##0;-#,##0;"-"';   /* ศูนย์แสดงเป็น - เหมือนต้นฉบับ */
+  function vp(addr, v, st) { return put(vc, addr, v, Object.assign({}, V, st || {})); }
+  vp('G1', 'แบบฟอร์ม ว.3/1 (ปี 2569)');
+  vp('B2', 'ที่ ………………………………..');
+  vc.mergeCells('F2:J2'); vp('F2', 'หน่วยบริการ (รพ.สต./ฝ่าย) ' + (m.fromShort || '.........................'));
+  vc.mergeCells('F3:J3'); vp('F3', 'วันที่ ...........เดือน…........พ.ศ….....');
+  vc.mergeCells('B4:E4'); vp('B4', 'เรื่อง ขอเบิกวัคซีนในงานสร้างเสริมภูมิคุ้มกันโรค');
+  vc.mergeCells('B5:E5'); vp('B5', 'เรียน ผู้อำนวยการ' + (m.toOrg || '...........................'));
+  vc.mergeCells('C6:J6'); vp('C6', 'หน่วยบริการ (รพ.สต./ฝ่าย) ' + (m.fromShort || '..............................') + ' ขอเบิกวัคซีนต่างๆ ดังนี้');
+  var vh = { align: 'center', wrap: true, border: box };
+  vc.mergeCells('B7:B9'); vp('B7', 'กลุ่ม\nเป้าหมาย', vh);
+  vc.mergeCells('C7:C9'); vp('C7', 'วัคซีน', vh);
+  vc.mergeCells('D7:G7'); vp('D7', 'ข้อมูลการเบิกวัคซีน เดือน..............', vh);
+  vc.mergeCells('H7:J7'); vp('H7', 'ผลการให้วัคซีนเดือน................ ที่ผ่านมา', vh);
+  vc.mergeCells('D8:D9'); vp('D8', 'เป้าหมาย\n(คน)', vh);
+  vc.mergeCells('E8:G8'); vp('E8', 'จำนวนวัคซีน (ขวด/หลอด)', vh);
+  vc.mergeCells('H8:H9'); vp('H8', 'จำนวนผู้รับบริการ (คน)', vh);
+  vc.mergeCells('I8:I9'); vp('I8', 'จำนวนวัคซีน\nที่เปิดใช้\n(ขวด/หลอด)', vh);
+  vc.mergeCells('J8:J9'); vp('J8', 'อัตราสูญเสีย\n(ร้อยละ)', vh);
+  vp('E9', 'ที่ต้องการใช้', vh); vp('F9', 'ยอดคงเหลือ\nยกมา', vh); vp('G9', 'ที่ขอเบิก', vh);
+  var V0 = 10;
+  VAC_ROWS.forEach(function (v, k) {
+    var rr = V0 + k;
+    ['B', 'D', 'F', 'H', 'I'].forEach(function (col) { vp(col + rr, '', { border: box, align: 'center' }); });
+    vp('C' + rr, v[0], { border: box, wrap: true });
+    var jm = v[2] === 1 ? 'I' + rr : 'I' + rr + '*' + v[2];
+    if (v[1]) {
+      vp('E' + rr, { formula: 'ROUNDUP(D' + rr + v[1] + ',0)', result: 0 }, { border: box, align: 'center', fmt: VAC_FMT });
+      vp('G' + rr, { formula: 'IF(F' + rr + '-E' + rr + '>=0,0,((F' + rr + '-E' + rr + ')*(-1)))', result: 0 }, { border: box, align: 'center', fmt: VAC_FMT });
+    } else {
+      vp('E' + rr, '', { border: box });
+      vp('G' + rr, { formula: 'D' + rr + '-F' + rr, result: 0 }, { border: box, align: 'center', fmt: VAC_FMT });
+    }
+    vp('J' + rr, { formula: 'IF(I' + rr + '=0,"",(((' + jm + ')-H' + rr + ')/(' + jm + '))*100)', result: '' },
+      { border: box, align: 'center', fmt: '#,##0.0' });
+    vc.getRow(rr).height = v[0].length > 30 ? 36 : 19;
+  });
+  VAC_GROUPS.forEach(function (g) {
+    var a = V0 + g[0], b = V0 + g[1];
+    if (b > a) vc.mergeCells('B' + a + ':B' + b);
+    else if (g[2].length > 12) vc.getRow(a).height = 36;   /* กลุ่มแถวเดียวที่ชื่อยาว ต้องขึ้นสองบรรทัด */
+    vp('B' + a, g[2], { border: box, align: 'center', wrap: true });
+  });
+  var vEnd = V0 + VAC_ROWS.length;
+  vc.mergeCells('F' + (vEnd + 1) + ':J' + (vEnd + 1)); vp('F' + (vEnd + 1), 'ขอแสดงความนับถือ', { align: 'center' });
+  vc.mergeCells('F' + (vEnd + 3) + ':J' + (vEnd + 3)); vp('F' + (vEnd + 3), '(………......................…....)', { align: 'center' });
+  vc.mergeCells('F' + (vEnd + 4) + ':J' + (vEnd + 4)); vp('F' + (vEnd + 4), 'ตำแหน่ง ……...........................…….....', { align: 'center' });
+  [['หมายเหตุ หน่วยบริการประมาณการกลุ่มเป้าหมายในการเบิกตามชนิดและขนาดบรรจุตามที่คลังวัคซีนโรงพยาบาลได้รับการจัดสรร', 32],
+   ['  - อุณหภูมิของกระติกวัคซีนขณะรับวัคซีน...........................°C ผู้ตรวจสอบ...........................................', 19],
+   ['  - อุณหภูมิของกระติกวัคซีนเมื่อถึงหน่วยบริการ.................°C ผู้ตรวจสอบ...........................................', 19]].forEach(function (t, k) {
+    var rr = vEnd + 5 + k;
+    vc.mergeCells('B' + rr + ':J' + rr);
+    vp('B' + rr, t[0], { wrap: true });
+    vc.getRow(rr).height = t[1];
+  });
+  vc.getRow(7).height = 30; vc.getRow(9).height = 44; vc.getRow(8).height = 22;
+  a4(vc, { fitToHeight: 1 });
+  return wb;
+}
+
+/* ---------- พิมพ์ตามแบบฟอร์ม ---------- */
+var RQF_PRINT_CSS =
+  'body{font-family:"Sarabun","TH SarabunPSK","Tahoma",sans-serif;color:#000;margin:0;font-size:14px}' +
+  '.pg{page-break-after:always}.pg:last-child{page-break-after:auto}' +
+  '.rq-title{text-align:center;font-size:16px;font-weight:700;margin-bottom:6px}' +
+  '.rq-sub{text-align:center;font-size:13px;margin:-3px 0 6px}' +
+  '.rq-tbl{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}' +
+  '.rq-tbl th,.rq-tbl td{border:1px solid #000;padding:2px 4px;vertical-align:middle;word-wrap:break-word}' +
+  '.rq-tbl th{text-align:center;font-weight:700;background:#ccffcc;line-height:1.1}' +
+  '.rq-tbl .grp td{background:#ffcc99;font-weight:700;text-align:center}' +
+  '.rq-tbl .tot td{background:#ff8080;font-weight:700;text-align:center}' +
+  '.rq-tbl .c{text-align:center}.rq-tbl .r{text-align:right}.rq-tbl .b{font-weight:700}' +
+  'thead{display:table-header-group}tr{page-break-inside:avoid}' +
+  '.ex-guide{margin-top:14px;background:#ffff99;padding:6px 10px;border-top:2px solid #000;font-size:14px;line-height:1.6}' +
+  '.vc-tbl td,.vc-tbl th{font-size:12px;background:none;padding:1px 4px;line-height:1.05}' +
+  '.vc-page{zoom:.9}' +
+  '.vc-head{font-size:14px;line-height:1.45}' +
+  '.vc-sign{margin:6px 0 0 55%;text-align:center;font-size:14px;line-height:1.5}' +
+  '.vc-note{font-size:13px;line-height:1.5;margin-top:4px}' +
+  '*{-webkit-print-color-adjust:exact;print-color-adjust:exact}';
+
+function printReqForm() {
+  if (!REQ) { toast('สร้างร่างใบเบิก หรือเปิดใบที่บันทึกไว้ก่อน', 'warn'); return; }
+  Swal.fire({
+    title: 'พิมพ์ใบเบิกตามแบบฟอร์ม รพ.',
+    html: '<div style="text-align:left;font-size:.95rem;line-height:2">' +
+      '<label><input type="checkbox" id="rqp-cover" checked> ใบปะหน้า</label><br>' +
+      '<label><input type="checkbox" id="rqp-list" checked> รายการยาและเวชภัณฑ์</label>' +
+      '<div style="margin-left:24px"><label class="hint"><input type="checkbox" id="rqp-only"> พิมพ์เฉพาะแถวที่เบิก (ประหยัดกระดาษ)</label></div>' +
+      '<label><input type="checkbox" id="rqp-exp" checked> บริหารยาใกล้หมดอายุ</label><br>' +
+      '<label><input type="checkbox" id="rqp-vac"> แบบขอเบิกวัคซีน ว.3/1 (แบบเปล่า)</label></div>',
+    showCancelButton: true, confirmButtonText: '<i class="fas fa-print me-1"></i> พิมพ์', cancelButtonText: 'ยกเลิก',
+    confirmButtonColor: '#0d9488',
+    preConfirm: function () {
+      var o = {
+        cover: document.getElementById('rqp-cover').checked, list: document.getElementById('rqp-list').checked,
+        only: document.getElementById('rqp-only').checked, exp: document.getElementById('rqp-exp').checked,
+        vac: document.getElementById('rqp-vac').checked
+      };
+      if (!o.cover && !o.list && !o.exp && !o.vac) { Swal.showValidationMessage('เลือกอย่างน้อย 1 หน้า'); return false; }
+      return o;
+    }
+  }).then(function (r) {
+    if (!r.isConfirmed) return;
+    var w = window.open('', '_blank');
+    if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ กรุณาอนุญาต pop-up', 'warn'); return; }
+    w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>กำลังเตรียมใบเบิก...</title></head><body>กำลังเตรียมเอกสาร...</body></html>');
+    reqFormModel().then(function (m) {
+      var pages = [];
+      if (r.value.cover) pages.push('<div class="pg">' + reqCoverPrintHtml(m) + '</div>');
+      if (r.value.list) pages.push('<div class="pg">' + reqListPrintHtml(m, r.value.only) + '</div>');
+      if (r.value.exp) pages.push('<div class="pg">' + reqExpiryPrintHtml(m) + '</div>');
+      if (r.value.vac) pages.push('<div class="pg vc-page">' + reqVaccinePrintHtml(m) + '</div>');
+      w.document.open();
+      w.document.write('<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">' +
+        '<title>ใบเบิก ' + esc(REQ.periodLabel) + '</title><style>' +
+        '@page{size:A4 portrait;margin:12mm 12mm 12mm 14mm}' + printBaseCss() +
+        pskCss(CV_PRINT_CSS) + pskCss(RQF_PRINT_CSS) +
+        '</style></head><body>' + pages.join('') + '</body></html>');
+      w.document.close();
+      printWhenReady(w);
+    }).catch(function (e) { try { w.close(); } catch (x) { } alertError(e); });
+  });
+}
+
+function reqCoverPrintHtml(m) {
+  var d = JSON.parse(JSON.stringify(m.cv));
+  d.totalValue = m.total; d.lineCount = m.count; d.blank = false;
+  /* cf() เป็นช่องแก้บนจอ ในหน้าพิมพ์ปิดการแก้ไขและเส้นจุดออก */
+  return coverSheetHtml(d).replace(/ contenteditable="true"/g, '').replace(/ id="cover-sheet"/, '');
+}
+
+function reqListPrintHtml(m, only) {
+  var body = '';
+  m.groups.forEach(function (g) {
+    var rows = only ? g.rows.filter(function (x) { return x.qty > 0; }) : g.rows;
+    if (!rows.length) return;
+    if (g.name) body += '<tr class="grp"><td colspan="9">' + esc(g.name) + '</td></tr>';
+    rows.forEach(function (x) {
+      body += '<tr><td class="c b">' + esc(x.seq) + '</td><td>' + esc(x.name) + '</td>' +
+        '<td class="c">' + esc(x.size) + '</td><td class="r">' + (x.price ? baht(x.price) : '0.00') + '</td>' +
+        '<td class="r">' + nfq(x.rate) + '</td><td class="r">' + nfq(x.stock) + '</td>' +
+        '<td class="r b">' + nfq(x.qty) + '</td><td class="r">' + (x.qty ? baht(x.value) : '0.00') + '</td><td></td></tr>';
+    });
+  });
+  body += '<tr class="tot"><td colspan="4">รวมจำนวนรายการที่เบิก</td><td colspan="3">' + nf(m.count) + '</td><td colspan="2">รายการ</td></tr>' +
+    '<tr class="tot"><td colspan="4">รวมมูลค่า</td><td colspan="3">' + baht(m.total) + '</td><td colspan="2">บาท</td></tr>';
+  return '<div class="rq-title">' + esc(m.listTitle) + '</div>' +
+    '<div class="rq-sub">' + esc(m.fromShort) + ' · ' + esc(REQ.periodLabel) + ' · ' + esc(m.rateNote) + '</div>' +
+    '<table class="rq-tbl"><colgroup><col style="width:6%"><col style="width:33%"><col style="width:10%"><col style="width:9%">' +
+    '<col style="width:8.5%"><col style="width:7.5%"><col style="width:7.5%"><col style="width:10%"><col style="width:8.5%"></colgroup>' +
+    '<thead><tr><th>ลำดับ</th><th>รายการ</th><th>ขนาด<br>บรรจุ</th><th>ราคา<br>ต่อหน่วย</th><th>อัตรา<br>การใช้<br>ต่อเดือน</th>' +
+    '<th>ยอด<br>คงคลัง</th><th>จำนวน<br>เบิก</th><th>มูลค่า<br>การเบิก<br>(บาท)</th><th>หมาย<br>เหตุ</th></tr></thead>' +
+    '<tbody>' + body + '</tbody></table>';
+}
+
+function reqExpiryPrintHtml(m) {
+  var n = Math.max(m.expiry.length, 12), rows = '';
+  for (var i = 0; i < n; i++) {
+    var x = m.expiry[i];
+    rows += x
+      ? '<tr><td class="c">' + (i + 1) + '</td><td>' + esc(x.name) + '</td><td class="c">' + esc(x.lotNo) + '</td>' +
+        '<td class="c">' + esc(x.exp) + '</td><td class="r">' + esc(x.qtyText) + '</td><td>' + (x.expired ? 'หมดอายุแล้ว' : '') + '</td></tr>'
+      : '<tr><td style="height:24px"></td><td></td><td></td><td></td><td></td><td></td></tr>';
+  }
+  return '<div class="rq-title">การบริหารยาใกล้หมดอายุ/ยาที่มีอัตราการใช้น้อย</div>' +
+    '<div class="rq-sub">' + esc(m.fromShort) + ' · ข้อมูล ณ ' + esc(reqDateBE(todayISO())) + '</div>' +
+    '<table class="rq-tbl"><colgroup><col style="width:6%"><col style="width:33%"><col style="width:13%">' +
+    '<col style="width:12%"><col style="width:22%"><col style="width:14%"></colgroup>' +
+    '<thead><tr><th>ที่</th><th>รายการ</th><th>Lot.number</th><th>วันหมดอายุ</th><th>จำนวน</th><th>การจัดการ</th></tr></thead>' +
+    '<tbody>' + rows + '</tbody></table>' +
+    '<div class="ex-guide"><b>แนวทางการจัดการยาใกล้หมดอายุ/อัตราการใช้น้อย</b><br>' +
+    '1. ตรวจสอบรายการยาและทำรายงาน ยาและเวชภัณฑ์ที่มีอายุน้อยกว่า 7 เดือน นับจากวันหมดอายุที่ระบุข้างกล่อง<br>' +
+    '2. บริหารจัดการโดย<br>&nbsp;&nbsp;&nbsp;&nbsp;2.1 ส่งคืนงานคลังเวชภัณฑ์ ' + esc(m.toOrg) + '<br>' +
+    '&nbsp;&nbsp;&nbsp;&nbsp;2.2 ให้หน่วยงานอื่นช่วยใช้</div>';
+}
+
+function reqVaccinePrintHtml(m) {
+  var grpAt = {};
+  VAC_GROUPS.forEach(function (g) { grpAt[g[0]] = g; });
+  var covered = {};
+  VAC_GROUPS.forEach(function (g) { for (var k = g[0]; k <= g[1]; k++) covered[k] = true; });
+  var rows = VAC_ROWS.map(function (v, k) {
+    var g = grpAt[k], gcell = '';
+    if (g) gcell = '<td class="c" rowspan="' + (g[1] - g[0] + 1) + '">' + esc(g[2]).replace(/\n/g, '<br>') + '</td>';
+    else if (!covered[k]) gcell = '<td></td>';
+    return '<tr>' + gcell + '<td>' + esc(v[0]) + '</td>' + '<td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>';
+  }).join('');
+  return '<div style="text-align:right;font-size:13px">แบบฟอร์ม ว.3/1 (ปี 2569)</div>' +
+    '<div class="vc-head"><div style="display:flex;justify-content:space-between"><span>ที่ ………………………………..</span>' +
+    '<span>หน่วยบริการ (รพ.สต./ฝ่าย) ' + esc(m.fromShort || '.........................') + '</span></div>' +
+    '<div style="text-align:right">วันที่ ...........เดือน…........พ.ศ….....</div>' +
+    '<div>เรื่อง ขอเบิกวัคซีนในงานสร้างเสริมภูมิคุ้มกันโรค</div>' +
+    '<div>เรียน ผู้อำนวยการ' + esc(m.toOrg || '...........................') + '</div>' +
+    '<div style="text-indent:60px">หน่วยบริการ (รพ.สต./ฝ่าย) ' + esc(m.fromShort || '..............................') + ' ขอเบิกวัคซีนต่างๆ ดังนี้</div></div>' +
+    '<table class="rq-tbl vc-tbl"><colgroup><col style="width:11%"><col style="width:29%"><col style="width:8%"><col style="width:8.5%">' +
+    '<col style="width:8.5%"><col style="width:8%"><col style="width:9%"><col style="width:9%"><col style="width:9%"></colgroup>' +
+    '<thead><tr><th rowspan="3">กลุ่ม<br>เป้าหมาย</th><th rowspan="3">วัคซีน</th><th colspan="4">ข้อมูลการเบิกวัคซีน เดือน..............</th>' +
+    '<th colspan="3">ผลการให้วัคซีนเดือน........ ที่ผ่านมา</th></tr>' +
+    '<tr><th rowspan="2">เป้าหมาย<br>(คน)</th><th colspan="3">จำนวนวัคซีน (ขวด/หลอด)</th><th rowspan="2">จำนวนผู้รับ<br>บริการ (คน)</th>' +
+    '<th rowspan="2">จำนวนวัคซีน<br>ที่เปิดใช้<br>(ขวด/หลอด)</th><th rowspan="2">อัตราสูญเสีย<br>(ร้อยละ)</th></tr>' +
+    '<tr><th>ที่ต้องการใช้</th><th>ยอดคงเหลือ<br>ยกมา</th><th>ที่ขอเบิก</th></tr></thead>' +
+    '<tbody>' + rows + '</tbody></table>' +
+    '<div class="vc-sign">ขอแสดงความนับถือ<br><br>(………......................…....)<br>ตำแหน่ง ……...........................…….....</div>' +
+    '<div class="vc-note">หมายเหตุ หน่วยบริการประมาณการกลุ่มเป้าหมายในการเบิกตามชนิดและขนาดบรรจุตามที่คลังวัคซีนโรงพยาบาลได้รับการจัดสรร<br>' +
+    '&nbsp;&nbsp;- อุณหภูมิของกระติกวัคซีนขณะรับวัคซีน...........................°C ผู้ตรวจสอบ...........................................<br>' +
+    '&nbsp;&nbsp;- อุณหภูมิของกระติกวัคซีนเมื่อถึงหน่วยบริการ.................°C ผู้ตรวจสอบ...........................................</div>';
+}
+
+/* ===================== เปิดดู / แก้ไข / ลบ ใบเบิกที่บันทึกไว้ (CF-0.2.10) =====================
+ * เปิดดูได้ทุกสถานะ · แก้ไข/ลบได้เฉพาะใบที่ยังไม่ได้รับของ (รับของแล้วผูกกับชุดรับเข้า)
+ * แก้ไข = คำนวณร่างของรอบเดิมใหม่ (ยอดใช้/คงเหลือปัจจุบัน) แล้วเติมจำนวนเบิกที่บันทึกไว้ บันทึกทับเลขที่เดิม */
+var REQ_LOCKED = 'รับของแล้ว';
+
+function viewRequisition(reqNo) {
+  veil(true, 'กำลังเปิดใบเบิก ' + reqNo);
+  call('getRequisitionDetail', reqNo).then(function (d) {
+    veil(false);
+    var h = d.head, locked = h.status === REQ_LOCKED, total = 0, savedPrice = 0;
+    var rows = d.lines.map(function (l) {
+      var it = itemById(l.itemId) || {};
+      var reg = Number(it.packSize) || 1, sz = l.unitSize > 0 ? l.unitSize : reg;
+      /* ราคาที่บันทึกไว้กับใบเบิก (CF-0.2.14) ก่อน — ใบเก่าคิดจากทะเบียน */
+      var price = Number(l.unitPrice) > 0 ? Number(l.unitPrice)
+        : (Number(it.costPack) > 0 ? Number(it.costPack) / reg * sz
+          : (Number(it.costBase) > 0 ? Number(it.costBase) * sz : (Number(it.centralPrice) || 0) / reg * sz));
+      if (Number(l.unitPrice) > 0) savedPrice++;
+      var v = Math.round(price * l.request * 100) / 100; total += v;
+      return '<tr><td class="num hint">' + esc(l.seq || '') + '</td><td>' + esc(l.centralName) +
+        '<div class="hint">' + esc(l.sizeText) + '</div></td>' +
+        '<td class="num"><b>' + nfq(l.request) + '</b> ' + esc(l.packUnit) + '</td>' +
+        '<td class="num">' + (v ? baht(v) : '<span class="hint">—</span>') + '</td></tr>';
+    }).join('');
+    Swal.fire({
+      title: 'ใบเบิก ' + esc(h.reqNo),
+      width: 760, confirmButtonColor: '#3b82f6',
+      html: '<div style="text-align:left">' +
+        '<div class="hint mb-2">รอบ ' + esc(h.periodLabel) + ' · วันที่ ' + esc(dmyBE(h.docDate)) +
+        ' · สถานะ <b>' + esc(h.status) + '</b> · ผู้จัดทำ ' + esc(h.by) + '</div>' +
+        '<div class="tbl-wrap" style="max-height:52vh;overflow:auto"><table class="tbl tbl-compact"><thead><tr>' +
+        '<th class="num">ลำดับ</th><th>รายการ</th><th class="num">จำนวนเบิก</th><th class="num">มูลค่าโดยประมาณ</th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="4" class="hint">ไม่มีรายการ</td></tr>') + '</tbody></table></div>' +
+        '<div class="mt-2">รวม <b>' + nf(d.lines.length) + '</b> รายการ · มูลค่าโดยประมาณ <b>' + baht(total) + '</b> บาท ' +
+        '<span class="hint">(' + (savedPrice === d.lines.length && savedPrice ? 'ราคาที่บันทึกไว้กับใบเบิก'
+          : (savedPrice ? 'ราคาที่บันทึกไว้กับใบเบิก ' + nf(savedPrice) + ' รายการ ที่เหลือใช้ราคาปัจจุบันในทะเบียน' : 'ราคาปัจจุบันในทะเบียนยา')) + ')</span></div>' +
+        (locked ? '<div class="info-box mt-2"><i class="fas fa-lock me-1"></i> รับของแล้ว — แก้ไขหรือลบไม่ได้ ' +
+          'ส่งออก/พิมพ์ตามแบบฟอร์มได้จากปุ่ม <b>เปิดในตาราง</b></div>' : '') +
+        '</div>',
+      showDenyButton: true, denyButtonText: locked ? '<i class="fas fa-table me-1"></i> เปิดในตาราง (ดูอย่างเดียว)' : '<i class="fas fa-pen me-1"></i> แก้ไข',
+      denyButtonColor: '#0d9488', confirmButtonText: 'ปิด'
+    }).then(function (r) { if (r.isDenied) editRequisition(reqNo); });
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/** เปิดใบเบิกเดิมกลับเข้าตารางร่าง — ใบที่รับของแล้วเปิดแบบดูอย่างเดียว (ส่งออก/พิมพ์ได้ บันทึกไม่ได้) */
+function editRequisition(reqNo) {
+  veil(true, 'กำลังเปิดใบเบิก ' + reqNo, 'คำนวณยอดใช้และคงเหลือของรอบนั้นใหม่');
+  var detail;
+  call('getRequisitionDetail', reqNo).then(function (d) {
+    detail = d;
+    var h = d.head;
+    document.getElementById('req-year').value = h.fiscalYear || fiscalYearNow();
+    return loadReqRounds(true).then(function () {
+      var sel = document.getElementById('req-round');
+      sel.value = h.round && sel.querySelector('option[value="' + h.round + '"]') ? String(h.round) : '0';
+      document.getElementById('req-from').value = h.fromMonth;
+      document.getElementById('req-to').value = h.toMonth;
+      return call('buildRequisitionDraft', { fiscalYear: h.fiscalYear, fromMonth: h.fromMonth, toMonth: h.toMonth });
+    });
+  }).then(function (dr) {
+    var h = detail.head;
+    REQ = dr;
+    REQ_BASIS = dr.defaultBasis || 'smart';
+    /* แปลงผ่านหน่วยย่อย: ใบที่บันทึกก่อน CF-0.2.13 (unitSize ว่าง) จำนวนเป็นหน่วยใหญ่ตามทะเบียน */
+    var wantBase = {}, savedPrice = {};
+    detail.lines.forEach(function (l) {
+      var it = itemById(l.itemId) || {};
+      var sz = l.unitSize > 0 ? l.unitSize : (Number(it.packSize) || 1);
+      wantBase[l.itemId] = (wantBase[l.itemId] || 0) + Number(l.request || 0) * sz;
+      /* ราคาที่บันทึกไว้ (CF-0.2.14) — เก็บเป็นราคาต่อหน่วยย่อย แล้วแปลงกลับเป็นหน่วยของแถว */
+      if (Number(l.unitPrice) > 0) savedPrice[l.itemId] = { perBase: Number(l.unitPrice) / sz, src: l.priceSource || 'บันทึกไว้กับใบเบิก' };
+    });
+    var hit = {};
+    REQ.lines.forEach(function (l) {
+      if (wantBase[l.itemId] > 0) {
+        var q = wantBase[l.itemId] / (l.hospSize || l.packSize || 1);
+        l.request = Math.round(q * 100) / 100; hit[l.itemId] = true;
+      } else l.request = '';
+      var sp = savedPrice[l.itemId];
+      if (sp) {
+        l.unitPrice = Math.round(sp.perBase * (l.hospSize || l.packSize || 1) * 10000) / 10000;
+        l.priceSource = sp.src;
+        l.priceFromFile = sp.src === REQ_FILE_SRC;
+      }
+    });
+    REQ.reqNo = h.reqNo; REQ.status = h.status; REQ.docDate = h.docDate; REQ.note = h.note;
+    REQ.locked = h.status === REQ_LOCKED;
+    REQ.lostLines = detail.lines.filter(function (l) { return !hit[l.itemId]; });
+    veil(false);
+    renderRequisitionDraft();
+    reqSubTab('list');
+    var cs = document.getElementById('cover-req');
+    if (cs) { loadCoverOptions().then(function () { cs.value = h.reqNo; loadCover(); }); }
+    document.getElementById('req-subtabs').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    toast(REQ.locked ? 'เปิดใบเบิก ' + h.reqNo + ' แบบดูอย่างเดียว' : 'เปิดใบเบิก ' + h.reqNo + ' แล้ว — แก้จำนวนแล้วกดบันทึกใบเบิกเพื่อบันทึกทับ', 'info');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+/** แถบบอกว่ากำลังแก้ใบไหน + ปิดช่องกรอกเมื่อดูอย่างเดียว */
+function renderReqEditBanner() {
+  var host = document.getElementById('req-edit-banner');
+  if (!host || !REQ) return;
+  if (!REQ.reqNo) { host.innerHTML = ''; return; }
+  var lost = REQ.lostLines || [];
+  host.innerHTML = '<div class="' + (REQ.locked ? 'info-box' : 'note-box') + ' mb-3">' +
+    '<i class="fas ' + (REQ.locked ? 'fa-lock' : 'fa-pen') + ' me-1"></i> ' +
+    (REQ.locked
+      ? 'กำลังดูใบเบิก <b>' + esc(REQ.reqNo) + '</b> (รับของแล้ว) — ส่งออก/พิมพ์ได้ แต่แก้ไขไม่ได้'
+      : 'กำลังแก้ใบเบิก <b>' + esc(REQ.reqNo) + '</b> สถานะ ' + esc(REQ.status || 'ร่าง') +
+        ' — กด <b>บันทึกใบเบิก</b> เพื่อบันทึกทับเลขที่เดิม') +
+    ' · <a href="#" onclick="reqStartNew();return false">เริ่มร่างใบใหม่</a>' +
+    (lost.length ? '<div class="mt-1 text-danger">มี ' + nf(lost.length) + ' รายการในใบเดิมที่ไม่อยู่ในบัญชีส่วนกลางปีนี้แล้ว: ' +
+      esc(lost.map(function (l) { return l.centralName + ' ' + nfq(l.request) + ' ' + l.packUnit; }).join(', ')) +
+      (REQ.locked ? '' : ' — ถ้าบันทึกทับ รายการเหล่านี้จะหายไป') + '</div>' : '') +
+    '</div>';
+  if (REQ.locked) {
+    document.querySelectorAll('#req-lines input.grid-input').forEach(function (el) { el.disabled = true; });
+  }
+}
+
+function reqStartNew() {
+  if (!REQ) return;
+  REQ.reqNo = ''; REQ.status = ''; REQ.docDate = ''; REQ.note = ''; REQ.locked = false; REQ.lostLines = [];
+  renderRequisitionDraft();
+  var cs = document.getElementById('cover-req');
+  if (cs) { cs.value = ''; loadCover(); }
+  toast('เริ่มร่างใหม่ — จำนวนที่กรอกยังอยู่ บันทึกแล้วจะได้เลขที่ใหม่', 'info');
+}
+
+function deleteRequisitionAsk(reqNo) {
+  confirmBox('ลบใบเบิก ' + esc(reqNo) + '?',
+    'ลบทั้งรายการเบิกและใบปะหน้าของใบนี้ <b>กู้คืนไม่ได้</b>' +
+    '<div class="hint mt-2">ถ้าแค่ไม่ใช้แล้วแต่อยากเก็บประวัติ ให้เปลี่ยนสถานะเป็น "ยกเลิก" แทน</div>',
+    'ลบใบเบิก', '#dc2626').then(function (ok) {
+      if (!ok) return;
+      veil(true, 'กำลังลบใบเบิก ' + reqNo);
+      call('deleteRequisition', reqNo, APP.user.username).then(function (msg) {
+        veil(false); toast(msg, 'success');
+        if (REQ && REQ.reqNo === reqNo) reqStartNew();
+        call('getRequisitions', 50).then(renderRequisitionHistory);
+        loadCoverOptions();
+      }).catch(function (e) { veil(false); alertError(e); });
+    });
 }
 
 function renderRequisitionHistory(list) {
+  var cnt = document.getElementById('req-saved-count');
+  if (cnt) { cnt.textContent = list && list.length ? nf(list.length) : ''; cnt.style.display = list && list.length ? '' : 'none'; }
   document.getElementById('req-history').innerHTML = (list && list.length) ? (
     '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
     '<th>เลขที่</th><th>รอบ</th><th>วันที่</th><th class="num">รายการ</th><th>สถานะ</th><th>ผู้จัดทำ</th><th></th>' +
     '</tr></thead><tbody>' + list.map(function (r) {
       var st = { 'ร่าง': 'p-mute', 'ส่งแล้ว': 'p-info', 'รับของแล้ว': 'p-ok', 'ยกเลิก': 'p-bad', 'ย้อนหลัง': 'p-violet' }[r.status] || 'p-mute';
       return '<tr><td class="fw-semibold">' + esc(r.reqNo) + '</td>' +
-        '<td>' + esc(r.periodLabel) + '</td><td>' + esc(r.docDate) + '</td>' +
+        '<td>' + esc(r.periodLabel) + '</td><td>' + esc(dmyBE(r.docDate)) + '</td>' +
         '<td class="num">' + nf(r.count) + '</td>' +
         '<td><span class="pill ' + st + '">' + esc(r.status) + '</span></td>' +
         '<td>' + esc(r.by) + '</td>' +
         '<td class="text-end"><div class="d-flex gap-1 justify-content-end">' +
+        '<button class="btn btn-sm btn-soft" onclick="viewRequisition(\'' + esc(r.reqNo) + '\')" title="เปิดดู"><i class="fas fa-eye"></i></button>' +
+        (r.status === REQ_LOCKED ? '' :
+          '<button class="btn btn-sm btn-soft" onclick="editRequisition(\'' + esc(r.reqNo) + '\')" title="แก้ไข — เปิดกลับเข้าตารางร่างใบเบิก"><i class="fas fa-pen"></i></button>' +
+          '<button class="btn btn-sm btn-soft text-danger" onclick="deleteRequisitionAsk(\'' + esc(r.reqNo) + '\')" title="ลบใบเบิก"><i class="fas fa-trash"></i></button>') +
         '<button class="btn btn-sm btn-soft" onclick="changeReqStatus(\'' + esc(r.reqNo) + '\')" title="เปลี่ยนสถานะ"><i class="fas fa-flag"></i></button>' +
         '<button class="btn btn-sm btn-teal" onclick="makeInFromReq(\'' + esc(r.reqNo) + '\')" title="สร้างชุดรับเข้าจากใบเบิกนี้"><i class="fas fa-arrow-down"></i></button>' +
         '</div></td></tr>';
@@ -947,7 +1905,10 @@ function makeInFromReq(reqNo) {
         return {
           itemId: r.itemId, lotNo: '', expDate: '', qty: '', unitMode: 'pack',
           costPack: r.costPack || '', note: r.note, systemQty: 0, actual: '',
-          requested: r.qty, packUnit: it.packUnit || '', packSize: it.packSize || '', updatePackSize: false
+          costAuto: Number(r.costPack) > 0 && !(Number(r.reqPrice) > 0), costBaseline: Number(r.costPack) > 0 ? r.costPack : '',
+          /* ราคาในใบเบิก (CF-0.2.14) — ตรวจกับราคาในใบจ่ายจริงก่อนบันทึก */
+          reqPrice: Number(r.reqPrice) > 0 ? Number(r.reqPrice) : '', reqSize: r.reqSize || r.packSize || '', reqPriceSource: r.reqPriceSource || '',
+          requested: r.qty, packUnit: r.packUnit || it.packUnit || '', packSize: r.packSize || it.packSize || '', updatePackSize: false
         };
       });
       veil(false);
@@ -2187,6 +3148,7 @@ function loadCover() {
   host.innerHTML = '<div class="insight-loading"><span class="spin-sm"></span> กำลังเตรียมใบปะหน้า...</div>';
   call('getCoverSheet', reqNo).then(function (d) {
     COVER = d;
+    COVER.docDate = dmyBE(COVER.docDate);
     /* ถ้าเลือก "ร่างที่กำลังทำอยู่" ให้ดึงยอดจากตารางบนหน้าจอ */
     if (!reqNo && typeof REQ === 'object' && REQ && REQ.lines) {
       var n = 0, v = 0;
@@ -2196,7 +3158,7 @@ function loadCover() {
       });
       COVER.lineCount = n;
       COVER.totalValue = Math.round(v * 100) / 100;
-      if (REQ.round) COVER.docNo = String(REQ.round);
+      if (reqRoundNo()) COVER.docNo = String(reqRoundNo());
       if (REQ.fiscalYear) COVER.fiscalYear = REQ.fiscalYear;
     }
     renderCover();
@@ -2270,7 +3232,10 @@ function coverSheetHtml(d) {
     '</div>' +
 
     '<div class="cv-note">หมายเหตุ : รวมจำนวนรายการที่เบิก ' +
-    cf('lineCount2', bv(nf(d.lineCount)), { w: '50px', cls: 'num', ph: '0' }) + ' รายการ</div>' +
+    cf('lineCount2', bv(nf(d.lineCount)), { w: '50px', cls: 'num', ph: '0' }) + ' รายการ' +
+    '<br><span style="padding-left:5.4em">ใบเบิกเวชภัณฑ์นี้คิดเป็นมูลค่า ' +
+    (d.blank ? dotLine() : baht(d.totalValue)) + ' บาท</span>' +
+    '<br><span style="padding-left:5.4em">(' + (d.blank ? dotLine() + dotLine() : esc(bahtText(d.totalValue))) + ')</span></div>' +
 
     '</div>';
 }

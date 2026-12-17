@@ -19,7 +19,7 @@ import {
 } from './items.js';
 import { commitItemSheet, getAuditItemsData, getItemTemplateData, matchAgainstRegistry, previewItemSheet } from './match.js';
 import {
-  buildInDraftFromRequisition, buildRequisitionDraft, getCoverSheet, getRequisitionDetail, getRequisitions,
+  buildInDraftFromRequisition, buildRequisitionDraft, deleteRequisition, getCoverSheet, getRequisitionDetail, getRequisitions,
   getSuggestedRounds, importRoundSheet, previewRoundSheet, saveCoverDefaults, saveCoverSheet, saveRequisition, setRequisitionStatus
 } from './central.js';
 import {
@@ -93,7 +93,7 @@ export const AUTH_API = {
   matchAgainstRegistry, getAuditItemsData, getItemTemplateData, previewItemSheet, commitItemSheet,
 
   /* Central.gs */
-  getSuggestedRounds, buildRequisitionDraft, saveRequisition, getRequisitions, getRequisitionDetail, setRequisitionStatus,
+  getSuggestedRounds, buildRequisitionDraft, saveRequisition, getRequisitions, getRequisitionDetail, setRequisitionStatus, deleteRequisition,
   buildInDraftFromRequisition, previewRoundSheet, importRoundSheet, getCoverSheet, saveCoverSheet, saveCoverDefaults,
 
   /* Stock.gs — บันทึก 4 โหมด ยกเลิกชุด แก้ไขรายการ · Stock Card: เซิร์ฟเวอร์ส่งข้อมูลดิบ เบราว์เซอร์คำนวณ (รูปแบบรายงานหนัก)

@@ -1330,6 +1330,17 @@ table.rb-tbl{width:100%;border-collapse:collapse;font-size:.84rem;min-width:760p
 .seg-wide{display:flex;width:100%}
 .seg-wide .seg-btn{flex:1 1 0;padding:10px 14px;font-size:.88rem}
 
+/* ===================== แบบฟอร์มวัคซีน ว.3/1 บนจอ (แท็บย่อยใบเบิก) ===================== */
+.req-form-view{max-width:900px;margin:0 auto;font-size:.86rem;color:var(--ink)}
+.req-form-view .rq-tbl{width:100%;border-collapse:collapse;table-layout:fixed}
+.req-form-view .rq-tbl th,.req-form-view .rq-tbl td{border:1px solid var(--ink-3,#94a3b8);padding:3px 6px;vertical-align:middle}
+.req-form-view .rq-tbl th{text-align:center;font-weight:700;background:var(--surface-2)}
+.req-form-view .rq-tbl tbody td{height:24px}
+.req-form-view .c{text-align:center}
+.req-form-view .vc-head{line-height:1.7;margin-bottom:6px}
+.req-form-view .vc-sign{margin:12px 0 0 55%;text-align:center;line-height:1.7}
+.req-form-view .vc-note{margin-top:8px;line-height:1.7;color:var(--ink-2)}
+
 /* ===================== รายงานยอดคงเหลือแยก Lot =====================
  * หนึ่ง tbody ต่อยาหนึ่งตัว สลับสีทีละกลุ่มแทนสลับทีละแถว
  * เพราะช่องที่ผสานไว้ (rowspan) จะดูขาดเป็นท่อน ๆ ถ้าแถวในกลุ่มเดียวกันสีไม่เหมือนกัน
@@ -2348,4 +2359,73 @@ body.booting::before { content: ''; position: fixed; top: 0; left: -40%; width: 
 .bd-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .bd-note{font-size:.72rem;color:var(--ink-3);margin-top:6px}
 @media (max-width:575px){.bd-grid{grid-template-columns:1fr}}
+
+/* ===== ป้ายผู้จัดทำ (CF-0.2.14) ===== */
+.app-credit{font-size:.72rem;color:var(--ink-3);margin-top:4px;letter-spacing:.01em}
+.app-credit i{opacity:.7}
+.side-credit{padding:6px 10px 2px;font-size:.68rem;line-height:1.4}
+.app-shell .side-credit{color:rgba(255,255,255,.6)}
+@media print{.app-credit{display:none}}
+
+/* ===== ใบเบิก: ตาราง (CF-0.2.15) — แถวละบรรทัด หัวตรงช่อง คงเหลือเด่น แถวที่เบิกเด่น ===== */
+table.tbl.req-tbl th{text-transform:none;letter-spacing:0;font-size:.74rem;vertical-align:bottom}
+table.tbl.req-tbl th.num{text-align:right}
+table.tbl.req-tbl th.c-in{text-align:center}
+.req-tbl th,.req-tbl td{padding:4px 7px;font-size:.8rem;line-height:1.3}
+.req-tbl td{white-space:nowrap}
+.req-tbl .c-name{white-space:normal;min-width:200px;max-width:290px}
+.req-tbl .c-name b{font-weight:600}
+.req-tbl .c-size{color:var(--ink-3);font-size:.76rem}
+.req-tbl .tag-never{font-size:.66rem;color:var(--ink-3);background:#f1f5f9;border-radius:4px;padding:0 4px;white-space:nowrap}
+.req-tbl .unit-ic{font-size:.7rem;color:#94a3b8;cursor:help}.req-tbl .unit-ic.warn{color:#d97706}
+.req-tbl .c-m{color:var(--ink-2);min-width:52px}
+.req-tbl .c-avg{font-weight:600;border-right:1px solid var(--line)}
+.req-tbl .c-avg sup{font-size:.6rem;color:#d97706;margin-left:2px}
+.req-tbl .z{color:#cbd5e1}
+.req-tbl th.c-stock,.req-tbl td.c-stock{background:#eff6ff;border-left:2px solid #93c5fd;border-right:2px solid #93c5fd;min-width:130px}
+.req-tbl td.c-stock{color:#1e3a8a;cursor:help}
+.req-tbl td.c-stock b{font-size:.92rem}
+.req-tbl td.c-stock .stk-s{color:#64748b;font-size:.74rem}
+.req-tbl td.c-stock.lv-out{background:#fef2f2;color:#b91c1c}
+.req-tbl td.c-stock.lv-low{background:#fffbeb;color:#b45309}
+.req-tbl .sug-btn{padding:1px 9px;font-size:.78rem}
+.req-tbl td.c-in{text-align:center}
+.req-tbl .in-u{display:inline-flex;align-items:center;gap:4px}
+.req-tbl .in-u span{font-size:.72rem;color:var(--ink-3);min-width:30px;text-align:left}
+.req-tbl .qty-in{width:70px;padding:3px 6px}
+.req-tbl .price-in{width:84px;padding:3px 6px}
+.req-tbl .price-in.from-file{background:#ecfdf5;border-color:#6ee7b7}
+.req-tbl .price-in.edited{background:#eff6ff;border-color:#93c5fd}
+.req-tbl .c-val{min-width:80px}
+/* แถวที่กรอกจำนวนเบิก — พื้นเหลืองอ่อน แถบซ้ายสีส้ม ช่องจำนวนตัวหนา */
+.req-tbl tr.has-req td{background:#fef9c3}
+.req-tbl tr.has-req td:first-child{box-shadow:inset 4px 0 0 #f59e0b;color:#92400e;font-weight:700}
+.req-tbl tr.has-req td.c-stock{background:#fef3c7}
+.req-tbl tr.has-req .qty-in{background:#fff;border:2px solid #f59e0b;font-weight:700;color:#92400e}
+.req-tbl tr.has-req .c-val{font-weight:700;color:#92400e}
+.req-tbl tbody tr:hover td{background:#f8fafc}
+.req-tbl tbody tr.has-req:hover td{background:#fef08a}
+.price-chk{font-size:.68rem}
+.price-chk.ok{color:#047857}.price-chk.bad{color:#b91c1c;font-weight:600}
+
+/* ===== แดชบอร์ด: ความพอใช้ของคลัง (CF-0.2.14) ===== */
+.dash-jump{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.dash-jump a{font-size:.8rem;padding:4px 11px;border-radius:99px;background:#fff;border:1px solid #e3e6eb;color:var(--ink-2);text-decoration:none}
+.dash-jump a:hover{border-color:#93c5fd;color:#1d4ed8}
+.hl-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.hl-tile{border-radius:12px;padding:10px 12px;border:1px solid #e5e7eb;background:#fff;cursor:pointer;text-align:left;font:inherit}
+.hl-tile:hover{box-shadow:0 4px 14px -6px rgba(0,0,0,.18)}
+.hl-tile.on{outline:2px solid #3b82f6}
+.hl-tile .n{font-size:1.45rem;font-weight:700;line-height:1.1}
+.hl-tile .l{font-size:.78rem;color:var(--ink-2);margin-top:2px}
+.hl-tile .s{font-size:.7rem;color:var(--ink-3)}
+.hl-out{background:#fef2f2;border-color:#fecaca}.hl-out .n{color:#b91c1c}
+.hl-low{background:#fffbeb;border-color:#fde68a}.hl-low .n{color:#b45309}
+.hl-ok{background:#f0fdf4;border-color:#bbf7d0}.hl-ok .n{color:#15803d}
+.hl-over{background:#eff6ff;border-color:#bfdbfe}.hl-over .n{color:#1d4ed8}
+.hl-slow{background:#f8fafc}.hl-slow .n{color:#475569}
+.hl-idle{background:#f5f3ff;border-color:#ddd6fe}.hl-idle .n{color:#6d28d9}
+.req-card-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+@media (max-width:991px){.hl-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:575px){.hl-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>

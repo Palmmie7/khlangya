@@ -2,7 +2,7 @@
  * ร่างใบเบิกให้ฐานข้อมูลรวมยอดใช้ต่อรายการต่อเดือน (แทนการอ่านบันทึกเบิกจ่ายทั้งชีต) */
 
 import { AppError, insertRowsStmt, nowBkk, num, STORE_DEFAULT, txt } from '../lib/util.js';
-import { OUT_TYPE, STORE_META } from '../lib/constants.js';
+import { COLD_CATEGORIES, OUT_TYPE, STORE_META } from '../lib/constants.js';
 import {
   addMonths, bkkMidnight, fiscalMonths, fiscalYearOf, fmtBaht, fmtDate, fmtStamp, isoDate, monthLabel, parseDate, round2, todayIso
 } from '../lib/dates.js';
@@ -13,6 +13,56 @@ import { getCentralCatalog, getItems, getLastCosts, itemMap, OPEN_TYPE } from '.
 import { MATCH_SUGGEST, mapCentralGroup, matchAgainstItems, matchScore, parseSizeText, tightName } from '../report/match.js';
 
 const storeMeta = c => STORE_META[c.store] || STORE_META[STORE_DEFAULT];
+
+/* ===== หน่วยตามใบเบิกของ รพ. (CF-0.2.13 ผู้ใช้กำหนด 17 ธ.ค. 2569) =====
+ * ใบเบิกนับเป็นหน่วยที่ รพ. ใช้ในบัญชี (ข้อความ "ขนาด" เช่น 1000 tab · 1 tab · 350 cap · 60 ml)
+ * ส่วนตรวจนับ/สต็อกยังนับเป็นหน่วยใหญ่ตามทะเบียน — แปลงกันผ่านหน่วยย่อย (ระบบเก็บยอดเป็นหน่วยย่อยอยู่แล้ว)
+ * อ่านไม่ออกหรือหน่วยไม่ตรงหน่วยย่อยในทะเบียน → ใช้หน่วยใหญ่ตามทะเบียนแทน */
+const UNIT_SYN = [['tab', 'tabs', 'tablet', 'เม็ด'], ['cap', 'caps', 'capsule', 'แคปซูล'], ['ml', 'มล', 'cc'], ['g', 'gm', 'กรัม', 'gram'],
+  ['amp', 'แอมป์', 'ampule', 'ampoule'], ['vial', 'ไวแอล'], ['bottle', 'ขวด'], ['ซอง', 'sachet'], ['หลอด', 'tube'], ['nb', 'nebule'],
+  ['ห่อ'], ['ลูก'], ['แพ็ค', 'pack'], ['ม้วน', 'roll'], ['อัน'], ['กล่อง', 'box'], ['แผง']];
+const unitKey = u => String(u || '').toLowerCase().replace(/[\s.]/g, '');
+function sameUnit(a, b) {
+  const x = unitKey(a), y = unitKey(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  return UNIT_SYN.some(g => { const n = g.map(unitKey); return n.includes(x) && n.includes(y); });
+}
+
+/** หน่วยที่เบิก: size = หน่วยย่อยต่อ 1 หน่วยที่เบิก · unit = ชื่อหน่วยที่ใช้นับในใบเบิก · byReg = ใช้หน่วยทะเบียนแทน */
+export function hospUnit(sizeText, item) {
+  const reg = { size: item.packSize || 1, unit: item.packUnit, byReg: true };
+  const s = txt(sizeText).replace(/,/g, '');
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*([^\s(]*)/);
+  if (!m) {
+    const w = s.split(/[\s(]/)[0];
+    if (sameUnit(w, item.packUnit)) return { ...reg, byReg: false };
+    if (sameUnit(w, item.baseUnit)) return { size: 1, unit: item.baseUnit, byReg: false };
+    return reg;
+  }
+  const n = Number(m[1]), u = m[2];
+  if (!(n > 0)) return reg;
+  if (sameUnit(u, item.baseUnit)) {
+    if (Math.abs(n - (item.packSize || 1)) < 0.001) return { ...reg, byReg: false };
+    return { size: n, unit: n === 1 ? item.baseUnit : item.packUnit, byReg: false };
+  }
+  if (n === 1 && sameUnit(u, item.packUnit)) return { ...reg, byReg: false };
+  return reg;
+}
+
+/** ราคาต่อ 1 หน่วยที่เบิก (size = หน่วยย่อยต่อหน่วย) — ราคารับจริงล่าสุดก่อน แล้วจึงราคาแนะนำจากบัญชีส่วนกลาง
+ *  คิดผ่านราคาต่อหน่วยย่อย จึงถูกต้องแม้หน่วยของ รพ. ไม่เท่าหน่วยใหญ่ในทะเบียน (เช่น รพ. คิดต่อเม็ด ทะเบียนเป็นแผง)
+ *  ราคาบัญชีส่วนกลางถือเป็นราคาต่อหน่วยใหญ่ตามทะเบียน (ใบที่ขนาดไม่ตรงไม่ได้รับราคาใหม่จากไฟล์) */
+export function unitPriceFor(item, size) {
+  const reg = num(item.packSize) || 1, sz = num(size) || reg;
+  /* ราคาต่อหน่วยใหญ่ในทะเบียนก่อน (ไม่ปัด) — cost_base ของข้อมูลเดิมปัดไว้ 2 ตำแหน่ง ใช้เมื่อไม่มีอย่างอื่น */
+  if (num(item.costPack) > 0) return Math.abs(sz - reg) < 0.001 ? round2(num(item.costPack)) : round2(num(item.costPack) / reg * sz);
+  if (num(item.costBase) > 0) return round2(num(item.costBase) * sz);
+  if (num(item.centralPrice) > 0) return round2(num(item.centralPrice) / reg * sz);
+  return 0;
+}
+const priceSourceOf = item => num(item.costBase) > 0 || num(item.costPack) > 0 ? 'รับจริงล่าสุด'
+  : (num(item.centralPrice) > 0 ? 'ราคาแนะนำ (บัญชีส่วนกลาง)' : '');
 const thisMonth = () => todayIso().slice(0, 7);
 
 function monthsBetween(fromMonth, toMonth) {
@@ -162,7 +212,8 @@ export async function buildRequisitionDraft(c, opts) {
   const lines = catalog.map(cl => {
     const item = items[cl.itemId];
     if (!item) return null;
-    const size = item.packSize || 1;
+    const hu = hospUnit(cl.sizeText || item.sizeText, item);
+    const size = hu.size || 1;
     const byMonth = useByItemMonth[item.itemId] || {};
     const usedBase = round2(months.reduce((s, m) => s + (byMonth[m] || 0), 0));
     if (usedBase > 0) withUseInRound++;
@@ -190,7 +241,8 @@ export async function buildRequisitionDraft(c, opts) {
     return {
       seq: cl.seq, itemId: item.itemId, name: item.name,
       centralName: cl.centralName || item.centralName || item.name, sizeText: cl.sizeText || item.sizeText,
-      group: cl.group, category: item.category, packUnit: item.packUnit, baseUnit: item.baseUnit, packSize: size,
+      group: cl.group, category: item.category, packUnit: hu.unit, baseUnit: item.baseUnit, packSize: size,
+      hospSize: size, unitByReg: hu.byReg, regPackUnit: item.packUnit, regPackSize: item.packSize || 1,
       receivedBase: received[item.itemId] || 0, receivedPack: round2((received[item.itemId] || 0) / size),
       usedBase, usedPack, remainBase, remainPack: round2(remainBase / size),
       avg3Pack, avg6Pack, monthsLeft: avg6Base > 0 ? round2(remainBase / avg6Base) : null,
@@ -205,13 +257,31 @@ export async function buildRequisitionDraft(c, opts) {
         round: Math.ceil(usedPack), avg3: Math.ceil(avg3Pack * months.length), avg6: Math.ceil(avg6Pack * months.length)
       },
       suggest: needBase > 0 ? Math.ceil(round2(needBase / size) - 0.01) : 0,
-      unitPrice: item.centralPrice > 0 ? item.centralPrice : round2(item.costPack || 0),
-      priceSource: item.centralPrice > 0 ? 'บัญชีส่วนกลาง' : (item.costPack > 0 ? 'ราคาทุนล่าสุด' : ''),
+      unitPrice: unitPriceFor(item, size),
+      priceSource: priceSourceOf(item),
       centralRate: item.centralRate || 0, request: ''
     };
   }).filter(Boolean);
 
+  /* สำหรับไฟล์/เอกสารตามแบบฟอร์ม รพ. (CF-0.2.9)
+   * unmatched = แถวในบัญชีส่วนกลางที่ยังไม่จับคู่กับรายการในระบบ — แบบฟอร์มต้องมีครบทุกแถวตามลำดับ
+   * nearExpiry = Lot ที่หมดอายุภายใน 7 เดือน (ตามแนวทางในชีต "บริหารยาใกล้หมดอายุ" ของ รพ.) ไม่รวมวัคซีน (เบิกคนละแบบฟอร์ม) */
+  const unmatched = catalog.filter(cl => !items[cl.itemId])
+    .map(cl => ({ seq: cl.seq, centralName: cl.centralName, sizeText: cl.sizeText, group: cl.group }));
+  const today = todayIso();
+  const lim = addMonths(today.slice(0, 7), 7) + today.slice(7);
+  const nearExpiry = lots.map(l => {
+    const it = items[l.item_code];
+    const exp = isoDate(l.exp_date);
+    if (!it || !exp || exp > lim || COLD_CATEGORIES.includes(it.category)) return null;
+    return {
+      itemId: it.itemId, name: it.name, lotNo: txt(l.lot_no), expIso: exp, expDate: fmtDate(exp), expired: exp < today,
+      remainBase: round2(l.remain), baseUnit: it.baseUnit || '', packUnit: it.packUnit || '', packSize: it.packSize || 1
+    };
+  }).filter(Boolean).sort((a, b) => a.expIso < b.expIso ? -1 : (a.expIso > b.expIso ? 1 : String(a.name).localeCompare(String(b.name), 'th')));
+
   return {
+    unmatched, nearExpiry,
     fiscalYear, catalogYear: cat.year, outsideFy, monthsPerRound: per, safetyMonths: safety, coverMonths,
     rateWindow: (rateMonths.length ? rateMonths : win3).map(monthLabel), rateWindow6: rate6Months.map(monthLabel),
     createdMonth: monthLabel(nowMonth),
@@ -238,7 +308,8 @@ async function nextReqNo(c, fiscalYear) {
   return head + String(max + 1).padStart(3, '0');
 }
 
-const LINE_COLS = ['store', 'req_no', 'seq', 'item_code', 'item_name', 'size', 'category', 'received', 'used', 'remain', 'req_qty', 'pack_unit', 'note'];
+const LINE_COLS = ['store', 'req_no', 'seq', 'item_code', 'item_name', 'size', 'category', 'received', 'used', 'remain', 'req_qty', 'pack_unit', 'note', 'unit_size',
+  'unit_price', 'price_src'];
 
 /** เขียนหัว + รายการใบเบิก (แทนแถวเดิมทั้งหมดของเลขที่นั้น) — ลองเลขถัดไปถ้าชนกับเครื่องอื่น */
 async function writeRequisition(c, given, fiscalYear, head, lineRows) {
@@ -269,12 +340,41 @@ export async function saveRequisition(c, payload) {
   const docDate = isoDate(p.docDate) || todayIso();
   const lines = (p.lines || []).filter(l => num(l.request) > 0);
   if (!lines.length) throw new AppError('ยังไม่มีรายการที่ระบุจำนวนเบิก');
+  /* แก้ใบเดิม (CF-0.2.10): ใบที่รับของแล้วแก้ไม่ได้ · ไม่ส่งสถานะมา = คงสถานะเดิม */
+  let status = txt(p.status);
+  if (txt(p.reqNo)) {
+    const old = await c.db.prepare('SELECT status FROM requisitions WHERE store = ? AND req_no = ?').bind(c.store, txt(p.reqNo)).first();
+    if (!old) throw new AppError('ไม่พบใบเบิกเลขที่ ' + txt(p.reqNo) + ' — อาจถูกลบไปแล้ว');
+    if (txt(old.status) === LOCKED_STATUS) throw new AppError('ใบเบิก ' + txt(p.reqNo) + ' รับของแล้ว แก้ไขไม่ได้');
+    status = status || txt(old.status);
+  }
   const reqNo = await writeRequisition(c, txt(p.reqNo), fiscalYear, {
     fiscalYear: num(fiscalYear), round: num(p.round) || null, fromMonth: txt(p.fromMonth), toMonth: txt(p.toMonth), docDate,
-    status: txt(p.status) || 'ร่าง', count: lines.length, by: me.name, note: txt(p.note)
+    status: status || 'ร่าง', count: lines.length, by: me.name, note: txt(p.note)
   }, lines.map(l => [num(l.seq) || null, txt(l.itemId), txt(l.centralName) || txt(l.name), txt(l.sizeText), txt(l.group),
-    round2(num(l.receivedPack)), round2(num(l.usedPack)), round2(num(l.remainPack)), num(l.request), txt(l.packUnit), txt(l.note)]));
-  return { reqNo, message: 'บันทึกใบเบิก ' + reqNo + ' จำนวน ' + lines.length + ' รายการเรียบร้อย' };
+    round2(num(l.receivedPack)), round2(num(l.usedPack)), round2(num(l.remainPack)), num(l.request), txt(l.packUnit), txt(l.note),
+    num(l.hospSize) > 0 ? num(l.hospSize) : null,
+    /* ราคาที่ใช้ในใบเบิกนี้ (CF-0.2.14) — ตอนรับเข้าระบบเทียบราคาในใบจ่ายกับค่านี้ */
+    num(l.unitPrice) > 0 ? Math.round(num(l.unitPrice) * 10000) / 10000 : null, num(l.unitPrice) > 0 ? txt(l.priceSource) : null]));
+  return { reqNo, message: (txt(p.reqNo) ? 'บันทึกการแก้ไขใบเบิก ' : 'บันทึกใบเบิก ') + reqNo + ' จำนวน ' + lines.length + ' รายการเรียบร้อย' };
+}
+
+/** ใบเบิกที่รับของแล้ว ผูกกับชุดรับเข้า จึงแก้ไข/ลบไม่ได้ */
+const LOCKED_STATUS = 'รับของแล้ว';
+
+/** ลบใบเบิกพร้อมรายการและใบปะหน้า (CF-0.2.10) — เฉพาะใบที่ยังไม่ได้รับของ */
+export async function deleteRequisition(c, reqNo) {
+  assertRole(c, ['Editor', 'Admin']);
+  const no = txt(reqNo);
+  const r = await c.db.prepare('SELECT status FROM requisitions WHERE store = ? AND req_no = ?').bind(c.store, no).first();
+  if (!r) throw new AppError('ไม่พบใบเบิกเลขที่ ' + no);
+  if (txt(r.status) === LOCKED_STATUS) throw new AppError('ใบเบิก ' + no + ' รับของแล้ว ลบไม่ได้');
+  await c.db.batch([
+    c.db.prepare('DELETE FROM requisition_lines WHERE store = ? AND req_no = ?').bind(c.store, no),
+    c.db.prepare('DELETE FROM requisitions WHERE store = ? AND req_no = ?').bind(c.store, no),
+    ...touchStmts(c)
+  ]);
+  return 'ลบใบเบิก ' + no + ' แล้ว';
 }
 
 const headOf = r => ({
@@ -298,7 +398,8 @@ export async function getRequisitionDetail(c, reqNo) {
   const lines = results.map(l => ({
     seq: num(l.seq), itemId: txt(l.item_code), centralName: txt(l.item_name), sizeText: txt(l.size), group: txt(l.category),
     receivedPack: num(l.received), usedPack: num(l.used), remainPack: num(l.remain), request: num(l.req_qty),
-    packUnit: txt(l.pack_unit), note: txt(l.note)
+    packUnit: txt(l.pack_unit), note: txt(l.note), unitSize: l.unit_size === null || l.unit_size === undefined ? null : num(l.unit_size),
+    unitPrice: num(l.unit_price) > 0 ? num(l.unit_price) : null, priceSource: txt(l.price_src)
   })).sort((a, b) => a.seq - b.seq);
   return { head: headOf(r), lines, org: await getAppConfig(c) };
 }
@@ -319,10 +420,20 @@ export async function buildInDraftFromRequisition(c, reqNo) {
   const lastCosts = await getLastCosts(c, detail.lines.map(l => l.itemId));
   return detail.lines.map(l => {
     const item = items[l.itemId] || {};
+    /* ใบเบิกรุ่นใหม่จำหน่วยของ รพ. ไว้ (unitSize) — ชุดรับเข้าตั้งจำนวนต่อหน่วยตามนั้น ให้ผู้รับตรวจกับใบจ่ายจริง */
+    const regSize = item.packSize || 1;
+    const size = l.unitSize > 0 ? l.unitSize : regSize;
+    const differ = Math.abs(size - regSize) > 0.001;
+    const lc = lastCosts[l.itemId];
+    /* ราคารอบก่อนคิดต่อหน่วยของรอบนั้น — แปลงเป็นราคาต่อหน่วยที่เบิกผ่านราคาต่อหน่วยย่อยเมื่อขนาดไม่เท่ากัน */
+    const lastSize = lc ? (lc.packSize || regSize) : regSize;
+    const lastCost = !lc ? '' : (Math.abs(lastSize - size) < 0.001 ? lc.costPack : round2(lc.costPack / lastSize * size));
+    /* ราคาในใบเบิก (CF-0.2.14) มาก่อนราคารอบก่อน — ผู้รับตรวจกับใบจ่ายว่าตรงกันหรือไม่ */
+    const reqPrice = num(l.unitPrice) > 0 ? num(l.unitPrice) : 0;
     return {
-      itemId: l.itemId, name: item.name || l.centralName, packUnit: item.packUnit || l.packUnit, baseUnit: item.baseUnit || '',
-      packSize: item.packSize || 1, qty: l.request, unitMode: 'pack', lotNo: '', expDate: '',
-      costPack: lastCosts[l.itemId] ? lastCosts[l.itemId].costPack : '', lastCost: lastCosts[l.itemId] || null,
+      itemId: l.itemId, name: item.name || l.centralName, packUnit: differ ? (l.packUnit || item.packUnit) : (item.packUnit || l.packUnit),
+      baseUnit: item.baseUnit || '', packSize: size, regPackSize: regSize, qty: l.request, unitMode: 'pack', lotNo: '', expDate: '',
+      costPack: reqPrice > 0 ? reqPrice : lastCost, lastCost: lc || null, reqPrice, reqSize: size, reqPriceSource: reqPrice > 0 ? l.priceSource : '',
       note: 'รับตามใบเบิก ' + reqNo
     };
   });
@@ -433,7 +544,7 @@ export async function importRoundSheet(c, payload) {
         note: 'นำเข้าย้อนหลังจากไฟล์ ' + (txt(p.fileName) || roundLabel) + ' · มูลค่ารวม ' + fmtBaht(reqValue) + ' บาท' + (txt(p.note) ? ' · ' + txt(p.note) : '')
       }, lines.map(l => [num(l.seq) || null, txt(l.itemId), txt(l.centralName), txt(l.sizeText), txt(l.group),
         0, round2(num(l.rate)), round2(num(l.onhand)), round2(num(l.request)), txt(l.filePackUnit) || txt(l.regPackUnit),
-        'มูลค่า ' + fmtBaht(num(l.value)) + ' บาท · ราคา/หน่วย ' + fmtBaht(num(l.price))]));
+        'มูลค่า ' + fmtBaht(num(l.value)) + ' บาท · ราคา/หน่วย ' + fmtBaht(num(l.price)), null, null, null]));
     }
   }
   await c.db.batch([
@@ -489,12 +600,14 @@ export async function getCoverSheet(c, reqNo) {
   out.docNo = head.round_no === null ? '' : String(head.round_no);
   /* มูลค่ารวม = จำนวนเบิก × ราคาบัญชีส่วนกลาง (หรือราคาทุนล่าสุด) */
   const items = await itemMap(c);
-  const { results } = await c.db.prepare('SELECT item_code, req_qty FROM requisition_lines WHERE store = ? AND req_no = ?').bind(c.store, no).all();
+  const { results } = await c.db.prepare('SELECT item_code, req_qty, unit_size, unit_price FROM requisition_lines WHERE store = ? AND req_no = ?').bind(c.store, no).all();
   let total = 0;
   results.forEach(r => {
+    /* ราคาที่บันทึกไว้กับใบเบิก (CF-0.2.14) ก่อน — ใบเก่าคิดจากทะเบียน */
+    if (num(r.unit_price) > 0) { total += num(r.req_qty) * num(r.unit_price); return; }
     const it = items[txt(r.item_code)];
     if (!it) return;
-    total += num(r.req_qty) * (it.centralPrice > 0 ? it.centralPrice : num(it.costPack));
+    total += num(r.req_qty) * unitPriceFor(it, num(r.unit_size) > 0 ? num(r.unit_size) : it.packSize);
   });
   out.totalValue = round2(total);
   if (txt(head.cover_json)) {

@@ -25,7 +25,9 @@ export const SNAPSHOT_TABLES = {
   settings: { where: "key <> 'โฟลเดอร์ Drive สำหรับเอกสาร'" },
   meta: { where: "key IN ('LAST_UPDATE', 'DATA_GEN', 'LAST_BACKUP', 'FY_REOPEN', 'FY_REOPEN_sup')" },
   temp_points: { mask: { pin_hash: "CASE WHEN pin_hash <> '' THEN 'x' ELSE '' END", pin_salt: "''" } },
-  temp_logs: {}
+  temp_logs: {},
+  /* หัวใบเบิก — แดชบอร์ดแสดงใบล่าสุด/ใบที่รอรับของ (CF-0.2.14) · ไม่ส่งข้อมูลใบปะหน้า (ชื่อผู้ลงนาม) */
+  requisitions: { mask: { cover_json: "''" } }
 };
 const PART_BYTES = 100 * 1024;   // ขนาดโดยประมาณต่อคำขอ — CPU ของ Worker โตตามขนาดคำตอบจาก D1
 const MAX_SEGS = 8;               // ช่วงข้อมูลต่อคำขอ (แต่ละช่วงคือหนึ่งคำสั่ง SQL)

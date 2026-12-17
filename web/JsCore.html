@@ -295,6 +295,17 @@ function closeModal() { if (_modal) _modal.hide(); }
 /* ข้อมูลหน้าล็อกอิน (ชื่อหน่วย · เวอร์ชัน · ติดตั้งแล้วหรือยัง) — R8.63 เรียกเฉพาะตอนต้องแสดงหน้าล็อกอินจริง
    เครื่องที่จำการเข้าใช้ไว้ไม่ต้องเรียก จะได้ไม่แย่งเวลาเซิร์ฟเวอร์กับคำสั่งเข้าระบบ */
 var LOGIN_INFO_LOADED = false;
+/* ป้ายผู้จัดทำระบบ (CF-0.2.14 ผู้ใช้กำหนด 17 ธ.ค. 2569) — ชื่อตามสัญญาอนุญาต MIT
+ * แสดงใต้หน้าเข้าสู่ระบบและท้ายแถบเมนู ทุกหน่วยที่ติดตั้งเห็นเหมือนกัน */
+var APP_CREDIT = 'พัฒนาโดย นายวรรณวัช ประภาสัย';
+function fillCredit() {
+  document.querySelectorAll('.app-credit').forEach(function (el) {
+    el.innerHTML = '<i class="fas fa-code me-1"></i>' + esc(APP_CREDIT);
+    el.title = 'ระบบคลังยาและเวชภัณฑ์ · โค้ดเปิดเผย (MIT License)';
+  });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fillCredit); else fillCredit();
+
 function loadLoginInfo() {
   if (LOGIN_INFO_LOADED) return;
   LOGIN_INFO_LOADED = true;
@@ -1569,6 +1580,9 @@ function renderDashboard(d) {
 
   renderKpi(d);
   renderFyBanner(d.fyClose);
+  DASH_HEALTH = d.health || null;
+  renderStockHealth();
+  renderDashReq(d.reqStatus);
 
   var rows = (d.expiredTop || []).concat(d.expiringTop || []);
   document.getElementById('dash-expiring').innerHTML = rows.length ? (
@@ -1615,6 +1629,98 @@ function renderDashboard(d) {
         '<td><span class="pill ' + (x.status === 'ปกติ' ? 'p-ok' : 'p-bad') + '">' + esc(x.status) + '</span></td></tr>';
     }).join('') + '</tbody></table></div>'
   ) : emptyBox('ยังไม่มีการบันทึก', 'fa-layer-group');
+}
+
+/* ===== แดชบอร์ด: ความพอใช้ของคลัง + ใบเบิก (CF-0.2.14) ===== */
+var DASH_HEALTH = null, DASH_HEALTH_KEY = 'need';
+var HEALTH_DEFS = [
+  { key: 'out', label: 'หมดแล้ว', sub: 'ยังมีการใช้ แต่ไม่มีของ', cls: 'hl-out', list: 'need' },
+  { key: 'low', label: 'ต่ำ ไม่ถึง 1 เดือน', sub: 'ควรเบิกรอบนี้', cls: 'hl-low', list: 'need' },
+  { key: 'ok', label: 'พอใช้ 1–6 เดือน', sub: 'อยู่ในระดับดี', cls: 'hl-ok', list: '' },
+  { key: 'over', label: 'เกิน 6 เดือน', sub: 'เงินจม — ชะลอการเบิก', cls: 'hl-over', list: 'over' },
+  { key: 'slow', label: 'ใช้นาน ๆ ครั้ง', sub: 'ไม่มีใช้ใน 3 เดือน แต่มีใน 6 เดือน', cls: 'hl-slow', list: '' },
+  { key: 'idle', label: 'ไม่เคลื่อนไหว', sub: 'ไม่มีการใช้ 6 เดือน', cls: 'hl-idle', list: 'idle' }
+];
+
+function dashJump(id) {
+  var el = document.getElementById(id);
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  return false;
+}
+
+function renderStockHealth() {
+  var h = DASH_HEALTH, tiles = document.getElementById('dash-health-tiles');
+  if (!tiles) return;
+  if (!h) { tiles.innerHTML = ''; return; }
+  var sub = document.getElementById('dash-health-sub');
+  if (sub) sub.textContent = 'คงเหลือเทียบอัตราใช้เฉลี่ย 3 เดือนเต็มล่าสุด (' + h.windowLabel + ') — กดกล่องเพื่อดูรายการ';
+  if (!h.hasHistory) {
+    tiles.innerHTML = '<div class="info-box mb-3"><i class="fas fa-circle-info me-1"></i> ยังไม่มีการบันทึกเบิกใช้ใน 6 เดือนที่ผ่านมา จึงยังวิเคราะห์ความพอใช้ไม่ได้</div>';
+    document.getElementById('dash-health-list').innerHTML = '';
+  } else {
+    tiles.innerHTML = '<div class="hl-grid">' + HEALTH_DEFS.map(function (t) {
+      var n = (h.counts || {})[t.key] || 0;
+      var extra = t.key === 'over' && h.overValue > 0 ? 'ส่วนเกิน ~' + baht(h.overValue) + ' บาท'
+        : (t.key === 'idle' && h.idleValue > 0 ? 'มูลค่า ' + baht(h.idleValue) + ' บาท' : t.sub);
+      return '<button type="button" class="hl-tile ' + t.cls + (t.list && t.list === DASH_HEALTH_KEY ? ' on' : '') + '"' +
+        (t.list ? ' onclick="DASH_HEALTH_KEY=\'' + t.list + '\'; renderStockHealth()"' : ' style="cursor:default"') + '>' +
+        '<div class="n">' + nf(n) + '</div><div class="l">' + esc(t.label) + '</div><div class="s">' + esc(extra) + '</div></button>';
+    }).join('') + '</div>';
+    renderHealthList(h);
+  }
+}
+
+function renderHealthList(h) {
+  var key = DASH_HEALTH_KEY, rows = h[key] || [];
+  var meta = {
+    need: ['fa-cart-shopping t-rose', 'ควรเบิกเพิ่ม', 'หมดหรือพอใช้ไม่ถึง 1 เดือน เรียงจากที่เหลือน้อยสุด — ใช้ประกอบการทำใบเบิกรอบนี้'],
+    over: ['fa-sack-dollar t-blue', 'คงเหลือเกิน ' + h.overMonths + ' เดือน', 'เรียงตามมูลค่าส่วนที่เกิน 6 เดือน — ชะลอการเบิกรายการเหล่านี้'],
+    idle: ['fa-box-archive t-violet', 'ไม่มีการใช้ 6 เดือน', 'เรียงตามมูลค่าคงคลัง — พิจารณาโอนให้หน่วยอื่นก่อนหมดอายุ']
+  }[key];
+  document.getElementById('dash-health-title').innerHTML = '<i class="fas ' + meta[0] + '"></i> ' + esc(meta[1]);
+  document.getElementById('dash-health-desc').textContent = meta[2];
+  var host = document.getElementById('dash-health-list');
+  if (!rows.length) { host.innerHTML = emptyBox(key === 'need' ? 'ไม่มีรายการที่ต้องรีบเบิก' : 'ไม่มีรายการในกลุ่มนี้', 'fa-circle-check'); return; }
+  host.innerHTML = '<div class="tbl-wrap"><table class="tbl tbl-compact"><thead><tr><th>รายการ</th>' +
+    '<th class="num">คงเหลือ</th><th class="num">ใช้/เดือน</th>' +
+    (key === 'idle' ? '<th class="num">มูลค่า</th>' : '<th class="num">พอใช้</th>') +
+    (key === 'over' ? '<th class="num">มูลค่าส่วนเกิน</th>' : '') + '</tr></thead><tbody>' +
+    rows.map(function (r) {
+      var left = r.monthsLeft;
+      var pill = left === null ? '<span class="hint">—</span>'
+        : '<span class="pill ' + (left < 0.01 ? 'p-bad' : (left < 1 ? 'p-warn' : (left > h.overMonths ? 'p-info' : 'p-ok'))) + '">' +
+          (left < 0.01 ? 'หมด' : nf(left, 1) + ' ด.') + '</span>';
+      return '<tr class="row-link" onclick="openStockCardFor(\'' + esc(r.itemId) + '\')" title="เปิด Stock Card">' +
+        '<td><b>' + esc(r.name) + '</b><div class="hint">' + esc(r.category) + (r.group === 'NCDs' ? ' · NCDs' : '') + '</div></td>' +
+        '<td class="num"><b>' + nf(r.remainPack, 2) + '</b> <span class="hint">' + esc(r.packUnit) + '</span></td>' +
+        '<td class="num">' + (r.ratePack > 0 ? nf(r.ratePack, 2) : '<span class="hint">0</span>') + '</td>' +
+        (key === 'idle' ? '<td class="num">' + baht(r.value) + '</td>' : '<td class="num">' + pill + '</td>') +
+        (key === 'over' ? '<td class="num">' + baht(r.excessValue) + '</td>' : '') + '</tr>';
+    }).join('') + '</tbody></table></div>' +
+    (key === 'need' ? '<div class="mt-2"><button class="btn btn-sm btn-teal" onclick="goPage(\'requisition\')">' +
+      '<i class="fas fa-truck-ramp-box me-1"></i> ไปทำใบเบิก</button></div>' : '');
+}
+
+function renderDashReq(s) {
+  var host = document.getElementById('dash-req');
+  if (!host) return;
+  if (!s || !s.last) {
+    host.innerHTML = emptyBox('ยังไม่มีใบเบิกที่บันทึกไว้', 'fa-truck-ramp-box') +
+      '<button class="btn btn-sm btn-soft mt-2" onclick="goPage(\'requisition\')">สร้างใบเบิก</button>';
+    return;
+  }
+  var L = s.last;
+  var stCls = { 'ร่าง': 'p-warn', 'ส่งแล้ว': 'p-info', 'รับของแล้ว': 'p-ok' }[L.status] || '';
+  host.innerHTML =
+    '<div class="hint">ใบล่าสุด</div>' +
+    '<div class="req-card-row"><div><b style="font-size:1.05rem">' + esc(L.reqNo) + '</b>' +
+    '<div class="hint">รอบ ' + esc(L.periodLabel) + ' · ' + nf(L.count) + ' รายการ · ' + esc(typeof dmyBE === 'function' ? dmyBE(L.docDate) : L.docDate) + '</div></div>' +
+    '<span class="pill ' + stCls + '">' + esc(L.status) + '</span></div>' +
+    '<div class="d-flex gap-2 mt-3 flex-wrap">' +
+    '<span class="pill ' + (s.draft ? 'p-warn' : '') + '">ร่าง ' + nf(s.draft) + '</span>' +
+    '<span class="pill ' + (s.sent ? 'p-info' : '') + '">ส่งแล้ว รอรับของ ' + nf(s.sent) + '</span></div>' +
+    (s.sent ? '<div class="hint mt-2">ได้ของแล้ว — สร้างชุดรับเข้าจากใบเบิกที่หน้าใบเบิก แท็บ "ใบเบิกที่บันทึกไว้" แล้วตรวจราคาให้ตรงใบเบิก</div>' : '') +
+    '<button class="btn btn-sm btn-soft mt-3" onclick="goPage(\'requisition\')"><i class="fas fa-arrow-right me-1"></i> เปิดหน้าใบเบิก</button>';
 }
 
 /**

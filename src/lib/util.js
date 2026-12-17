@@ -1,6 +1,6 @@
 /* เครื่องมือพื้นฐาน — พอร์ตจาก Config.gs ของระบบเดิม ชื่อและพฤติกรรมคงเดิมให้มากที่สุด */
 
-export const APP_VERSION = 'CF-0.2.8';
+export const APP_VERSION = 'CF-0.2.15';
 export const APP_TZ = 'Asia/Bangkok';
 
 export const STORES = ['คลังยา', 'คลังเวชภัณฑ์'];
