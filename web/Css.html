@@ -2359,6 +2359,22 @@ body.booting::before { content: ''; position: fixed; top: 0; left: -40%; width: 
 .bd-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .bd-note{font-size:.72rem;color:var(--ink-3);margin-top:6px}
 @media (max-width:575px){.bd-grid{grid-template-columns:1fr}}
+/* ลิงก์ที่ใช้บ่อย (CF-0.2.16) */
+.ql-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.ql-item{display:flex;align-items:stretch;gap:6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:10px 10px 10px 12px;transition:border-color .15s,box-shadow .15s}
+.ql-item:hover{border-color:#7dd3fc;box-shadow:0 2px 10px rgba(2,132,199,.08)}
+.ql-main{flex:1;min-width:0;display:flex;gap:10px;align-items:flex-start;text-decoration:none;color:inherit}
+.ql-main:focus-visible{outline:2px solid #0284c7;outline-offset:3px;border-radius:8px}
+.ql-ic{flex:none;width:34px;height:34px;border-radius:10px;background:#e0f2fe;color:#0369a1;display:flex;align-items:center;justify-content:center;font-size:.85rem}
+.ql-txt{display:flex;flex-direction:column;min-width:0}
+.ql-name{font-weight:700;color:var(--ink);line-height:1.3}
+.ql-main:hover .ql-name{color:#0369a1;text-decoration:underline}
+.ql-desc{font-size:.8rem;color:var(--ink-2);margin-top:2px;white-space:pre-line}
+.ql-host{font-size:.72rem;color:var(--ink-3);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ql-side{display:flex;flex-direction:column;gap:4px;align-items:flex-end}
+.ql-tools{display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end;max-width:110px}
+.ql-empty{color:var(--ink-3);font-size:.88rem;padding:10px 2px}
+.ql-item .btn-xs{padding:2px 7px;line-height:1.4;border-radius:7px}
 
 /* ===== ป้ายผู้จัดทำ (CF-0.2.14) ===== */
 .app-credit{font-size:.72rem;color:var(--ink-3);margin-top:4px;letter-spacing:.01em}

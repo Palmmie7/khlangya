@@ -53,7 +53,121 @@ function bdStickerApp(download) {
   }).catch(function (e) { veil(false); if (w) try { w.close(); } catch (x) { } alertError(e); });
 }
 
+/* ===================== ลิงก์ที่ใช้บ่อย (CF-0.2.16) =====================
+ * เก็บใน ตั้งค่าระบบ "ลิงก์ที่ใช้บ่อย" เป็น JSON [{name,url,desc}] — ใช้ร่วมทุกคลัง
+ * ทุกคนเห็นและกดเปิดได้ · ผู้ดูแลระบบเพิ่ม แก้ ลบ เลื่อนลำดับ
+ * รับเฉพาะ http:// หรือ https:// (พิมพ์ไม่มีก็เติม https:// ให้) */
+function qlIsAdmin() { return !!(APP.user && APP.user.role === 'Admin'); }
+function qlLinks() { return (APP.cfg && Array.isArray(APP.cfg.links)) ? APP.cfg.links : []; }
+function qlHost(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
+function qlNormUrl(u) {
+  u = String(u || '').trim();
+  if (!u) return '';
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = 'https://' + u;
+  return /^https?:\/\/[^\s]+$/i.test(u) ? u : '';
+}
+
+function renderQuickLinks() {
+  var host = document.getElementById('ql-list');
+  if (!host) return;
+  var admin = qlIsAdmin(), list = qlLinks();
+  var add = document.getElementById('ql-add');
+  if (add) add.style.display = admin ? '' : 'none';
+  if (!list.length) {
+    host.innerHTML = '<div class="ql-empty"><i class="fas fa-link-slash me-1"></i> ยังไม่มีลิงก์' +
+      (admin ? ' — กด <b>เพิ่มลิงก์</b> แล้วใส่ชื่อเว็บ ลิงก์ และคำอธิบาย' : ' — ให้ผู้ดูแลระบบเพิ่มลิงก์ที่ต้องใช้') + '</div>';
+    return;
+  }
+  host.innerHTML = '<div class="ql-grid">' + list.map(function (l, i) {
+    var tools = admin
+      ? '<div class="ql-tools">' +
+          '<button type="button" class="btn btn-xs btn-soft" title="เลื่อนขึ้น" aria-label="เลื่อนขึ้น" onclick="qlMove(' + i + ',-1)"' + (i === 0 ? ' disabled' : '') + '><i class="fas fa-arrow-up"></i></button>' +
+          '<button type="button" class="btn btn-xs btn-soft" title="เลื่อนลง" aria-label="เลื่อนลง" onclick="qlMove(' + i + ',1)"' + (i === list.length - 1 ? ' disabled' : '') + '><i class="fas fa-arrow-down"></i></button>' +
+          '<button type="button" class="btn btn-xs btn-soft" title="แก้ไข" aria-label="แก้ไข" onclick="qlEdit(' + i + ')"><i class="fas fa-pen"></i></button>' +
+          '<button type="button" class="btn btn-xs btn-soft text-danger" title="ลบ" aria-label="ลบ" onclick="qlDelete(' + i + ')"><i class="fas fa-trash-can"></i></button>' +
+        '</div>' : '';
+    return '<div class="ql-item">' +
+      '<a class="ql-main" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">' +
+        '<span class="ql-ic"><i class="fas fa-arrow-up-right-from-square"></i></span>' +
+        '<span class="ql-txt"><span class="ql-name">' + esc(l.name) + '</span>' +
+        (l.desc ? '<span class="ql-desc">' + esc(l.desc) + '</span>' : '') +
+        '<span class="ql-host">' + esc(qlHost(l.url)) + '</span></span></a>' +
+      '<div class="ql-side"><button type="button" class="btn btn-xs btn-soft" title="คัดลอกลิงก์" aria-label="คัดลอกลิงก์" onclick="qlCopy(' + i + ')"><i class="fas fa-copy"></i></button>' + tools + '</div>' +
+      '</div>';
+  }).join('') + '</div>';
+}
+
+function qlCopy(i) {
+  var l = qlLinks()[i];
+  if (!l) return;
+  var done = function () { toast('คัดลอกลิงก์ ' + l.name + ' แล้ว'); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(l.url).then(done, function () { prompt('คัดลอกลิงก์', l.url); });
+  else prompt('คัดลอกลิงก์', l.url);
+}
+
+function qlSave(list, msg) {
+  veil(true, 'กำลังบันทึกลิงก์');
+  return call('saveSettings', [{ key: 'ลิงก์ที่ใช้บ่อย', value: JSON.stringify(list) }], APP.user.username).then(function () {
+    veil(false);
+    APP.cfg.links = list;
+    renderQuickLinks();
+    toast(msg || 'บันทึกลิงก์แล้ว');
+  }).catch(function (e) { veil(false); alertError(e); });
+}
+
+function qlEdit(i) {
+  if (!qlIsAdmin()) return;
+  var list = qlLinks().slice(), l = i >= 0 ? list[i] : { name: '', url: '', desc: '' };
+  Swal.fire({
+    title: i >= 0 ? 'แก้ไขลิงก์' : 'เพิ่มลิงก์',
+    html: '<div class="text-start">' +
+      '<label class="form-label" for="ql-f-name">ชื่อเว็บ</label>' +
+      '<input id="ql-f-name" class="form-control mb-2" maxlength="80" placeholder="เช่น ใบเบิกยา รพ.แม่ข่าย" value="' + esc(l.name) + '">' +
+      '<label class="form-label" for="ql-f-url">ลิงก์</label>' +
+      '<input id="ql-f-url" class="form-control mb-2" type="url" inputmode="url" placeholder="https://..." value="' + esc(l.url) + '">' +
+      '<label class="form-label" for="ql-f-desc">คำอธิบาย <span class="hint">(ไม่ใส่ก็ได้)</span></label>' +
+      '<textarea id="ql-f-desc" class="form-control" rows="2" maxlength="200" placeholder="เช่น กรอกยอดเบิกทุกต้นเดือนคู่ · ใช้บัญชีของหน่วย">' + esc(l.desc) + '</textarea>' +
+      '</div>',
+    showCancelButton: true, confirmButtonText: i >= 0 ? 'บันทึกการแก้ไข' : 'เพิ่มลิงก์', cancelButtonText: 'ยกเลิก',
+    focusConfirm: false,
+    didOpen: function () { var f = document.getElementById('ql-f-name'); if (f) f.focus(); },
+    preConfirm: function () {
+      var name = document.getElementById('ql-f-name').value.trim();
+      var raw = document.getElementById('ql-f-url').value.trim();
+      var desc = document.getElementById('ql-f-desc').value.trim();
+      var url = qlNormUrl(raw);
+      if (!name) { Swal.showValidationMessage('ใส่ชื่อเว็บก่อน'); return false; }
+      if (!url) { Swal.showValidationMessage(raw ? 'ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https:// และไม่มีเว้นวรรค' : 'ใส่ลิงก์ก่อน'); return false; }
+      return { name: name, url: url, desc: desc };
+    }
+  }).then(function (r) {
+    if (!r.isConfirmed) return;
+    if (i >= 0) list[i] = r.value; else list.push(r.value);
+    qlSave(list, i >= 0 ? 'แก้ไขลิงก์แล้ว' : 'เพิ่มลิงก์ ' + r.value.name + ' แล้ว');
+  });
+}
+
+function qlMove(i, d) {
+  var list = qlLinks().slice(), j = i + d;
+  if (j < 0 || j >= list.length) return;
+  var t = list[i]; list[i] = list[j]; list[j] = t;
+  qlSave(list, 'เลื่อนลำดับแล้ว');
+}
+
+function qlDelete(i) {
+  var list = qlLinks().slice(), l = list[i];
+  if (!l) return;
+  Swal.fire({ icon: 'warning', title: 'ลบลิงก์นี้?', html: '<b>' + esc(l.name) + '</b><br><span class="hint">' + esc(l.url) + '</span>',
+    showCancelButton: true, confirmButtonText: 'ลบลิงก์', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#e11d48'
+  }).then(function (r) {
+    if (!r.isConfirmed) return;
+    list.splice(i, 1);
+    qlSave(list, 'ลบลิงก์แล้ว');
+  });
+}
+
 function loadBlankDocsPage() {
+  renderQuickLinks();
   var sw = document.getElementById('bd-fill');
   if (sw) {
     try { sw.checked = localStorage.getItem(BD_FILL_KEY) !== '0'; } catch (e) { }

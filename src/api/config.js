@@ -13,6 +13,15 @@ import { assertRole } from './guard.js';
 import { getItems } from './items.js';
 import { getTodayTemperatureStatus } from './temperature.js';
 
+/** ลิงก์ที่ใช้บ่อย — JSON [{name,url,desc}] รับเฉพาะ http/https (กันลิงก์ javascript:) */
+export function parseLinks(raw) {
+  let a = [];
+  try { a = JSON.parse(raw || '[]'); } catch { a = []; }
+  if (!Array.isArray(a)) return [];
+  return a.map(l => ({ name: txt(l && l.name), url: txt(l && l.url), desc: txt(l && l.desc) }))
+    .filter(l => l.name && /^https?:\/\//i.test(l.url));
+}
+
 const storeMeta = s => STORE_META[s] || STORE_META[STORE_DEFAULT];
 
 /** ค่าที่หน้าเว็บต้องใช้ (แทน getAppConfig) */
@@ -23,6 +32,7 @@ export async function getAppConfig(c) {
   const keeper = map[meta.keeperKey] || '';
   let shape3d = {};
   try { shape3d = JSON.parse(map['รูปทรง 3D ตามหน่วย'] || '{}') || {}; } catch { shape3d = {}; }
+  const links = parseLinks(map['ลิงก์ที่ใช้บ่อย']);
   return {
     store: {
       name: st, key: meta.key, title: meta.title,
@@ -61,7 +71,8 @@ export async function getAppConfig(c) {
     webAppUrl: c.origin || '',
     lastUpdate: (await getMeta(c, 'LAST_UPDATE', '')) || '-',
     menuIcons: map['สีไอคอนเมนู'] === 'โทนเทา' ? 'โทนเทา' : 'สีสัน',
-    shape3d
+    shape3d,
+    links
   };
 }
 

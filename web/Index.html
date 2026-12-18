@@ -126,7 +126,7 @@
       <button class="nav-link exec-hide" type="button" onclick="openCountSheet()"><i class="fas fa-clipboard-check"></i> ใบตรวจนับ</button>
       <button class="nav-link" type="button" onclick="openExpiryRegister()"><i class="fas fa-hourglass-half"></i> ทะเบียนยาใกล้หมดอายุ</button>
       <button class="nav-link exec-hide" data-page="disposal"><i class="fas fa-trash-can-arrow-up"></i> ใบตัดจำหน่าย</button>
-      <button class="nav-link" data-page="blankdocs"><i class="fas fa-file-arrow-down"></i> เอกสารเปล่า &amp; ดาวน์โหลด</button>
+      <button class="nav-link" data-page="blankdocs"><i class="fas fa-file-arrow-down"></i> เอกสาร ลิงก์ &amp; ดาวน์โหลด</button>
 
       <div class="nav-sec">รายงาน</div>
       <button class="nav-link" data-page="stockcard"><i class="fas fa-file-invoice"></i> Stock Card</button>
@@ -1278,11 +1278,22 @@
       <div class="page" id="pg-blankdocs">
         <div class="hero g-blank">
           <div class="hero-body">
-            <div class="eyebrow">Blank forms</div>
-            <h4>เอกสารเปล่า &amp; ดาวน์โหลด</h4>
-            <div class="sub">แบบฟอร์มว่างไว้เขียนมือ — กด PDF เพื่อพิมพ์หรือบันทึกเป็นไฟล์ · กด Excel เพื่อดาวน์โหลดไปกรอกในคอมพิวเตอร์ · โปรแกรมพิมพ์สติกเกอร์เก็บไว้ในเครื่อง</div>
+            <div class="eyebrow">Forms &amp; links</div>
+            <h4>เอกสาร ลิงก์ &amp; ดาวน์โหลด</h4>
+            <div class="sub">ลิงก์เว็บที่ต้องเข้าบ่อย รวมไว้กดได้ทันที · แบบฟอร์มว่างไว้เขียนมือ — กด PDF เพื่อพิมพ์หรือบันทึกเป็นไฟล์ · กด Excel เพื่อดาวน์โหลดไปกรอกในคอมพิวเตอร์ · โปรแกรมพิมพ์สติกเกอร์เก็บไว้ในเครื่อง</div>
           </div>
         </div>
+        <div class="card2 card2-pad mb-3" id="ql-card">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div>
+              <div class="sec-title t-sky"><i class="fas fa-link"></i> ลิงก์ที่ใช้บ่อย</div>
+              <div class="sec-sub">เว็บที่ต้องเข้าไปกรอกข้อมูลหรือดาวน์โหลดเป็นประจำ เช่น ใบเบิกของโรงพยาบาล · กดชื่อเพื่อเปิดในแท็บใหม่</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-teal admin-only" id="ql-add" onclick="qlEdit(-1)"><i class="fas fa-plus me-1"></i> เพิ่มลิงก์</button>
+          </div>
+          <div id="ql-list"></div>
+        </div>
+        <div class="sec-title t-teal mb-2"><i class="fas fa-file-lines"></i> เอกสารเปล่า &amp; ดาวน์โหลด</div>
         <div class="card2 card2-pad mb-3">
           <div class="form-check form-switch">
             <input class="form-check-input" type="checkbox" id="bd-fill" checked onchange="bdFillChange(this.checked)">

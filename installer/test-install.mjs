@@ -4,7 +4,7 @@
  * ของจำลอง: การล็อกอินและ API ของ Cloudflare — ไม่แตะบัญชีจริงใด ๆ */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,12 +23,16 @@ const check = (n, v, extra = '') => { console.log((v ? '  ✓ ' : '  ✗ ') + n 
 if (!process.argv.includes('--reuse')) rmSync(T, { recursive: true, force: true });
 ['pkg', 'state'].forEach(d => rmSync(join(T, d), { recursive: true, force: true }));
 mkdirSync(HOME, { recursive: true });
-const zip = readdirSync(DIST).filter(f => f.endsWith('.zip')).sort().pop();
+/* ไฟล์ ZIP ที่สร้างล่าสุด — เรียงตามชื่อไม่ได้ ("CF-0.2.8" มาหลัง "CF-0.2.15") */
+const zip = readdirSync(DIST).filter(f => f.endsWith('.zip'))
+  .sort((a, b) => statSync(join(DIST, a)).mtimeMs - statSync(join(DIST, b)).mtimeMs).pop();
+console.log('ทดสอบไฟล์ ' + zip);
 /* โฟลเดอร์ปลายทางมีวรรคและภาษาไทย เหมือนเครื่องผู้ใช้ */
 const pkg = join(T, 'pkg', 'ดาวน์โหลด ของฉัน');
 mkdirSync(pkg, { recursive: true });
 const ex = spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Expand-Archive -LiteralPath $env:Z -DestinationPath $env:D'],
-  { env: { ...process.env, Z: join(DIST, zip), D: pkg }, encoding: 'utf8' });
+  /* ล้าง PSModulePath — รันจาก PowerShell 7 แล้ว Windows PowerShell จะโหลดโมดูล Archive ผิดรุ่น (แตกไฟล์ไม่ได้) */
+  { env: { ...process.env, PSModulePath: '', Z: join(DIST, zip), D: pkg }, encoding: 'utf8' });
 const dir = join(pkg, 'ติดตั้งระบบคลังยา');
 check('แตก ZIP แล้วชื่อไทยถูกต้อง', existsSync(join(dir, 'ติดตั้งระบบคลังยา.bat')), ex.stderr);
 
